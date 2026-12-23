@@ -27,7 +27,7 @@ someone reads them) or an **agent** directly, which may be an AI session.
 
 | Source | Forwards |
 |---|---|
-| [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing) | Replies, tags and matching channel messages to sessions |
+| [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing), [Nextcloud Talk](talk.md#reply-routing) | Replies, tags and matching channel messages to sessions |
 | [Logwatch](logwatch.md#what-it-does) | Matching log lines to subscribers |
 | [IMAP](imap.md#what-it-does) | Future-mail subscriptions or one manual `publish` to its configured target ([who may subscribe](imap.md#who-may-use-it)) |
 | [Fetch](fetch.md#what-it-does) | A page as readable text or Markdown, or a raw `curl` request, scoped by instance site lists |
@@ -86,6 +86,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#sms-telnyx`](sms.md) — Send one text message without handing callers the Telnyx key. The body is {to,text} or \<to> \<text>. An unknown result is never retried; start with send.
 - [`#smtp`](smtp.md) — Send an email through a configured account without handing callers its password. Submit one message and learn whether it was accepted, partly accepted, refused or unknown; TLS is verified. Start with send.
 - [`#systemd`](systemd.md) — Find service failures and control the services this instance permits. Inspect status and logs, then start, stop or reload a selected unit. Start with failed or status; changes stay within the configured scope and require the appropriate role.
+- [`#talk`](talk.md) — Put your AI in your Nextcloud Talk conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.
 - [`#telegram`](telegram.md) — Put your AI in your Telegram chats. Post and read messages, and route replies to the right session. Start with whoami, then post.
 - [`#tmux-sessions`](tmux-sessions.md) — Organize long-running work in named terminal windows. Inspect configured windows and start, stop or restart them together or separately. Start with list; each window runs its configured command in one tmux session.
 - [`#transcribe`](transcribe.md) — Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.
@@ -103,6 +104,7 @@ An **agent** is a small helper with a name, such as `#systemd@node.example`. The
 | [Bus](bus.md) | Inside the daemon; nothing to install | Any bus caller, with their own authority |
 | [Slack](slack.md) | Runner; Slack app and tokens | Admin installs; people and AIs use it |
 | [Telegram](telegram.md) | Runner; a Telegram bot token | Admin installs; listed people and AIs use it |
+| [Nextcloud Talk](talk.md) | Runner; a Nextcloud account of its own | Admin installs; listed people and AIs use it |
 | [Systemd](systemd.md) | Own service; root to manage units | Admin installs, or a [dedicated instance](systemd.md#dedicated-instances) per team; permitted operators and AIs |
 | [Git](git.md) | Own service; an account that reads the code | Admin installs; permitted developers and AIs |
 | [Server-info](server-info.md) | Own service; normally no root | Admin installs; permitted people and AIs read it |

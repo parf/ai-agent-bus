@@ -113,6 +113,10 @@ Owner-moved from R1 on 2026-10-30 ("move discord to 1.1"), then to R1.2 on 2026-
 
 ## Messaging agents
 
+- 🔨 T-150 Nextcloud Talk, `#talk/<instance>` (owner approved, 2026-12-23): an ordinary account and long polling, text only
+  - Built: v1, [the guide](../../docs/agents/talk.md#what-it-does)
+  - Next: event kinds in the shared subscription rules (edits, deletions, reactions to its own posts, members), with #slack, #telegram and #discord unchanged; then the agent's handling of them, and `react`, `edit` and `delete` for its own messages
+  - Not in scope: reacting to other people's messages, files, calls
 - ⏳ B.27b Google Chat, moved from [R1 B.27](../R1.0-Release/TODO.md#bundled-agents) (owner, 2026-11-01: "we need corp acct. cant use personal")
   - Builds: the [Google Chat plan](google-chat.md#proposed-methods-for-approval); technical choices decided
   - Depends: a corporate Google account and project ([Q247, Q248](QUESTIONS.md#messaging-agents))

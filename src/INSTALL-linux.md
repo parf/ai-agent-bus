@@ -103,7 +103,7 @@ agent-bus call '#hi' --wait 10s ping
 | TLS | [setup TLS](https://github.com/parf/ai-agent-bus/blob/main/docs/administration.md#tls) |
 | Sample data | `sudo /usr/local/bin/agent-bus-setup --samples`; `--remove-samples` takes it away |
 | Preview | `--dry-run` prints the plan; `--print-unit` prints the daemon unit |
-| Native agents | Installers under `/usr/local/lib/agent-bus/current/agents/standalone/`; Slack and Telegram are bundled under `agents/slack/` and `agents/telegram/` |
+| Native agents | Installers under `/usr/local/lib/agent-bus/current/agents/standalone/`; Slack, Telegram and Nextcloud Talk are bundled under `agents/slack/`, `agents/telegram/` and `agents/talk/` |
 
 ### Contributor checkout
 

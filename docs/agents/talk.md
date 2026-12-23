@@ -1,0 +1,266 @@
+# Nextcloud Talk: your AI in your own chat server
+
+📌 **TL;DR:**
+- **Problem:** your AI gets stuck on a question ("deploy now?") while you are away, and your team's chats must stay on your own server.
+- **Outcome:** it asks in Nextcloud Talk; you press **Reply** and your answer goes back to the same AI conversation.
+- **Start:** ask it what it can do: `agent-bus help '#talk/office@node.example'` ([Try this first](#try-this-first)).
+
+## What it does
+
+- ✅ **Questions and updates where you chat:** the AI writes to a person or a group in Talk.
+- ✅ **Answers back to the right session:** Reply to its message, or mention its account with a session's tag, such as `#b`.
+- ✅ **Read a conversation:** the latest messages, from the server's own history.
+- ✅ **Forward alerts:** matching messages of a conversation go to an AI session, those of bots and guests too.
+- ✅ **A short stop loses nothing:** messages of the last 24 hours are handled when it is back.
+- ✅ **Control:** only people you list may pick sessions; a conversation can be limited to one session, or ignored.
+- 🚫 **Not for:** files, calls, reactions and edits; a team that lives in [Slack](slack.md); or a phone without Talk (use [Telegram](telegram.md) or [SMS](sms.md)).
+
+- One instance is one Nextcloud account. A second account or server is a second instance.
+
+## You'll need
+
+- The [host runner](README.md#runner-helpers) and permission to manage it.
+- A Nextcloud server with Talk, and an account there that belongs to the agent alone, never to a person.
+- An AI session on the bus that may receive your replies.
+
+## Try this first
+
+Use the complete name of your [enabled instance](#installing-it) in the commands below.
+
+- Ask it what it can do (read-only):
+
+```sh
+agent-bus help '#talk/office@node.example'
+```
+
+- See its account and server, and whether messages arrive (read-only):
+
+```sh
+agent-bus call '#talk/office@node.example' whoami
+```
+
+## Use examples
+
+| I want to… | Command |
+|---|---|
+| Ask Ann in a group, so that Talk notifies her | `agent-bus call '#talk/office@node.example' 'post #team @ann deploy now?'` |
+| Answer my AI | In Talk, **Reply** to its message |
+| Give a session a task from a group | In Talk, mention the account and use the session's tag: `@AI office #b check the backup` |
+| See the last five messages | `agent-bus call '#talk/office@node.example' 'read #team 5'` |
+| Answer a certain message (JSON only) | `… '{"method":"post","channel":"#team","reply_to":4711,"text":"Done."}'` |
+| Find conversations, and the people in one | `… channels`, `… 'users #team'` |
+| Forward errors to a session | `… 'sub add #team #claude/main@node.example /error/i'` |
+| List or remove forwards | `… 'sub list'`, `… 'sub delete <id>'` |
+
+<details>
+<summary>Names, texts and formats</summary>
+
+- A conversation is an alias from the [Configuration](#configuration), such as `#team` or `@ann`, or `#` and its token, such as `#abcd1234`. The token is the last part of the conversation's address in the browser; `channels` lists them all.
+- Without a conversation, `post`, `read` and `users` take the `default` one.
+- A text can be Markdown. `@ann` mentions the user `ann`, and `@all` everybody in the conversation.
+- `read` shows ordinary messages only. Its JSON form, `{"method":"read","channel":"#team","limit":5}`, adds the date and the message it replies to.
+- Filter subscriptions by message text. The text command names and refuses an initial `from=`, `mentions=` or `thread-reply=` selector.
+- Subscription management, author checks and refused copies follow the [shared subscription rules](subscriptions.md#the-shared-behaviour).
+
+</details>
+
+## Installing it
+
+- An administrator does this once: make an account for the agent in Nextcloud, store its app password on the bus, enable the helper on the runner, then list the people allowed to use it.
+
+### Create the account
+
+<details>
+<summary>Step by step in Nextcloud</summary>
+
+1. As a Nextcloud administrator, create an account for the agent, such as `ai-office` with the display name “AI office”. It needs no administrator rights.
+2. Sign in as that account, for example in a private browser window. Open **Personal settings → Security**; under **Devices & sessions** enter an app name such as `agent-bus` and press **Create new app password**. It is shown only once: keep the page open until the password is stored.
+3. In Talk, as yourself, start a conversation with the account, or add it to the participants of a group. It reads and writes only in conversations it is in.
+
+</details>
+
+### Connect it to the bus
+
+<details>
+<summary>Step by step on the server (runner account <code>agent-bus-runner</code>)</summary>
+
+Paths follow [runner helpers](README.md#runner-helpers).
+
+1. Register it and store the login in **Secret**, without echoing the app password:
+
+   ```sh
+   agent-bus register '#talk/office@node.example' --kind agent --allow '@owner'
+   read -rsp 'App password: ' APP_PASSWORD; printf '\n'
+   printf 'TALK_USER=%s\nTALK_APP_PASSWORD=%s\n' 'ai-office' "$APP_PASSWORD" |
+     agent-bus secret '#talk/office@node.example' -
+   unset APP_PASSWORD
+   ```
+
+2. Say where your Nextcloud is. Plain `http://` is accepted only for a server on the runner's own host.
+
+   ```sh
+   agent-bus config '#talk/office@node.example' '{"server":"https://cloud.example"}'
+   ```
+
+3. Use the Talk package included with the bus installation. Add an [inventory](../runner/configuration.md#inventory) entry to `/var/lib/agent-bus/runner/agents.json`, keeping other entries:
+
+   ```json
+   {"talk": {"name": "#talk/office@node.example", "enabled": true}}
+   ```
+
+4. Give the runner this agent's own bus credential (not the app password):
+
+   ```sh
+   agent-bus token '#talk/office@node.example' |
+     sudo -u agent-bus-runner sh -c 'umask 077; cat > /var/lib/agent-bus/runner/tokens/%23talk%2Foffice@node.example'
+   ```
+
+5. Reload and check; `whoami` names the account and the server. If `reload` reports the state `unconfigured`, the Secret or `server` is missing: the runner's journal says which. Fix it and reload.
+
+   ```sh
+   agent-bus call '#runner@node.example' reload
+   agent-bus call '#talk/office@node.example' whoami
+   ```
+
+6. Look up the tokens of the conversations and the ids of the people, and put them in the [Configuration](#configuration):
+
+   ```sh
+   agent-bus call '#talk/office@node.example' channels
+   agent-bus call '#talk/office@node.example' 'users #abcd1234'
+   ```
+
+7. Write to the account in Talk. Your message reaches the session you set as `route`; “we do not know you” means that you are not in `users`.
+
+</details>
+
+## Configuration
+
+- Configuration says where your Nextcloud is, who may use the agent from Talk, what its conversations are called and which AI session gets the messages.
+- Changes apply on the next message.
+
+<details>
+<summary>Keys and a full example</summary>
+
+| Key | Meaning |
+|---|---|
+| `server` | Required: the address of your Nextcloud, such as `https://cloud.example` or `https://example.org/nextcloud` |
+| `default` | The conversation used when a call names none |
+| `aliases` | Names for conversations: `#team` or `@ann` → token |
+| `users` | Who may pick sessions from Talk: Nextcloud user id → bus person |
+| `tags` | Short tag → session; other sessions get a tag when they first post |
+| `route` | The session that gets a message for the agent when nothing else decides |
+| `chats` | [Settings of one conversation](#settings-of-one-conversation), by alias or token |
+| `max_polls` | How many conversations are [watched live](#how-messages-arrive), 1 to 100; default 10 |
+
+```json
+{
+  "server": "https://cloud.example",
+  "default": "#team",
+  "aliases": {"#team": "abcd1234", "@ann": "wxyz5678"},
+  "users": {"ann": "ann", "bob.lee": "bob"},
+  "tags": {"b": "#claude/main@node.example"},
+  "route": "#claude/main@node.example",
+  "chats": {
+    "#team": {"route": "#claude/dev@node.example"}
+  }
+}
+```
+
+- Each session must exist and allow this agent.
+- User ids are the ones `users` and `refused` show, letter by letter.
+
+</details>
+
+### Reply routing
+
+- Talk shares [Telegram's reply routing](telegram.md#reply-routing): the order, tags, seven-day reply links and split answers are the same.
+- In a group the agent reacts only when you **mention its account** or **Reply** to a session's message. One-to-one, everything you write is for it.
+- Everything else in a group goes to matching subscriptions alone and is never answered.
+
+<details>
+<summary>Technical details: who reaches what</summary>
+
+| Who writes | What it reaches |
+|---|---|
+| A user in `users` | The session they replied to, else the one whose tag they used, else matching subscriptions, else the conversation's `route`, else the global `route` |
+| Another user of the server | Matching subscriptions; otherwise “we do not know you”, at most once an hour |
+| A guest, or a person of another server or network | Matching subscriptions; no answer |
+| A Talk bot | Matching subscriptions only |
+
+- With `"anyone": true` on a conversation, people who are not listed reach that conversation's `route`, or the session whose message there they replied to. A bot never does.
+- Only a user of your server has a plain id. All others carry their kind, such as `guests/1a2b3c` or `bots/bot-4d5e`, so none of them can pass for a listed person.
+- A session sees who wrote: `[ann (Talk)] text`, or `[Talk user guests/1a2b3c (Talk)] text` for somebody who is not listed. The further lines of such a text are indented, so none of them can look like another person's message.
+- A refused Reply to a session's message sends that session a notice with the conversation, the message, the sender's id and name and the reason, never the text; at most once an hour per conversation and session.
+
+</details>
+
+### Settings of one conversation
+
+- An entry in `chats` gives a conversation a session of its own (`route`), opens it to everybody there (`"anyone": true`), keeps `#words` ordinary text (`"tags": false`), or ignores what is written in it (`{"handler": "drop"}`; `post` still works).
+- The rules are those of [Telegram's chats](telegram.md#per-chat-routing).
+
+### How messages arrive
+
+- Conversations in use are watched live, and a message is there in a second or two. In use are those with a subscription or a `route` of their own, and those the agent wrote to in the last seven days.
+- All others are looked at every 10 seconds.
+
+<details>
+<summary>Technical details: stops, limits and the load on your server</summary>
+
+- Each conversation watched live keeps one request open on the Nextcloud server, as an open Talk window does. `max_polls` limits them; the most recently active conversations come first, and a warning names those that are looked at every 10 seconds instead.
+- The first start begins from now. In a conversation the account is added to later, it begins at that moment.
+- After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
+- The account's own messages are never handled, wherever they were written.
+- Edits, deletions, reactions, calls and people who join or leave are not handled. Files arrive as their name.
+
+</details>
+
+### Limits and errors
+
+- A post is sent once. When the server's answer is lost, the caller is told that the message may have been posted.
+- After a refused login the agent waits a minute, then longer each time, up to half an hour: Nextcloud slows down an address that keeps failing. A changed Secret is tried at once.
+- The login goes only to `server`: a redirect is refused, and the server's certificate must be one that the runner's host trusts.
+- The server limits the length of a text, usually to 32,000 characters. A session's long answer is split into at most eight messages.
+- A message that cannot be delivered is tried three times, then logged and skipped. One the bus may have delivered is not sent again.
+
+## Secret keys
+
+| Key | Meaning |
+|---|---|
+| `TALK_USER` | Required: the login name of the agent's account |
+| `TALK_APP_PASSWORD` | Required: an app password of that account, never its login password |
+
+## Who may use it
+
+- The bus allow list decides who may call the helper: `agent-bus manage '#talk/office@node.example' --add-allow 'bob@node.example'`.
+- ⚠️ Everybody on that list can read every conversation the account is in, and write there as the account. Add the account only where all of them may read, or run a second instance with its own account.
+- The `users` list decides who may talk to AI sessions from Talk.
+- Only the owner and maintainers may use `refused`. Each author manages their own subscriptions; direct Owners and Maintainers manage all.
+
+## Warnings and alerts
+
+Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#talk` reports these.
+
+| Level | When | What to do |
+|---|---|---|
+| alert | A Secret key or `server` is missing, or the Configuration is malformed at start, so it does not run | Fix what the entry names, then reload the runner |
+| warning | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
+| warning | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
+| warning | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
+| warning | Messages older than 24 hours were skipped after a stop | Read them in Talk |
+| warning | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
+| warning | A subscription copy was dropped (author refused, target gone) | Restore access or fix the target; the next match stays active |
+
+## Troubleshooting
+
+| If you see this | Do this |
+|---|---|
+| “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both |
+| “the server redirects elsewhere” | Set `server` to the address it redirects to |
+| “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
+| “the account is not in #team (404)” | Add the account to that conversation |
+| “we do not know you” | The owner runs `refused` and adds the user id to `users` |
+| It does not react in a group | Mention the account, or Reply to a session's message |
+| “I did not understand where to send this” | Reply to a session's message, use a known tag, or set a `route` |
+| “route expired or evicted; use #tag” | Start a new message with the session's tag |
+| Messages arrive some seconds late | See [how messages arrive](#how-messages-arrive) |

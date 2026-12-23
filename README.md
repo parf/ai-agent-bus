@@ -45,7 +45,7 @@ For guided installation or tuning an existing setup, give your AI [AI-SETUP.md](
 
 🧱 **Our agents are building blocks, like lego: they make it possible to assemble complex systems easily, without sacrificing security.**
 
-- 💬 **Chat:** Slack and Telegram.
+- 💬 **Chat:** Slack, Telegram and Nextcloud Talk.
 - ✉️ **Email:** read, write, connect a mailbox to an agent or queue.
 - 📱 **Phone:** a text message.
 - ⏰ **Schedule:** at a time, on a rhythm, or later.

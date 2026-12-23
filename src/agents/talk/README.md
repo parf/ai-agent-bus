@@ -1,0 +1,35 @@
+# The Nextcloud Talk agent
+
+📌 **TL;DR:** The agent serves itself and long-polls one Nextcloud account's Talk conversations. It
+bundles the shared session router and subscription engine; positions and routes persist in its own KV.
+User instructions live in the [Talk guide](../../../docs/agents/talk.md).
+
+## Files
+
+| File | Holds |
+|---|---|
+| `talk.ts` | The start, the methods and the one way an answer leaves |
+| `talkapi.ts` | One request: login header, deadline, retries, the rest after a refused login |
+| `receive.ts` | The list loop, long polls, positions, catch-up |
+| `message.ts` | Who wrote and what it says; everything in a message comes from strangers |
+| `routing.ts` | What reaches the shared router, and what only subscriptions |
+| `config.ts`, `parse.ts`, `render.ts`, `help.ts` | Configuration, the two call forms, answers, help |
+
+## The rules that must hold
+
+- A person is `<id>` only as a user of this server; every other kind is `<kind>/<id>`, and no `users` key can hold a `/`.
+- The account's own messages are dropped by kind and id, and nothing is read before the server has said that id.
+- A placeholder is filled once, from the message's own parameters.
+- The login, an address and a stack are in no answer and no log line. The login goes to `server` alone; a redirect is an answer.
+- `GET room/<token>` is never called: a wrong token there counts as an attack on the server ([brute-force protection](https://docs.nextcloud.com/server/latest/admin_manual/configuration_server/bruteforce_configuration.html)).
+
+## Positions
+
+- One KV value, `offset`, holds the server, the account, the time of the last list and each conversation's position. The subscription port refuses to work beside a key it does not know.
+- A position is the id the server gave last, which can be a system message, never the conversation's last ordinary one.
+- The list shows changes by the second, so each look goes back 30 seconds. A conversation that hides its last message is read when its time changes.
+
+## Tests
+
+- `fake-talk.ts` is the server all tests use. `shape.ts` states the points of the real answers the agent relies on; `shape.test.ts` runs it against the fake, and the same function runs against a real server by hand, in a conversation made for it.
+- `agent.test.ts` starts the whole agent beside a real daemon.
