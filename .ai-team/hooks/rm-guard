@@ -5,6 +5,7 @@ It reads the call as JSON on stdin. Exit 2 with one line on stderr blocks the ca
 It never rewrites or approves a command, and blocks when it fails itself. It stops slips and is no boundary:
 an rm inside a script file or another program's delete passes unseen. Setup and the off switch: README.md here.
 """
+import collections
 import fnmatch
 import json
 import os
@@ -26,7 +27,14 @@ SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 CARRIERS = {'sudo', 'doas', 'env', 'nice', 'ionice', 'nohup', 'timeout', 'command', 'builtin', 'exec', 'time', 'stdbuf',
             'setsid', 'xargs', 'parallel', 'busybox', 'flock', 'chronic', 'systemd-run'}
 KEYWORDS = {'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', '}', 'coproc'}
+GROUPS = {'{': '}', 'if': 'fi', 'for': 'done', 'while': 'done', 'until': 'done', 'select': 'done', 'case': 'esac'}
+# Stands in a word for a part whose value cannot be seen, and stays there when the word is read as commands.
+UNSEEN = '\0'
 DOLLAR_QUOTED = re.compile(r"'((?:[^'\\]|\\.)*)'", re.S)
+
+
+# Who asks, and whether this shell's HOME is the one the guard knows.
+Context = collections.namedtuple('Context', 'role home')
 
 
 class Refused(Exception):
@@ -40,7 +48,11 @@ class Unreadable(Exception):
 class Word:
     """One shell word: its text without quotes, and whether the shell would still change it."""
     def __init__(self, text=''):
-        self.text, self.variable, self.glob_at, self.quoted, self.ran = text, False, None, False, []
+        self.text, self.glob_at, self.quoted, self.ran = text, None, False, []
+
+    @property
+    def variable(self):
+        return UNSEEN in self.text
 
     def add(self, text, quoted):
         if not quoted and self.glob_at is None:
@@ -55,16 +67,16 @@ class Command(list):
     """The words of one simple command, the text fed to it, and whether it writes into the next one."""
     def __init__(self):
         super().__init__()
-        self.fed, self.sourced, self.piped = [], [], False
+        self.fed, self.sourced, self.piped, self.group = [], [], False, None
 
 
 class Lexer:
     """Split shell text into simple commands; `inner` holds the text of substitutions."""
-    def __init__(self, text):
-        self.s, self.i = text, 0
+    def __init__(self, text, home=True):
+        self.s, self.i, self.start = text, 0, 0
         self.commands, self.inner, self.nested = [], [], 0
         # A command that sets HOME makes its own value unknown.
-        self.home = HOME if HOME.startswith('/') and not re.search(r'\bHOME=', text) else None
+        self.home = HOME if home and HOME.startswith('/') and not re.search(r'\bHOME=', text) else None
 
     def keep(self, text):
         """Text of a substitution. Inside another one it is met again when that one is read."""
@@ -111,7 +123,7 @@ class Lexer:
         text = self.s[self.i:end].replace('\\`', '`')
         self.keep(text)
         word.ran.append(text)
-        word.variable = True
+        word.add(UNSEEN, True)
         self.i = end + 1
 
     def dollar_quoted(self, word):
@@ -123,7 +135,8 @@ class Lexer:
         text = re.sub(r"\\(['\"\\])", r'\1', found.group(1))
         word.add(text, True)
         # Any other escape stands for a character that is not worked out here.
-        word.variable |= bool(re.search(r"\\[^'\"\\]", found.group(1)))
+        if re.search(r"\\[^'\"\\]", found.group(1)):
+            word.add(UNSEEN, True)
 
     def dollar(self, word):
         """After a $: an expansion, or the character itself."""
@@ -151,7 +164,7 @@ class Lexer:
             if name.group(0) == 'HOME' and self.home:
                 word.add(self.home, True)
                 return
-        word.variable = True
+        word.add(UNSEEN, True)
 
     def double(self, word):
         """The rest of a "..." string."""
@@ -177,6 +190,7 @@ class Lexer:
 
     def run(self):
         words, word, skip, heredocs = Command(), None, False, []
+        opened, closed = [], None  # where groups such as ( ... ) and { ...; } begin in commands
         operators = re.compile(r'[<>&|]*-?')
 
         def end_word():
@@ -192,12 +206,21 @@ class Lexer:
             word, skip = None, False
 
         def end_command(piped=False):
-            nonlocal words
+            nonlocal words, closed
             end_word()
             words.piped = piped
             if words:
+                closed = None
+                if words[0].text in GROUPS:
+                    opened.append(len(self.commands))
                 self.commands.append(words)
-            words = Command()
+                if words[0].text in GROUPS.values() and opened:
+                    closed = opened.pop()
+            if piped and closed is not None:
+                self.pipe_group(closed)
+            if piped:
+                closed = None
+            words, self.start = Command(), self.i
 
         while self.i < len(self.s):
             c = self.s[self.i]
@@ -216,7 +239,13 @@ class Lexer:
                 both = self.s.startswith('|', self.i)
                 self.i += both or self.s.startswith('&', self.i)
                 end_command(piped=not both)
-            elif c in ';()' or (c == '&' and not self.s.startswith('>', self.i)):
+            elif c == '(':
+                end_command()
+                opened.append(len(self.commands))
+            elif c == ')':
+                end_command()
+                closed = opened.pop() if opened else None
+            elif c == ';' or (c == '&' and not self.s.startswith('>', self.i)):
                 end_command()
             elif c in '<>&':
                 if word is not None and word.text.isdigit() and not word.quoted:
@@ -228,7 +257,7 @@ class Lexer:
                     self.keep(text)
                     words.sourced.append(text)
                     word = Word()
-                    word.variable = True
+                    word.add(UNSEEN, True)
                     continue
                 more = operators.match(self.s, self.i)
                 self.i = more.end()
@@ -262,6 +291,15 @@ class Lexer:
                     word.add(c, False)
         end_command()
         return self
+
+    def pipe_group(self, start):
+        """Everything in the group that just ended writes into the pipe."""
+        at = last = len(self.commands) - 1
+        while at >= start:
+            self.commands[at].piped = True
+            at = at - 1 if self.commands[at].group is None else min(at, self.commands[at].group) - 1
+        if last >= start:
+            self.commands[last].group = start
 
     def heredoc(self, mark, dashed):
         start = at = self.i
@@ -304,18 +342,21 @@ def takes(folder, path, pattern):
     return pattern is None or '{' in pattern or fnmatch.fnmatchcase(folder[len(above):].split('/')[0], pattern)
 
 
-def target(word, role):
+def target(word, context):
     """Refuse a recursive delete of this word, or return."""
-    name = word.text
+    name, role = word.text, context.role
     if word.variable:
-        raise Refused(f'recursive rm on a variable or substitution ({name or "$..."}), whose value cannot be seen')
+        seen = name.replace(UNSEEN, '$...')
+        raise Refused(f'recursive rm on a variable or substitution ({seen}), whose value cannot be seen')
     if not name.startswith('/'):
         raise Refused(f'recursive rm on the relative path "{name}"')
     fixed, pattern = name, None
     if word.glob_at is not None:
+        if '/' in name[word.glob_at:]:
+            raise Refused(f'recursive rm on a pattern with a / after it ({name}), which can go through a link')
         # Everything before the part that holds the pattern, and that part.
         fixed = name[:word.glob_at].rpartition('/')[0] or '/'
-        pattern = name[len(fixed.rstrip('/')) + 1:].split('/')[0]
+        pattern = name[len(fixed.rstrip('/')) + 1:]
     for path in (os.path.realpath(fixed), os.path.normpath('/' + fixed.lstrip('/'))):
         if path == SHARED:
             raise Refused(f'recursive rm on the shared tmp/ itself ({name})')
@@ -338,7 +379,7 @@ def target(word, role):
                     raise Refused(f'recursive rm on {name}, which takes from {folder}; the team keeps that')
 
 
-def remove(words, role, fed=False, found=()):
+def remove(words, context, fed=False, found=()):
     """words follow the name rm; fed: more targets arrive from elsewhere; found: where find starts, for its {}."""
     recursive, targets, plain = False, [], False
     for word in words:
@@ -355,12 +396,12 @@ def remove(words, role, fed=False, found=()):
         return
     for word in targets:
         for place in (found if found and word.text.startswith('{}') else [word]):
-            target(place, role)
+            target(place, context)
     if fed:
         raise Refused('recursive rm on targets that come from another command')
 
 
-def find(words, role):
+def find(words, context):
     """words follow the name find: its start paths, then what it does with each match."""
     while words and re.fullmatch(r'-[HLP]+|-O\d', words[0].text):
         words = words[1:]
@@ -373,31 +414,59 @@ def find(words, role):
     for at, word in enumerate(words):
         if word.text == '-delete':
             for start in starts:
-                target(start, role)
+                target(start, context)
         elif word.text in ('-exec', '-execdir', '-ok', '-okdir'):
             run = Command()
             for part in words[at + 1:]:
                 if part.text in (';', '+'):
                     break
                 run.append(part)
-            command(run, role, found=starts)
+            command(run, context, found=starts)
 
 
-def git(words, role):
-    """words follow the name git. Only clean deletes folders, in the repository that -C names."""
-    base = Word('.')
+def git(words, context):
+    """words follow the name git. Only clean deletes folders: the paths it names, else the work tree."""
+    base, tree = Word('.'), None
     while words and words[0].text.startswith('-'):
-        if words[0].text == '-C' and len(words) > 1:
-            base = words[1]
-        words = words[2 if words[0].text in ('-C', '-c') else 1:]
-    if not words or words[0].text != 'clean':
+        name, _, value = words[0].text.partition('=')
+        taken = 2 if words[0].text in ('-C', '-c', '--work-tree', '--git-dir', '--namespace') else 1
+        given = words[1] if taken == 2 and len(words) > 1 else Word(value)
+        if name == '-C':
+            # Each -C starts from the one before it.
+            base = given if given.text.startswith('/') or base.text == '.' else Word(base.text + '/' + given.text)
+        elif name == '--work-tree':
+            tree = given
+        words = words[taken:]
+    if not words:
         return
-    flags = [w.text for w in words[1:]]
-    short = ''.join(f for f in flags if re.fullmatch(r'-[a-zA-Z]+', f))
-    if 'n' in short or '--dry-run' in flags:
+    if words[0].text == 'submodule' and any(w.text == 'foreach' for w in words):
+        at = [w.text for w in words].index('foreach') + 1
+        while at < len(words) and words[at].text.startswith('-'):
+            at += 1
+        return check(' '.join(w.text for w in words[at:]), context)
+    if words[0].text != 'clean':
         return
-    if set('dxX') & set(short):
-        target(base, role)
+    short, paths, plain, at = '', [], False, 1
+    while at < len(words):
+        text = words[at].text
+        if plain or not text.startswith('-'):
+            paths.append(words[at])
+        elif text == '--':
+            plain = True
+        elif text in ('-e', '--exclude'):
+            at += 1
+        elif text == '--dry-run':
+            short += 'n'
+        elif not text.startswith('--'):
+            short += text
+        at += 1
+    if 'n' in short or not set('dxX') & set(short):
+        return
+    if not paths or any(not w.text.startswith('/') for w in paths):
+        target(tree or base, context)
+    for word in paths:
+        if word.text.startswith('/'):
+            target(word, context)
 
 
 def shell_text(words):
@@ -416,30 +485,30 @@ def bare(words):
     return words[at:]
 
 
-def command(words, role, found=()):
+def command(words, context, found=()):
     words = bare(words)
     if not words:
         return
     name = os.path.basename(words[0].text)
     if name == 'rm' or any(re.search(r'\brm\b', text) for text in words[0].ran):
-        remove(words[1:], role, found=found)
+        remove(words[1:], context, found=found)
     elif name == 'eval':
-        check(' '.join(w.text for w in words[1:]), role)
+        check(' '.join(w.text for w in words[1:]), context)
     elif name == 'find':
-        find(words[1:], role)
+        find(words[1:], context)
     elif name == 'git':
-        git(words[1:], role)
+        git(words[1:], context)
     elif name in SHELLS:
         text = shell_text(words[1:])
         if text is not None:
-            check(text, role)
+            check(text, context)
     elif name in CARRIERS:
         for at, word in enumerate(words[1:], 1):
             carried = os.path.basename(word.text)
             if carried == 'rm' and name in ('xargs', 'parallel'):
-                return remove(words[at + 1:], role, fed=True)
+                return remove(words[at + 1:], context, fed=True)
             if carried in ('rm', 'find', 'git') or carried in SHELLS or carried in CARRIERS:
-                return command(words[at:], role, found)
+                return command(words[at:], context, found)
 
 
 def reads_commands(words):
@@ -449,30 +518,39 @@ def reads_commands(words):
 
 
 def written(words):
-    """What a command such as echo or cat may write: its words, and the text fed to it."""
-    return [' '.join(w.text for w in words[1:])] + words.fed
+    """What a command such as echo or cat may write: its words together and one by one, and the text fed to it."""
+    words_out = [w.text for w in bare(words)[1:]]
+    texts = [' '.join(words_out)] + [text for text in words_out if ' ' in text] if words_out else []
+    # printf and echo -e write a line break for \n.
+    return [text.replace('\\n', '\n') for text in texts] + words.fed
 
 
-def check(text, role):
-    lexer = Lexer(text)
+# The same rules in short, for text that ends inside a quote or a bracket.
+UNREAD = re.compile(r'\brm\b[^\n;|&]{0,400}?\s(-[a-zA-Z]*[rR]|--r)|\bfind\b[^\n;|&]{0,400}?\s-delete\b'
+                    r'|\bgit\b[^\n;|&]{0,200}?\sclean\b[^\n;|&]{0,100}?\s-[a-zA-Z]*[dxX]')
+
+
+def check(text, context):
+    lexer = Lexer(text, context.home)
     try:
         lexer.run()
     except Unreadable:
-        if re.search(r'\brm\b[^\n;|&]{0,400}?\s(-[a-zA-Z]*[rR]|--r)', text):
+        # What was read before it is judged below as usual.
+        if UNREAD.search(text, lexer.start):
             raise Refused('a recursive rm in a command that cannot be read') from None
-        return
+    context = Context(context.role, lexer.home is not None)
     upstream = []
     for words in lexer.commands:
-        command(words, role)
+        command(words, context)
         if reads_commands(words):
             for given in words.fed + upstream:
-                check(given, role)
+                check(given, context)
             upstream = []  # judged now; what follows reads this command's output
             for source in words.sourced:
                 try:
-                    for inside in Lexer(source).run().commands:
+                    for inside in Lexer(source, context.home).run().commands:
                         for given in written(inside):
-                            check(given, role)
+                            check(given, context)
                 except Unreadable:
                     pass  # the same text is met below, with the other substitutions
         if words.piped:
@@ -480,7 +558,7 @@ def check(text, role):
         else:
             upstream = []
     for inner in lexer.inner:
-        check(inner, role)
+        check(inner, context)
 
 
 def main():
@@ -496,7 +574,7 @@ def main():
         if len(text) > LONGEST:
             raise Refused(f'a command over {LONGEST // 1024} KiB, too long to check; put the text in a file')
         # Claude names the folder the session started in; its cwd follows every cd.
-        check(text, role_of([os.environ.get('CLAUDE_PROJECT_DIR'), call.get('cwd')]))
+        check(text, Context(role_of([os.environ.get('CLAUDE_PROJECT_DIR'), call.get('cwd')]), True))
     except Refused as why:
         print(f'rm-guard: refused: {why}. {HINT}', file=sys.stderr)
         return 2

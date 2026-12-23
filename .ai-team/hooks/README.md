@@ -14,6 +14,7 @@ It works only in a role whose settings name it.
 | anything else in the repository: `.git`, `src/`, `tmp/` itself, another role's folder | refused |
 | a folder that holds the repository, up to `/` | refused |
 | a pattern that can match one of those | refused |
+| a pattern with a `/` after it, such as `x*/` | refused: it can go through a link |
 | a home directory itself, or `*` in it | refused |
 | `ab-dvp-notes` or `ab-dvp-rollback` in `~/.local/state/`, anything below them, or a folder that holds them | refused; `rm` of one file there is allowed |
 | the session's scratchpad or any other full path | allowed |
