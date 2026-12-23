@@ -43,7 +43,7 @@ from mailbox_session import SessionError
 # The answer to a refused bigfile read, by status. 403 is one text for a record that is hidden, absent or does not
 # admit both, so it never says which. A daemon that cannot check the caller refuses the unknown query key with 400.
 BIGFILE_REFUSED = {
-    403: "bigfile access refused: the caller and this instance must both be able to read that record's bigfiles; no retry",
+    403: "bigfile access refused: the caller and this #imap instance must both be able to read that record's bigfiles; its allow list must admit both; do not retry before it does",
     404: 'bigfile is absent or expired; put it again',
     400: 'bigfile read refused (400); the daemon may need an upgrade',
 }

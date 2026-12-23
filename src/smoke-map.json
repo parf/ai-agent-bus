@@ -1348,6 +1348,19 @@
           "test_pure.py",
           "-v"
         ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "-v",
+          "test_folder_admin.Calls.test_big_append_switch_and_admission_refuse_before_any_write",
+          "test_folder_admin.Calls.test_big_append_without_a_sender_is_refused_before_any_bus_call",
+          "test_folder_admin.Calls.test_a_sender_named_in_the_body_is_never_the_caller"
+        ],
+        "cwd": "agents/imap"
       }
     ],
     "agent_webhook": [

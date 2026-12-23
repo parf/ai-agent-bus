@@ -22,7 +22,7 @@ class Calls(unittest.TestCase):
     setUp = fixture.IMAPTests.setUp
     call = fixture.IMAPTests.call
     folder = test_destructive.Calls.folder
-    FORBIDDEN = "error: bigfile access refused: the caller and this instance must both be able to read that record's bigfiles; no retry"
+    FORBIDDEN = "error: bigfile access refused: the caller and this #imap instance must both be able to read that record's bigfiles; its allow list must admit both; do not retry before it does"
 
     def writes(self):
         return [c for c in self.server.commands if c.split()[1] in {b'CREATE', b'RENAME', b'DELETE', b'APPEND', b'EXPUNGE', b'CLOSE'}]
@@ -166,6 +166,23 @@ class Calls(unittest.TestCase):
                 self.bus.record.assert_not_called()
                 self.assertEqual(self.server.commands, [])
                 self.assertEqual(self.writes(), [])
+
+    def test_a_sender_named_in_the_body_is_never_the_caller(self):
+        self.enable()
+        big = self.big_store()
+        call = {'method': 'append', 'folder': 'Other', 'bigfile': 'source/mail'}
+        forged = '#forged@fixture'
+        bodies = [json.dumps({**call, **claim}) for claim in ({'from': forged}, {'who': forged}, {'sender': forged},
+                  {'caller': forged}, {'schedule': {'by': forged}}, {'envelope': {'from': forged}})]
+        bodies += ['append Other --bigfile source/mail --%s %s' % (word, forged) for word in ('from', 'who')]
+        for envelope in ({'from': '#author@fixture'}, {}):
+            self.envelope.clear()
+            self.envelope.update(envelope)
+            for body in bodies:
+                with self.subTest(body=body, envelope=envelope):
+                    self.assertTrue(self.call(body).startswith('error: '))
+                    self.assertEqual([c.kwargs['who'] for c in big.get.call_args_list], [])
+                    self.assertEqual(self.server.commands, [])
 
     def test_big_append_cap_before_connection_and_no_retry_unknown_write(self):
         self.enable()

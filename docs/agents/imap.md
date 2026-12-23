@@ -182,6 +182,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 | Forwarding state invalid | Sync is blocked too; delete all subscriptions, then add to explicitly rebaseline |
 | A UID reported as skipped | It was oversized, malformed or refused repeatedly; `read` it to retry |
 | A UID refused as expunged | The mail is gone from the server; it was removed from the cache |
+| `bigfile access refused: the caller and this #imap instance must both be able to read …` | Put the file on your own record and add this `#imap` instance to its allow list, or ask that record's Owner to admit you both |
 | A publish failed or its outcome is unknown | Check the destination before publishing again; nothing retries |
 | Mail you expected is missing from `list` | Run `sync`; `list` and `search` show only cached mail |
 
