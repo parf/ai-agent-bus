@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Run the static essential-operation allowlist for one fast shard."""
+import io
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 FAST_BUDGET = 15
+AFTER_KILL = 2  # seconds to wait for the rest of a killed command's output
 STOPS = (signal.SIGTERM, signal.SIGINT)
 processes = []  # every command this run has started
 starting = ending = False
@@ -24,7 +26,8 @@ def kill(some):
 
 def leave():
     # Only kills. The stop may have come during a wait(), which holds a lock:
-    # another wait() here would block on it for ever. run() waits instead.
+    # another wait() here would block on it for ever. run() waits afterwards, with
+    # a limit; a stop during a Cargo build, before the tests, leaves without a wait.
     kill(processes)
     raise SystemExit(143)
 
@@ -34,13 +37,13 @@ def stop(_signal, _frame):
     if not starting:  # else start() leaves, as soon as it knows the process to kill
         leave()
 
-def start(argv, cwd, env, stderr=subprocess.STDOUT, errors=None):
+def start(argv, cwd, env, stderr=subprocess.STDOUT):
     global starting
     starting = True
     try:
         process = subprocess.Popen(argv, cwd=cwd, env=env,
                                    stdout=subprocess.PIPE, stderr=stderr,
-                                   text=True, errors=errors, start_new_session=True)
+                                   text=True, errors='replace', start_new_session=True)
         processes.append(process)
         return process
     finally:
@@ -50,15 +53,25 @@ def start(argv, cwd, env, stderr=subprocess.STDOUT, errors=None):
 
 def start_beside(argv, cwd, env):
     # With a reader of its own: a pipe nobody reads fills up and stops the command.
-    proc = start(argv, cwd, env, errors='replace')
+    # It keeps every piece at once, so that what came before a kill can be printed.
+    proc = start(argv, cwd, env)
     output = []
-    reader = threading.Thread(target=lambda: output.append(proc.communicate()[0]), daemon=True)
+    def read():
+        with proc.stdout:
+            while piece := os.read(proc.stdout.fileno(), 65536):
+                output.append(piece)
+        proc.wait()
+    reader = threading.Thread(target=read, daemon=True)
     # A stop is for the main thread: one that a reader's thread takes would not
     # wake it. The new thread starts with the stops blocked and keeps them so.
     before = signal.pthread_sigmask(signal.SIG_BLOCK, STOPS)
     try: reader.start()
     finally: signal.pthread_sigmask(signal.SIG_SETMASK, before)
     return proc, reader, output
+
+def text(output):
+    # As start() has Popen read it: a character that a kill cut in two is no error.
+    return io.TextIOWrapper(io.BytesIO(output), errors='replace').read()
 
 def build_cargo_test(check, argv, cwd, env):
     # Ask Cargo for the executable once. Running cargo test again could wait
@@ -99,8 +112,10 @@ def refused(check, argv, cargo, code, output):
         print('FAIL fast command '+check+' (nonzero exit or empty test selection)', flush=True)
     return code or empty
 
-def stopped(check, argv):
+def stopped(check, argv, held):
     print(f'FAIL fast command {check} (stopped after {FAST_BUDGET}s: {" ".join(argv)})', flush=True)
+    if held:  # a process in a session of its own is out of the kill's reach
+        print('a process it started still runs and holds its output', flush=True)
 
 def run(check):
     commands = json.loads((ROOT/'smoke-map.json').read_text())['fast'].get(check)
@@ -133,9 +148,12 @@ def run(check):
                 output, _ = proc.communicate(timeout=max(.01, FAST_BUDGET-(time.monotonic()-started)))
             except subprocess.TimeoutExpired:
                 os.killpg(proc.pid, signal.SIGKILL)
-                output, _ = proc.communicate()
+                held = False
+                try: output, _ = proc.communicate(timeout=AFTER_KILL)
+                except subprocess.TimeoutExpired as late:
+                    output, held = text(late.output or b''), True
                 print(output, end='')
-                stopped(check, argv)
+                stopped(check, argv, held)
                 over = True
                 break
             print(output, end='', flush=True)
@@ -148,12 +166,13 @@ def run(check):
             late = reader.is_alive()
             if late:
                 kill([proc])
-                reader.join()
-            print(output[0], end='', flush=True)
+                reader.join(AFTER_KILL)
+            said = text(b''.join(output))
+            print(said, end='', flush=True)
             if late:
-                stopped(check, argv)
+                stopped(check, argv, reader.is_alive())
                 over = True
-            elif refused(check, argv, cargo, proc.returncode, output[0]):
+            elif refused(check, argv, cargo, proc.returncode, said):
                 failed = True
     finally:
         kill(processes)

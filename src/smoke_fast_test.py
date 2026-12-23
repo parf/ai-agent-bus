@@ -213,6 +213,33 @@ printf 'test result: ok. %s passed; 0 failed\n' "$PASSED"
                     + 'FAST OVER 15s: probe — report and narrow the allowlist\n')
                 self.assert_gone(root, pids)
 
+    def test_a_process_that_escapes_the_kill_does_not_hold_the_run(self):
+        # In a session of its own it outlives the kill and keeps the output open, here for 12 seconds.
+        # The output stops in the middle of a character.
+        escape = 'printf "said\\303"; {} sh -c "echo \\$\\$ >stray.tmp; mv stray.tmp stray.pid; exec sleep 12" & '
+        for beside in ((), ('one',)):
+            for how, then in (('setsid', 'sleep 12'), ('setsid', 'exit 0'), ('', 'sleep 12')):
+                with self.subTest(beside=beside, how=how, then=then):
+                    root, clock, stray = self.commands({'one': escape.format(how)+then}, beside), iter([0]), []
+                    def monotonic():  # the budget is used up as soon as the process has escaped
+                        reading = next(clock, None)
+                        if reading is None:
+                            stray[:] = self.began(root, ['stray'])
+                            reading = 100
+                        return reading
+                    began = time.perf_counter()
+                    with patch.object(fast, 'AFTER_KILL', .3), patch.object(fast.time, 'monotonic', monotonic):
+                        try: rc, output = self.run_probe(root)
+                        except UnicodeDecodeError as error: rc, output = 'crashed', str(error)
+                    took = time.perf_counter()-began
+                    for pid in stray:
+                        with contextlib.suppress(ProcessLookupError): os.kill(pid, signal.SIGKILL)
+                    self.assertLess(took, 9, 'the run waited for the process that escaped')
+                    self.assertEqual((rc, output), (1, 'FAST probe: sh one\nsaid\ufffd'
+                        'FAIL fast command probe (stopped after 15s: sh one)\n'
+                        +('a process it started still runs and holds its output\n' if how else '')+
+                        'FAST OVER 15s: probe — report and narrow the allowlist\n'))
+
     def test_budget_is_shared_by_the_marked_commands(self):
         root = self.commands({'plain': 'echo plain', 'one': 'echo one', 'two': 'echo two'}, beside=('one', 'two'))
         waited, join = [], threading.Thread.join
@@ -312,17 +339,17 @@ finally: print(stops, 'stops not sent,', endless, 'waits without a limit')
     def test_only_the_main_thread_takes_a_stop(self):
         # One that a reader's thread takes does not wake the main thread, which goes on waiting until the budget ends.
         root = self.commands({'one': 'echo one', 'two': 'echo two', 'plain': 'echo plain'}, beside=('one', 'two'))
-        communicate, blocked = subprocess.Popen.communicate, []
+        wait, blocked = subprocess.Popen.wait, []
         def record(process, *args, **options):
             blocked.append((threading.current_thread() is threading.main_thread(), signal.pthread_sigmask(signal.SIG_BLOCK, [])))
-            return communicate(process, *args, **options)
+            return wait(process, *args, **options)
         before = signal.pthread_sigmask(signal.SIG_BLOCK, [])
-        with patch.object(subprocess.Popen, 'communicate', record):
+        with patch.object(subprocess.Popen, 'wait', record):
             rc, output = self.run_probe(root)
         self.assertEqual(rc, 0, output)
         readers = [mask-before for main, mask in blocked if not main]
         self.assertEqual(readers, [{signal.SIGTERM, signal.SIGINT}]*2)
-        self.assertEqual([mask for main, mask in blocked if main], [before], 'the main thread takes them')
+        self.assertEqual({frozenset(mask) for main, mask in blocked if main}, {frozenset(before)}, 'the main thread takes them')
         self.assertEqual(signal.pthread_sigmask(signal.SIG_BLOCK, []), before)
 
 if __name__ == '__main__': unittest.main()
