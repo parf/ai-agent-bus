@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { absence, alive, faceEvent, faceMarks, markFace, holders, evict, startTime, FACE_ABSENT_MS, type Absence } from "./face-mark.ts";
+import { absence, alive, faceEvent, faceMarks, markFace, markFork, holders, evict, startTime, FACE_ABSENT_MS, type Absence } from "./face-mark.ts";
 
 const scratch = () => mkdtempSync(join(resolve(import.meta.dir, "../../tmp"), "face-mark-"));
 
@@ -105,6 +105,44 @@ test("evict signals a verified holder", async () => {
     expect(evict(found, mine, "#x@h", "SIGTERM")).toEqual([child.pid]);
     expect(await Promise.race([child.exited, Bun.sleep(2000).then(() => "alive")])).not.toBe("alive");
   } finally { rmSync(runs, { recursive: true, force: true }); }
+});
+
+// A fork's face is marked in its parent's directory and reads the name in its own session file.
+const FORK_NAME = "fork-0a1b2c3d-1111-2222-3333-44445555666F.json";
+test("a fork's face holds its own name and never its parent's", () => {
+  const runs = scratch(), child = Bun.spawn(["sleep", "30"]), pid = child.pid;
+  try {
+    const mine = run(runs, "claude-A", "#x@h"), parent = run(runs, "claude-B", "#p@h"), dir = dirname(parent), own = join(dir, FORK_NAME), mark = join(dir, `fork-face-${pid}`);
+    const held = () => [holders(mine, "#p@h"), holders(mine, "#f@h")];
+    const none = { pids: [], unverified: 0 }, yes = { pids: [pid], unverified: 0 }, maybe = { pids: [], unverified: 1 };
+    const unmark = markFace(parent, pid);
+    expect(held()).toEqual([yes, none]);
+    writeFileSync(own, JSON.stringify({ AGENT_BUS_NAME: "#f@h" }));
+    const before = holders(mine, "#p@h");
+    markFork(own, pid);
+    expect(held()).toEqual([none, yes]);
+    expect(evict(before, mine, "#p@h")).toEqual([]); // found as the parent, a fork by the time of the signal
+    expect([readFileSync(mark, "utf8"), statSync(mark).mode & 0o777]).toEqual([`${startTime(pid)}\n${FORK_NAME}\n`, 0o600]);
+    expect(readdirSync(dir).filter((x) => x.endsWith(".new"))).toEqual([]);
+    writeFileSync(mark, `${startTime(pid)}\n${FORK_NAME}`);
+    expect(held()).toEqual([none, yes]); // the last line feed is optional
+    // Any other second mark says that this may be the parent's face, and signals nobody.
+    writeFileSync(join(dir, "fork-x.json"), JSON.stringify({ AGENT_BUS_NAME: "#f@h" }));
+    for (const bad of ["", `1\n${FORK_NAME}\n`, startTime(pid), `${startTime(pid)}\nfork-x.json`, `${startTime(pid)}\n../claude-B/${FORK_NAME}`, `${startTime(pid)}\n${FORK_NAME}\nmore\n`, `${startTime(pid)}\nbus-env.json\n`]) {
+      writeFileSync(mark, bad);
+      expect(held()).toEqual([maybe, none]);
+    }
+    markFork(own, pid);
+    writeFileSync(own, "{");
+    expect(held()).toEqual([maybe, none]);
+    unmark();
+    expect(readdirSync(dir).sort()).toEqual(["bus-env.json", FORK_NAME, "fork-x.json"].sort());
+    expect(held()).toEqual([none, none]);
+    // A fork that died leaves both marks; whoever gets its pid here is no fork.
+    writeFileSync(mark, `1\n${FORK_NAME}\n`);
+    markFace(parent, pid);
+    expect(held()).toEqual([yes, none]);
+  } finally { child.kill(); rmSync(runs, { recursive: true, force: true }); }
 });
 
 function markFaceAs(file: string, pid: number) {

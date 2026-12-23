@@ -22,7 +22,7 @@ import { CALL_MAX_MS } from "./tool-access.ts";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { markFace, holders, evict } from "./face-mark.ts";
+import { markFace, markFork, holders, evict } from "./face-mark.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
@@ -927,7 +927,8 @@ const firstReadWait = (v = process.env.AGENT_BUS_PUSH_FIRST_READ_MS): number => 
 let clientReady = mode !== "claude";
 let firstRead: ReturnType<typeof setTimeout> | undefined;
 let leaving = false; // the client is gone: nothing reads for it any more
-const takeover = process.env.AGENT_BUS_TAKEOVER === "1";
+// Asked for the name this launcher bound. A fork's own name is another, so a fork takes nothing over and does let go.
+let takeover = process.env.AGENT_BUS_TAKEOVER === "1";
 const sessionFile = () => process.env.AGENT_BUS_SESSION_FILE;
 // A fork is a session the runtime started from this one under another id, so
 // it carries this launcher's session file but is not the session it bound.
@@ -951,7 +952,10 @@ async function becomeFork(): Promise<boolean> {
   if (!name) return false;
   // The launcher wrote this fork's credential beside the session file; the
   // parent's file, and so the parent's name, are untouched.
-  process.env.AGENT_BUS_SESSION_FILE = join(dirname(sessionFile()!), `fork-${process.env.CLAUDE_CODE_SESSION_ID}.json`);
+  const own = join(dirname(sessionFile()!), `fork-${process.env.CLAUDE_CODE_SESSION_ID}.json`);
+  markFork(own);
+  takeover = false;
+  process.env.AGENT_BUS_SESSION_FILE = own;
   loadSessionEnv();
   push = undefined;
   bus = new Bus();

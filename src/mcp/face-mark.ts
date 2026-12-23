@@ -4,19 +4,31 @@
 // process is gone is a face that died on its own: the session has lost its bus
 // tools, and the launcher says so and recovers
 // (docs/06-launchers.md#runtime-isolation-and-recovery).
-import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 
 const MARK = /^face-(\d+)$/;
+const FORK_FILE = /^fork-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/i;
+const forkMark = (dir: string, pid: number) => join(dir, `fork-face-${pid}`);
 
 /** Marks this face as running; the returned function clears it on a let-go. */
 export function markFace(sessionFile: string | undefined, pid = process.pid): () => void {
   if (!sessionFile) return () => {};
-  const mark = join(dirname(sessionFile), `face-${pid}`);
+  const dir = dirname(sessionFile), mark = join(dir, `face-${pid}`);
+  rmSync(forkMark(dir, pid), { force: true }); // of a fork that died under this pid
   // The process start time rides in the mark, so a pid the system has since
   // given to something else is told from the face that wrote it.
   writeFileSync(mark, startTime(pid), { mode: 0o600 });
-  return () => rmSync(mark, { force: true });
+  // This order: a fork without its second mark would pass for its parent.
+  return () => { rmSync(mark, { force: true }); rmSync(forkMark(dir, pid), { force: true }); };
+}
+
+/** Marks this face as a fork, which reads the name in `forkFile` and no longer its parent's. The mark is there
+ *  whole or not at all, and has to be there before the fork reads. */
+export function markFork(forkFile: string, pid = process.pid): void {
+  const mark = forkMark(dirname(forkFile), pid);
+  writeFileSync(`${mark}.new`, `${startTime(pid)}\n${basename(forkFile)}\n`, { mode: 0o600 });
+  renameSync(`${mark}.new`, mark);
 }
 
 // A zombie still answers kill(0) until its runtime reaps it, so its state is
@@ -96,44 +108,65 @@ export function startTime(pid: number, stat = (p: number) => readFileSync(`/proc
   try { const line = stat(pid); return line.slice(line.lastIndexOf(")") + 2).split(" ")[19] ?? ""; } catch { return ""; }
 }
 
+const nameIn = (file: string): string | undefined => JSON.parse(readFileSync(file, "utf8")).AGENT_BUS_NAME;
+
+/** Whether the face marked as `pid` in `dir` reads `name`: "yes" is safe to signal, "maybe" is a live mark that
+ *  cannot be matched. A fork's own session file says what it reads, any other face's is bus-env.json. */
+function reads(dir: string, pid: number, name: string): "yes" | "maybe" | "no" {
+  let written: string, parent: string | undefined, fork: string | undefined;
+  try {
+    if (!alive(pid)) return "no";
+    written = readFileSync(join(dir, `face-${pid}`), "utf8").trim();
+    parent = nameIn(join(dir, "bus-env.json"));
+  } catch { return "no"; } // let go meanwhile
+  try { fork = readFileSync(forkMark(dir, pid), "utf8"); }
+  catch (e: any) { if (e.code !== "ENOENT") return parent === name ? "maybe" : "no"; }
+  let own = parent;
+  if (fork !== undefined) {
+    const [started, file, ...more] = fork.replace(/\n$/, "").split("\n");
+    try {
+      if (started !== written || !FORK_FILE.test(file ?? "") || more.length) throw new Error("not a fork's mark");
+      own = nameIn(join(dir, file!));
+    } catch { return parent === name ? "maybe" : "no"; }
+  }
+  if (own !== name) return "no";
+  return written && written === startTime(pid) ? "yes" : "maybe";
+}
+
+/** The faces marked in this launcher's run directory and in any sibling
+ *  launcher's: they sit side by side in one private state directory. */
+function* marked(sessionFile: string | undefined, self: number): Generator<{ dir: string; pid: number }> {
+  if (!sessionFile) return;
+  const runs = dirname(dirname(sessionFile));
+  const list = (dir: string) => { try { return readdirSync(dir); } catch { return []; } };
+  for (const d of list(runs)) for (const m of list(join(runs, d))) {
+    const pid = Number(m.match(MARK)?.[1] ?? 0);
+    if (pid && pid !== self) yield { dir: join(runs, d), pid };
+  }
+}
+
 export type Holders = { pids: number[]; unverified: number };
 
-/** The live faces, other than this one, that run under `name`: this launcher's
- *  and any sibling launcher's, because the run directories sit side by side in
- *  one private state directory. `pids` are faces whose mark still matches the
- *  process (safe to signal); `unverified` are live marks that cannot be
- *  matched, which are named but never signalled. */
+/** The live faces, other than this one, that read `name`. `pids` are faces whose
+ *  mark still matches the process (safe to signal); `unverified` are live marks
+ *  that cannot be matched, which are named but never signalled. */
 export function holders(sessionFile: string | undefined, name: string, self = process.pid): Holders {
   const out: Holders = { pids: [], unverified: 0 };
-  if (!sessionFile) return out;
-  const runs = dirname(dirname(sessionFile));
-  let dirs: string[] = [];
-  try { dirs = readdirSync(runs); } catch { return out; }
-  for (const d of dirs) {
-    const dir = join(runs, d);
-    let env: { AGENT_BUS_NAME?: string };
-    try { env = JSON.parse(readFileSync(join(dir, "bus-env.json"), "utf8")); } catch { continue; }
-    if (env.AGENT_BUS_NAME !== name) continue;
-    let marks: string[] = [];
-    try { marks = readdirSync(dir); } catch { continue; }
-    for (const m of marks) {
-      const pid = Number(m.match(MARK)?.[1] ?? 0);
-      if (!pid || pid === self || !alive(pid)) continue;
-      let written = "";
-      try { written = readFileSync(join(dir, m), "utf8").trim(); } catch { continue; }
-      if (written && written === startTime(pid)) out.pids.push(pid);
-      else out.unverified++;
-    }
+  for (const { dir, pid } of marked(sessionFile, self)) {
+    const says = reads(dir, pid, name);
+    if (says === "yes") out.pids.push(pid);
+    else if (says === "maybe") out.unverified++;
   }
   return out;
 }
 
-/** Tells every verified holder to let go. Each pid is checked again just before
- *  the signal, so a face that went away in between is never signalled. */
+/** Tells every verified holder to let go. Each face's name and process are
+ *  checked again just before its signal, so one that went away or changed its
+ *  name in between is not signalled. */
 export function evict(found: Holders, sessionFile: string | undefined, name: string, signal: NodeJS.Signals = "SIGUSR2"): number[] {
   const sent: number[] = [];
-  for (const pid of holders(sessionFile, name).pids) {
-    if (!found.pids.includes(pid)) continue;
+  for (const { dir, pid } of marked(sessionFile, process.pid)) {
+    if (!found.pids.includes(pid) || reads(dir, pid, name) !== "yes") continue;
     try { process.kill(pid, signal); sent.push(pid); } catch { /* gone */ }
   }
   return sent;

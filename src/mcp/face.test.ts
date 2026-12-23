@@ -412,6 +412,57 @@ test("a fork refused its parent's name asks the launcher for its own and reads u
   expect(got.stderr.join("")).toContain("this fork is #face.job@test");
 });
 
+// A fork's face runs beside its parent's, in the parent's run directory. Whoever takes a name over reaches the
+// faces that read that name and no other.
+async function forkBeside(r: ReturnType<typeof runs>, env: Record<string, string> = {}) {
+  const ctl = control(() => new Response("#face.job@test"));
+  const got = await face((req, url) => {
+    if (url.pathname !== "/consume") return new Response("no", { status: 404 });
+    return req.headers.get("x-agent-bus-token")?.endsWith("fork-token") ? new Response(null, { status: 204 }) : new Response("held", { status: 409 });
+  }, { AGENT_BUS_PUSH: "claude", CLAUDE_CODE_SESSION_ID: FORK, ...env }, () => {
+    const parent = { AGENT_BUS_PUSH: "claude", AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl", ...env };
+    const file = r.make("claude-parent", "#face@test", parent);
+    writeFileSync(join(r.root, "claude-parent", `fork-${FORK}.json`), JSON.stringify({ AGENT_BUS_NAME: "#face.job@test", AGENT_BUS_TOKEN: "fork-token", AGENT_BUS_PUSH: "claude" }));
+    return { AGENT_BUS_SESSION_FILE: file, ...parent };
+  });
+  for (let i = 0; i < 100 && !got.stderr.join("").includes("this fork is"); i++) await Bun.sleep(20);
+  expect((await got.call("ab_ls", {})).isError).toBe(false);
+  return got;
+}
+async function taker(r: ReturnType<typeof runs>, name: string) {
+  let asked = 0;
+  const env = { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" };
+  const got = await face((_req, url) => url.pathname === "/consume" ? asked++ ? new Response(null, { status: 204 }) : new Response("held", { status: 409 }) : new Response("no", { status: 404 }),
+    env, () => ({ AGENT_BUS_SESSION_FILE: r.make("claude-taker", name, env) }));
+  for (let i = 0; i < 100 && !got.stderr.join("").includes("takeover:"); i++) await Bun.sleep(20);
+  await Bun.sleep(200);
+  return got;
+}
+
+test("taking a name over leaves that session's forks alone", async () => {
+  const r = runs("#face@test");
+  const fork = await forkBeside(r);
+  const parent = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => parent.kill());
+  writeFileSync(join(r.root, "claude-parent", `face-${parent.pid}`), startTime(parent.pid));
+  const got = await taker(r, "#face@test");
+  expect(got.stderr.join("")).toContain(`asked face pid ${parent.pid} to let go of #face@test`);
+  const said = await fork.call("ab_ls", {});
+  expect(said.isError).toBe(false);
+  expect(JSON.stringify(fork.notifications)).not.toContain("taken over");
+}, 15_000);
+
+for (const [what, env] of [["", {}], [" of a session started with --take-over", { AGENT_BUS_TAKEOVER: "1" }]] as const)
+  test(`a fork${what} lets go of its own name when that is taken over`, async () => {
+    const r = runs("#face@test");
+    const fork = await forkBeside(r, env);
+    const got = await taker(r, "#face.job@test");
+    expect(got.stderr.join("")).toContain(`asked face pid ${fork.pid} to let go of #face.job@test`);
+    const said = await fork.call("ab_ls", {});
+    expect(said.isError).toBe(true);
+    expect(said.text).toContain("#face.job@test was taken over by another session");
+  }, 15_000);
+
 test("a changed session id without a held name is not a fork", async () => { // /clear, then an /mcp reconnect
   const r = runs("#face@test");
   const ctl = control(() => new Response("#face.job@test"));
