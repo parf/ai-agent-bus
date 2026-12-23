@@ -59,7 +59,7 @@ read_worktrees || refuse "cannot read git worktree list"
 main=${paths[0]}
 
 name=${AGENT_BUS_NAME:-}
-[[ -n $name ]] || refuse "this session has no bus name (AGENT_BUS_NAME), so its role is unknown"
+[[ -n $name ]] || refuse "this session has no bus name (AGENT_BUS_NAME), so its role is unknown; a Codex or OpenCode shell never has one, so remove your worktree by hand there"
 [[ -n ${AGENT_BUS_SESSION_FILE:-} ]] || refuse "this session has no AGENT_BUS_SESSION_FILE, so its bus name $name cannot be checked"
 filed=$(jq -er .AGENT_BUS_NAME "$AGENT_BUS_SESSION_FILE" 2>/dev/null) || refuse "cannot read the bus name in AGENT_BUS_SESSION_FILE"
 [[ $filed == "$name" ]] || refuse "AGENT_BUS_NAME is $name, but the session file says $filed"
