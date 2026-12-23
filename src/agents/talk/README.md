@@ -19,9 +19,11 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 
 - A person is `<id>` only as a user of this server; every other kind is `<kind>/<id>`, and no `users` key can hold a `/`.
 - The account's own messages are dropped by kind and id, and nothing is read before the server has said that id.
-- A conversation that lives on another server is not read: who wrote there is only what that server says.
-- Names are chosen by strangers: they are quoted in lists and cut to plain letters in lines a session reads.
+- Whoever edited a message last is the one who says it: a moderator may change other people's words, and the message still names its first author.
+- A conversation that lives on another server is not used: who wrote there is only what that server says.
+- Names are chosen by strangers: they are quoted in lists and inside a text, and cut to plain letters in lines a session reads.
 - Only a session's post brings a conversation into use. A notice to a stranger does not, so nobody can fill the polls with conversations of their own.
+- No conversation keeps the others from being read: a turn ends after 20 pages, and the one that has waited longest is next.
 - A placeholder is filled once, from the message's own parameters.
 - The server shows a post to people before it answers the agent, so a Reply waits for the posts under way before it is routed.
 - Messages the server hides count in a page and are not in it: only a 304 says that nothing more is there.

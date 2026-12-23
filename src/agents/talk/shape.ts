@@ -1,10 +1,11 @@
 // The points of Talk's answers that the agent relies on, stated once and run against the fake server in
 // the tests and, by hand, against a real one in a conversation made for it. It writes a few messages as
-// both accounts and leaves removing them to the caller, who gets their ids.
+// both accounts and leaves removing them to the caller, who gets their ids. The first account has to be a
+// moderator there. The agent itself neither removes nor edits, so the caller brings both.
 import { chatPath, capabilitiesPath, mePath, roomPath, talkCall, type Answer, type Login } from "./talkapi.ts";
 
 export type Written = { by: Login; id: number };
-export async function shapeFaults(a: Login, b: Login, token: string, written: Written[], remove: (w: Written) => Promise<unknown>): Promise<string[]> {
+export async function shapeFaults(a: Login, b: Login, token: string, written: Written[], remove: (w: Written) => Promise<unknown>, edit: (w: Written, message: string) => Promise<unknown>): Promise<string[]> {
   const faults: string[] = [];
   const check = (what: string, good: boolean) => { if (!good) faults.push(what); };
   const get = (path: string, params = {}, waitS = 0) => talkCall(a, { method: "GET", path, params, waitS });
@@ -20,6 +21,7 @@ export async function shapeFaults(a: Login, b: Login, token: string, written: Wr
   check("the capabilities name Talk's version", typeof (await get(capabilitiesPath)).data?.capabilities?.spreed?.version === "string");
   const list = await get(roomPath, { noStatusUpdate: 1 }), room = list.data?.find?.((r: any) => r.token === token);
   check("the list has the conversation, with its type, name and activity", list.status === 200 && Number.isInteger(room?.type) && typeof room?.displayName === "string" && Number.isInteger(room?.lastActivity));
+  check("a conversation of this server names no other one", !room?.remoteServer);
   check("the list carries the server's time", /^\d{10}$/.test(list.stamp ?? ""));
   const quiet = await get(roomPath, { noStatusUpdate: 1, modifiedSince: Number(list.stamp) + 60 });
   check("a list with nothing new is 200, empty, with the time", quiet.status === 200 && Array.isArray(quiet.data) && quiet.data.length === 0 && quiet.stamp !== undefined);
@@ -67,6 +69,11 @@ export async function shapeFaults(a: Login, b: Login, token: string, written: Wr
   check("a deleted message is another kind, and a system message says so", kinds[0] === "comment_deleted:" && kinds.includes("system:message_deleted"));
   const late = await say(a, "shape: too late", { replyTo: gone.row?.id });
   check("a reply to a deleted message is 400 reply-to", late.answer.status === 400 && late.answer.data?.error === "reply-to");
+  const theirs = (await ahead(Number(plain.row?.id) - 1, { limit: 1 })).data?.[0];
+  await edit({ by: a, id: plain.row?.id }, "shape: changed by a moderator");
+  const changed = (await ahead(Number(plain.row?.id) - 1, { limit: 1 })).data?.[0];
+  check("a message nobody edited names no editor", theirs?.id === plain.row?.id && !Object.keys(theirs).some(k => k.startsWith("lastEdit") && theirs[k]));
+  check("a message changed by a moderator keeps its author and names the moderator", changed?.id === plain.row?.id && changed?.message === "shape: changed by a moderator" && changed?.actorId === plain.row?.actorId && changed?.lastEditActorType === "users" && changed?.lastEditActorId === id);
   check("a text over the limit is 413", (await say(a, "x".repeat(32001))).answer.status === 413);
   check("an unknown conversation is 404", (await get(chatPath("zzzz0000zzzz"), { lookIntoFuture: 0 })).status === 404);
   return faults;

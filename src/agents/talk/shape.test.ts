@@ -12,7 +12,7 @@ test("the fake server answers in the shape the agent relies on", async () => {
   for (let i = 0; i < 3; i++) fake.say("other123", "ann", "elsewhere");
   try {
     const written: Written[] = [];
-    expect(await shapeFaults(a, b, "team1234", written, async w => fake.remove("team1234", w.id))).toEqual([]);
+    expect(await shapeFaults(a, b, "team1234", written, async w => fake.remove("team1234", w.id), async (w, message) => fake.edit("team1234", w.id, w.by.user, message))).toEqual([]);
     expect(written.length).toBe(6);
   } finally { fake.stop(); }
 }, 20_000);

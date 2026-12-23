@@ -8,14 +8,14 @@ export type TalkMessage = {
   id: string;
   /** Talk's kind of author: users, guests, bots, bridged, federated_users, … */
   kind: string;
-  /** Who, as Configuration `users` writes a user; any other kind has its kind and a "/" in front. */
+  /** Who says this, as Configuration `users` writes a user; any other kind has its kind and a "/" in front. */
   person: string;
   name: string;
   text: string;
   /** The text without the mentions of the account, for the session it goes to. */
   plain: string;
   mentioned: boolean;
-  /** Written by the account itself: a poll gives the agent its own posts too. */
+  /** Written or last edited by the account itself: a poll gives the agent its own posts too. */
   own: boolean;
   reply_to?: string;
   date: number;
@@ -47,10 +47,14 @@ export function plainName(name: string | undefined): string {
   return plain.length > nameLimit ? plain.slice(0, nameLimit - 1).join("").trimEnd() + "…" : plain.join("");
 }
 
+// Others chose what stands for a placeholder, so it must not read like the author's own words: an object's
+// name is quoted, and so is a person's of more than one word, as Nextcloud itself writes such a mention.
 const people = new Set(["user", "guest", "user-group", "circle", "email", "call", "federated-user"]);
 function shown(parameter: Raw): string {
   const type = typeof parameter.type === "string" && /^[a-z-]{1,30}$/.test(parameter.type) ? parameter.type : "object";
-  return people.has(type) ? `@${plainName(typeof parameter.name === "string" ? parameter.name : "") || "someone"}` : `[${type}: ${oneLine(parameter.name)}]`;
+  if (!people.has(type)) return `[${type}: ${JSON.stringify(oneLine(parameter.name))}]`;
+  const name = plainName(typeof parameter.name === "string" ? parameter.name : "") || "someone";
+  return /^[\p{L}\p{M}\p{Nd}]+$/u.test(name) ? `@${name}` : `@"${name}"`;
 }
 
 // One pass over the text: what a parameter puts in is never looked at again, and braces that name no
@@ -76,10 +80,15 @@ export function readMessage(raw: unknown, me: string): TalkMessage | undefined {
   const file = parameters.file && !m.message.includes("{file}") ? `\n${shown(parameters.file)}` : "";
   const text = fill(m.message, parameters, shown) + file;
   const reply_to = messageId(m.parent?.id);
+  // A moderator may change what others wrote, and the message still names its first author. The words are
+  // those of whoever edited it last.
+  const edited = m.lastEditActorType || m.lastEditActorId || m.lastEditTimestamp;
+  const by = edited ? { kind: m.lastEditActorType, id: m.lastEditActorId, name: m.lastEditActorDisplayName } : { kind: m.actorType, id: m.actorId, name: m.actorDisplayName };
+  const isMe = (kind: unknown, who: unknown) => kind === "users" && who === me;
   return {
-    id, kind: typeof m.actorType === "string" ? m.actorType : "unknown", person: personId(m.actorType, m.actorId), name: oneLine(m.actorDisplayName, 60),
+    id, kind: typeof by.kind === "string" ? by.kind : "unknown", person: personId(by.kind, by.id), name: oneLine(by.name, 60),
     text, plain: (fill(m.message, parameters, p => (mine(p) ? "" : shown(p))) + file).trim(),
-    mentioned: Object.values(parameters).some(mine), own: m.actorType === "users" && m.actorId === me, ...(reply_to ? { reply_to } : {}), date: Number.isSafeInteger(m.timestamp) ? m.timestamp : 0,
+    mentioned: Object.values(parameters).some(mine), own: isMe(m.actorType, m.actorId) || isMe(by.kind, by.id), ...(reply_to ? { reply_to } : {}), date: Number.isSafeInteger(m.timestamp) ? m.timestamp : 0,
   };
 }
 

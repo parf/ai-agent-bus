@@ -189,6 +189,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 - With `"anyone": true` on a conversation, people who are not listed reach that conversation's `route`, or the session whose message there they replied to. A bot never does.
 - Only a user of your server has a plain id. All others carry their kind, such as `guests/1a2b3c` or `bots/bot-4d5e`, so none of them can pass for a listed person.
+- A moderator can change other people's messages in Talk. A changed message counts as written by whoever changed it last, so nobody can put words into a listed person's mouth.
 - A session sees who wrote: `[ann (Talk)] text`, or `[Talk user guests/1a2b3c (Talk)] text` for somebody who is not listed. The further lines of such a text are indented, so none of them can look like another person's message.
 - A refused Reply to a session's message sends that session a notice with the conversation, the message, the sender's id and name and the reason, never the text; at most once an hour per conversation and session.
 
@@ -212,7 +213,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 - The first start begins from now. In a conversation the account is added to later, it begins at that moment.
 - After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
 - The account's own messages are never handled, wherever they were written.
-- A conversation that lives on another Nextcloud server is not read, because only that server says who wrote there. Do not accept such an invitation for the account.
+- A conversation that lives on another Nextcloud server is not used, because only that server says who wrote there. Do not accept such an invitation for the account.
 - Edits, deletions, reactions, calls and people who join or leave are not handled. Files arrive as their name.
 
 </details>
@@ -260,7 +261,7 @@ Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#
 | “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both |
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
 | “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
-| “the account is not in #team (404)” | Add the account to that conversation |
+| “the account is not in #team” | Add the account to that conversation |
 | “we do not know you” | The owner runs `refused` and adds the user id to `users` |
 | It does not react in a group | Mention the account, or Reply to a session's message |
 | “I did not understand where to send this” | Reply to a session's message, use a known tag, or set a `route` |

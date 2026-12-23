@@ -119,7 +119,9 @@ function recorded<T>(work: Promise<T>): Promise<T> {
 async function post(call: Extract<Call, { method: "post" }>, deadline: number, e: Message): Promise<Result> {
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
-  const who = await login(cfg), tag = await router.tag(e.from, cfg);
+  const who = await login(cfg), why = await absent(who, place, deadline);
+  if (why) return fail(why);
+  const tag = await router.tag(e.from, cfg);
   const posted = await say(who, place.token, place.named, `${call.text}\n\n#${tag}`, call.reply_to, deadline);
   if ("error" in posted) return fail(posted.error);
   await router.posted(place.token, posted.id, { to: e.from, topic: e.topic, tag: e.tag, re: e.message_id });
@@ -129,7 +131,8 @@ async function post(call: Extract<Call, { method: "post" }>, deadline: number, e
 async function read(call: Extract<Call, { method: "read" }>, deadline: number): Promise<Result> {
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
-  const who = await login(cfg), found: TalkMessage[] = [], page = 100;
+  const who = await login(cfg), why = await absent(who, place, deadline), found: TalkMessage[] = [], page = 100;
+  if (why) return fail(why);
   // The server counts its own notices (joined, reacted, …) and hidden messages too, so more pages may be
   // needed, and a short one is not the last.
   for (let pages = 0, before = "0"; pages < 5 && found.length < call.limit; pages++) {
@@ -155,6 +158,15 @@ async function rooms(who: Login, deadline: number): Promise<Row[] | string> {
   return a.status === 200 && Array.isArray(a.data) ? (a.data as Row[]).filter(r => typeof r?.token === "string" && readable(r)) : whyNoList(a);
 }
 
+/** Why the agent has no part in that conversation, or undefined. One that lives on another server is as
+ *  good as none (./receive.ts readable). */
+async function absent(who: Login, place: { token: string; named: string }, deadline: number): Promise<string | undefined> {
+  if (receiver.knows(place.token)) return undefined;
+  const rows = await rooms(who, deadline);
+  if (typeof rows === "string") return rows;
+  return rows.some(r => r.token === place.token) ? undefined : `the account is not in ${place.named}; add it to the conversation first`;
+}
+
 const kinds: Record<number, string> = { 1: "one-to-one", 2: "group", 3: "public", 5: "former one-to-one" };
 async function channels(call: Extract<Call, { method: "channels" }>, deadline: number): Promise<Result> {
   const cfg = await configuration(), who = await login(cfg);
@@ -172,7 +184,9 @@ const roles: Record<number, string> = { 1: "owner", 2: "moderator", 3: "user", 4
 async function users(call: Extract<Call, { method: "users" }>, deadline: number): Promise<Result> {
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
-  const a = await talk.call(await login(cfg), { method: "GET", path: `${roomPath}/${place.token}/participants` }, deadline);
+  const who = await login(cfg), why = await absent(who, place, deadline);
+  if (why) return fail(why);
+  const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants` }, deadline);
   if (a.status !== 200 || !Array.isArray(a.data)) return fail(whyNot(a, place.named));
   const f = call.filter?.toLowerCase();
   const list = (a.data as { actorType: string; actorId: string; displayName: string; participantType: number }[])
@@ -200,11 +214,8 @@ async function subscribe(call: Extract<Call, { method: "sub.add" }>, deadline: n
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
   // A subscription to a conversation the account is not in would stay silent for ever.
-  if (!receiver.knows(place.token)) {
-    const rows = await rooms(await login(cfg), deadline);
-    if (typeof rows === "string") return fail(rows);
-    if (!rows.some(r => r.token === place.token)) return fail(`the account is not in ${place.named}; add it to the conversation first`);
-  }
+  const why = await absent(await login(cfg), place, deadline);
+  if (why) return fail(why);
   const row = await subscriptions.add(e, call.channel, call.target, call.filter);
   receiver.refresh();
   return ok(JSON.stringify({ id: row.id }), { id: row.id });

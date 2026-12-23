@@ -7,7 +7,7 @@ export type FakeRoom = { token: string; type: number; name: string; members: str
 export type Seen = { method: string; path: string; params: Record<string, string>; user?: string };
 /** An answer in place of the server's own, for the requests it matches. */
 export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
-type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean };
+type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean; editedBy?: string };
 
 export const ocs = (status: number, data: unknown, headers: Record<string, string> = {}): Response =>
   Response.json({ ocs: { meta: { status: status < 400 ? "ok" : "failure", statuscode: status, message: "" }, data } }, { status, headers });
@@ -61,6 +61,7 @@ export class FakeTalk {
       message, messageParameters: Object.keys(parameters).length ? parameters : [], systemMessage: o.system ?? "", messageType: o.type ?? (o.system ? "system" : "comment"),
       isReplyable: !o.system, referenceId: "", reactions: {}, expirationTimestamp: 0, markdown: true, threadId: parent?.threadId ?? id,
       ...(parent ? { parent: (({ parent: _, ...rest }) => rest)(parent) } : {}),
+      ...(o.editedBy ? this.editor(o.editedBy) : {}),
     };
     room.messages.push(row);
     if (o.hidden) this.hidden.add(id);
@@ -68,6 +69,13 @@ export class FakeTalk {
     if (!o.system) room.activity = Math.max(room.activity, row.timestamp);
     for (const wake of [...this.waiting]) wake();
     return row;
+  }
+  private editor(id: string) { return { lastEditActorType: "users", lastEditActorId: id, lastEditActorDisplayName: this.accounts.get(id)?.name ?? id, lastEditTimestamp: this.now() }; }
+  /** Change a message, one's own or as a moderator another's: it keeps its author, and a system message says so. */
+  edit(token: string, id: number, who: string, message: string): void {
+    const row = this.rooms.get(token)!.messages.find(m => m.id === id)!;
+    Object.assign(row, { message, ...this.editor(who) });
+    this.say(token, who, "You edited a message", { system: "message_edited" });
   }
   /** Delete a message: it stays as a row of another kind, and a system message says so. */
   remove(token: string, id: number): void {
