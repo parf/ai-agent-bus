@@ -1357,6 +1357,22 @@
           "test_scan.py",
           "-v"
         ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/filescan",
+          "-p",
+          "test_filescan.py",
+          "-k",
+          "RunnerExitTests",
+          "-v"
+        ]
       }
     ],
     "agent_dbsync": [
@@ -1433,6 +1449,22 @@
           "test_eventlog.py",
           "-k",
           "Pure",
+          "-v"
+        ]
+      },
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents/eventlog",
+          "-p",
+          "test_eventlog.py",
+          "-k",
+          "RunnerExitTests",
           "-v"
         ]
       }
