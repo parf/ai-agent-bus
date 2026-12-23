@@ -100,6 +100,17 @@ def use_owned_sets(root, config, paths, levels):
     return release_only
 
 
+def whole_suites(root, config, paths):
+    # A landing that changes an agent, or a file its suite loads, runs that agent's whole suite. An agent's check
+    # is one whose row names the agent's own folder; agents/agent_map_test.py keeps the rows complete.
+    folders = {file.parent.relative_to(root).as_posix() + '/' for pattern in ('*/agent.json', 'standalone/*/agent.json')
+               for file in (root/'src/agents').glob(pattern)}
+    changed_code = [path for path in paths if path.startswith('src/agents/')]
+    return [name for name, row in config['checks'].items()
+            if name.startswith('agent_') and folders & set(row.get('paths', ()))
+            and any(path.startswith(tuple(row['paths'])) for path in changed_code)]
+
+
 def plan(root, mode, targets='', paths=None):
     config = json.loads((root/'src/smoke-map.json').read_text())
     paths = changed(root) if paths is None else paths
@@ -192,7 +203,11 @@ def plan(root, mode, targets='', paths=None):
     for check in levels:
         if levels[check] == 'fast' and check not in config['fast']:
             levels[check] = 'skip'
-    release_only = use_owned_sets(root, config, general_paths, levels) if mode == 'fast' and not targets and general_paths else []
+    release_only, whole = [], []
+    if mode == 'fast' and not targets and general_paths:
+        release_only = use_owned_sets(root, config, general_paths, levels)
+        whole = whole_suites(root, config, general_paths)
+        levels.update(dict.fromkeys(whole, 'normal'))
     # Stateful core sections share fixture prerequisites; retain those at fast.
     if any(level in ('normal','slow') for check,level in levels.items() if check.startswith('core_')):
         for check in levels:
@@ -204,7 +219,7 @@ def plan(root, mode, targets='', paths=None):
             if levels[check] != 'skip':
                 levels[check] = 'fast' if check in config['fast'] else 'skip'
     return {'action': 'checks', 'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels,
-            'agents_only': agents_only, 'release_only': release_only}
+            'agents_only': agents_only, 'release_only': release_only, 'whole': whole}
 
 
 if __name__ == '__main__':
@@ -220,6 +235,8 @@ if __name__ == '__main__':
     rows = ''.join(f'{name}\t{level}\n' for name, level in result['checks'].items())
     if result['action'] != 'checks':
         rows += f"@action\t{result['action']}\n"
+    if result.get('whole'):
+        rows += f"@whole\t{' '.join(result['whole'])}\n"
     Path(args.out).write_text(rows)
     print(f'SELECTION {args.mode.upper()}')
     if result['fallback']:
@@ -234,5 +251,7 @@ if __name__ == '__main__':
         print(f"  {letter}: {level if args.mode != 'fast' or letter in result['reasons'] else 'not selected'} — {result['reasons'].get(letter,'unchanged')}")
     for name, level in result['checks'].items():
         if level != 'skip': print(f'  check {name}: {level}')
+    if result.get('whole'):
+        print('  whole suites of the changed agents, one after another: ' + ' '.join(result['whole']))
     for name in result.get('release_only', ()):
         print(f'  release-only: {name}')

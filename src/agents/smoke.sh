@@ -32,6 +32,9 @@ agent_pack() {
   out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents -p agent_versions_test.py -v 2>&1); rc=$?
   ok_exit "every bundled agent declares its own version and release day" "$rc"
   [ "$rc" = 0 ] || echo "$out"
+  out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents -p agent_map_test.py -v 2>&1); rc=$?
+  ok_exit "every agent has its own check, and the check's row names every file the agent loads" "$rc"
+  [ "$rc" = 0 ] || echo "$out"
   # The agent shards' own Bun wrappers keep a failure's diff and location.
   out=$(python3 -B smoke_bun_test.py 2>&1); rc=$?
   ok_exit "the agent shards' Bun failures retain their diff and source location" "$rc"
@@ -58,6 +61,13 @@ agent_pack() {
     ok_exit "agent metadata help and the Python env-file vectors" "$rc"
     [ "$rc" = 0 ] || echo "$out"
   fi
+}
+
+# A landing tool does not run as root: it names these parts, and the author and the readers run them by hand.
+root_parts() {
+  [ "$MODE" = fast ] || return 0
+  echo "  NOT RUN, needs root: $*"
+  return 1
 }
 
 # Each agent's own shard, moved from ../smoke.sh unchanged.
@@ -139,12 +149,19 @@ agent_server_info() {
     out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/standalone/server-info -p 'test_*.py' -v 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "server-info fixed sections and argument refusal" "$rc"
-    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/debug -p 'test_*.py' -v 2>&1); rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "debug agent doctor and required-settings tests" "$rc"
     out=$(PYTHONDONTWRITEBYTECODE=1 CLIENT_BIN="$D" timeout 120 ./clients/java/tests/daemon.sh python3 ./agents/standalone/server-info/check.py 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "standalone install, host facts and removal" "$rc"
+  else skipped=$((skipped+1)); fi
+}
+
+agent_debug() {
+  if normal; then
+    sec "debug doctor and required settings"
+    local out rc
+    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/debug -p 'test_*.py' -v 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "debug agent doctor and required-settings tests" "$rc"
   else skipped=$((skipped+1)); fi
 }
 
@@ -155,6 +172,7 @@ agent_systemd() {
     out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/standalone/systemd -p 'test_*.py' -v 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "systemd role tiers and exact unit scope" "$rc"
+    root_parts agents/standalone/systemd/check.py || return 0
     out=$(PYTHONDONTWRITEBYTECODE=1 CLIENT_BIN="$D" timeout 120 ./clients/java/tests/daemon.sh sudo -n --preserve-env=AB_TEST_TCP,AB_TEST_OWNER,AB_TEST_OWNER_TOKEN,AB_TEST_DIR,CLIENT_BIN,PYTHONDONTWRITEBYTECODE python3 ./agents/standalone/systemd/check.py 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "systemd standalone install and real privilege loss" "$rc"
@@ -169,6 +187,7 @@ agent_git() {
     out=$(AUTOPULL_BUS_FIXTURE="$fixture" SMOKE_TEST_SET="$(level)" PYTHONDONTWRITEBYTECODE=1 AGENT_BUS_TMP="$D" python3 -m unittest discover -s agents/standalone/git -p 'test_*.py' -v 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "git operations and refusal boundaries" "$rc"
+    root_parts agents/standalone/git/ssh_check.py agents/standalone/git/check.py || return 0
     out=$(sudo -n env AB_TEST_DIR="$D" PYTHONDONTWRITEBYTECODE=1 python3 ./agents/standalone/git/ssh_check.py 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "git configured SSH key and account fallback" "$rc"
@@ -210,6 +229,9 @@ agent_ai() {
     out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/ai -p 'test_*.py' -v 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "AI proxy provider transport, bounds and key secrecy" "$rc"
+    out=$(PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s agents/shared -p test_batch_job.py -v 2>&1); rc=$?
+    echo "$out" | sed 's/^/  /'
+    ok_exit "the shared batch job's own tests" "$rc"
   else skipped=$((skipped+1)); fi
 }
 

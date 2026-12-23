@@ -25,8 +25,9 @@ smoke_options() {
 
 # The caller's bus identity is checked before smoke.sh clears its session.
 # Only marked children of a checked driver may reuse its lock check.
+# A fast run needs the lock only when it starts whole agent suites: it says so with "whole".
 smoke_require_gate_lock() {
-  [ "$MODE" = normal ] || [ "$MODE" = slow ] || return 0
+  [ "$MODE" = normal ] || [ "$MODE" = slow ] || [ "${1:-}" = whole ] || return 0
   [ "$SMOKE_DRIVER_CHILD" = 0 ] || return 0
   local status caller holders holder
   status=$(timeout 10s agent-bus status) || {

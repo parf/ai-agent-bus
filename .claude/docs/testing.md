@@ -19,6 +19,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install, the npm container acceptance) are selected only by `--slow all`.
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
+- A landing that changes an agent runs that agent's [whole suite](#agent-shards) instead of its fast list.
 - A fast candidate over 15 seconds fails with a report that names each command it had to stop. It must be narrowed, never given a bigger budget.
 - A fast command marked `"beside": true` in that map starts with its shard and runs beside the shard's other commands, under the same 15 seconds. Its output comes whole after theirs. Mark a command only when it writes no file, port or lock that another one uses.
 - The Rust client runs one call test when Rust client files change or during `--slow all`. A change limited to the crate version or changelog skips it. Cargo builds the test executable before the timed window.
@@ -41,6 +42,13 @@ The agent shards live in `src/agents/smoke.sh`, and each agent names the shared 
 |---|---|
 | Only inside `src/agents/`, with prose at most | The checks that own a changed path, plus `agent_pack`, the pack contract; every other check is skipped. An agent file no check owns runs every agent check |
 | Any other | Like every subsystem: an agent shard tagged with a changed letter, or a reverse dependency of one, runs at the requested set, the rest at fast |
+
+At `--fast`, each agent whose folder changed, or whose suite loads a changed file under `src/agents/`, runs its whole suite:
+
+- The whole suites start after the fast checks, one after another. A hand-run `--fast` that selects one needs your own hold on [the gate lock](#the-gate-lock).
+- An agent's row in `src/smoke-map.json` names every file under `src/agents/` that the agent or its tests import. `src/agents/agent_map_test.py`, part of `agent_pack`, fails with the missing path, or with the folder of an agent that has no check.
+- A landing runs nothing as root. The root parts of #git and #systemd are named in the output as `NOT RUN, needs root`; the author and the readers run them by hand.
+- Limit: the whole suites one landing selects must stay under about 7 minutes, because the gate holds its lock for 15 minutes and reruns a red once. Measured 2026-12-23: all of them take 371 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
 
 ## Quarantine
 
@@ -65,7 +73,7 @@ A check that goes green only on the gate's rerun is quarantined in the `quaranti
 
 ## The gate lock
 
-- Before any normal, `--slow`, or mutant gate, take the `slow` bus lock on `smoke-gate` with a 15-minute ttl, extend before expiry if needed, and release it afterward.
+- Before any normal, `--slow`, or mutant gate, and before a hand-run `--fast` that runs a whole agent suite, take the `slow` bus lock on `smoke-gate` with a 15-minute ttl, extend before expiry if needed, and release it afterward.
 - A hand-run suite or mutant run beyond one focused test takes that lock under the worker's own bus name; focused non-mutant checks need no lock.
 - This resource record (`lock://smoke-gate`) is owned by `parf`; `#ab-gate` takes it as `parf` for every landing, and its Maintainers include `#ab-w1a..c`, `#ab-w2a..c`, `#ab-qa1`, `#ab-qa2`, `#ab-dir`, `#ab-lead1`, `#ab-lead2`, `#r/cto` and `#claude/ab-main` (owner, 2026-12-17) ([Team v2](../../Plans/Team.v2/README.md#roles)). If absent, its Owner registers it and grants those Maintainers before gates run.
 - Normal and slow smoke runs, including hand-run shards, refuse when the caller does not hold that lock. Marked children reuse their driver's check. This prevents accidental unlocked runs; it is not a security boundary: deliberately exporting `SMOKE_CHILD_SHARD`, `SMOKE_CHILD_PLAN` and `SMOKE_PLAN` for an existing plan file can bypass it.

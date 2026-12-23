@@ -47,6 +47,7 @@ if [ -z "$SHARD" ]; then
     links) python3 -B ./check-links.py; exit $? ;;
     empty) exit 0 ;;
   esac
+  [ -z "${LEVELS[@whole]:-}" ] || smoke_require_gate_lock whole || exit $?
 fi
 SELF=$PWD/$(basename "$0")
 smoke_cores=$(nproc)
@@ -111,7 +112,7 @@ SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages pro
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename light_client web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
-  agent_slack agent_telegram agent_talk agent_discord agent_server_info agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
+  agent_slack agent_telegram agent_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
   case " ${SHARDS[*]} " in
     *" $SHARD "*) ;;
@@ -121,12 +122,12 @@ fi
 
 # Each shard that uses fixed ports gets a disjoint range of fifteen from
 # PORT. Linear mocks GraphQL in-process, Bedrock's fixture binds 127.0.0.1:0 and
-# so do Talk's own daemon and fake server; the runner's Web Face contract uses its
-# own Unix socket. None needs fixed ports or the common daemon.
+# so do Talk's own daemon and fake server, and Debug starts nothing; the runner's
+# Web Face contract uses its own Unix socket. None needs fixed ports or the common daemon.
 # npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
 # npm_pack uses only local archive files. light_client has only sockets of its own.
 smoke_shard_uses_ports() {
-  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != agent_talk ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ] && [ "$1" != light_client ]
+  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != agent_talk ] && [ "$1" != agent_debug ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ] && [ "$1" != light_client ]
 }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
@@ -194,6 +195,8 @@ if [ -z "$SHARD" ]; then
   # turns a refusal into something that runs for ever must fail the run.
   LIMIT=${SMOKE_SHARD_TIMEOUT:-$( [ "$MODE" = slow ] && echo 600 || echo 240 )}
   t0=$(date +%s%3N)
+  # A landing's whole agent suites follow the other shards, one after another: some start real databases.
+  for turn in together alone; do
   next_port=$PORT
   for name in "${SHARDS[@]}"; do
     shard_port=0
@@ -201,6 +204,7 @@ if [ -z "$SHARD" ]; then
       shard_port=$next_port
       next_port=$((next_port + 15))
     fi
+    case " ${LEVELS[@whole]:-} " in *" $name "*) [ "$turn" = alone ] || continue ;; *) [ "$turn" = together ] || continue ;; esac
     ( s0=$(date +%s%3N)
       child=""
       # The driver kills this timing wrapper. Forward that signal to
@@ -213,8 +217,10 @@ if [ -z "$SHARD" ]; then
       wait "$child"
       echo $? >"$SMOKE_OUT/$name.rc"
       echo "$(( $(date +%s%3N) - s0 )) $name" >"$SMOKE_OUT/$name.wall" ) &
+    [ "$turn" = together ] || wait
   done
   wait
+  done
   wall=$(( $(date +%s%3N) - t0 ))
   pass=0; fail=0; skipped=0
   for name in "${SHARDS[@]}"; do
@@ -248,6 +254,7 @@ if [ -z "$SHARD" ]; then
       echo "FAST skipped $skipped sections and the race detector."
     fi
   fi
+  cat "$SMOKE_OUT"/*.log | sed -n 's/^  \(NOT RUN, needs root\)/\1/p'
   if [ -s "$SMOKE_QUARANTINE" ]; then
     echo "QUARANTINED $(wc -l <"$SMOKE_QUARANTINE") checks, skipped until their J lands: $(awk -F '\t' '{ printf "%s%s / %s (%s)", (NR > 1 ? ", " : ""), $1, $2, $3 }' "$SMOKE_QUARANTINE")"
   fi
@@ -315,6 +322,10 @@ fi
 [ -z "${SMOKE_TEST_PATTERN:-}" ] || LEVELS[$SHARD]=normal
 # An explicit shard is always run, even when it is outside the changed paths.
 [ "${LEVELS[$SHARD]:-normal}" != skip ] || LEVELS[$SHARD]=fast
+# By hand, a whole agent suite takes --normal, which asks for the gate lock.
+if [ "$MODE" = fast ] && [ "$SMOKE_DRIVER_CHILD" = 0 ] && [ -z "${SMOKE_TEST_PATTERN:-}" ]; then
+  case " ${LEVELS[@whole]:-} " in *" $SHARD "*) LEVELS[$SHARD]=fast ;; esac
+fi
 if [ "$(level)" = fast ]; then
   python3 -B ./smoke-fast.py "$SHARD"
   rc=$?

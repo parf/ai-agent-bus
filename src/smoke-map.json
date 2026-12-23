@@ -239,7 +239,10 @@
         "src/agents/shared/subscription-port.ts",
         "src/agents/shared/subscriptions.test.ts",
         "src/agents/shared/test-network.ts",
-        "src/testdata/subscriptions.json"
+        "src/testdata/subscriptions.json",
+        "src/agents/imap/filter-vectors.json",
+        "src/agents/shared/image.ts",
+        "src/agents/telegram/telegramapi.ts"
       ]
     },
     "agent_telegram": {
@@ -255,7 +258,11 @@
         "src/agents/shared/subscriptions.ts",
         "src/agents/shared/subscription-port.ts",
         "src/agents/shared/subscriptions.test.ts",
-        "src/agents/shared/test-network.ts"
+        "src/agents/shared/test-network.ts",
+        "src/agents/shared/image.ts",
+        "src/agents/slack/b29-fixture.ts",
+        "src/agents/slack/daemon.ts",
+        "src/agents/slack/routing.ts"
       ]
     },
     "agent_talk": {
@@ -281,21 +288,35 @@
       "paths": [
         "src/agents/standalone/server-info/",
         "src/agents/standalone/systemctl-fixture.py",
-        "src/agents/standalone/install.py"
+        "src/agents/standalone/install.py",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/metadata_contract.py"
+      ]
+    },
+    "agent_debug": {
+      "tags": "L",
+      "paths": [
+        "src/agents/debug/",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/metadata_contract.py"
       ]
     },
     "agent_systemd": {
       "tags": "FGL",
       "paths": [
         "src/agents/standalone/systemd/",
-        "src/agents/standalone/install.py"
+        "src/agents/standalone/install.py",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/metadata_contract.py"
       ]
     },
     "agent_git": {
       "tags": "BGL",
       "paths": [
         "src/agents/standalone/git/",
-        "src/agents/standalone/install.py"
+        "src/agents/standalone/install.py",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/metadata_contract.py"
       ]
     },
     "agent_logwatch": {
@@ -303,13 +324,20 @@
       "paths": [
         "src/agents/standalone/logwatch/",
         "src/agents/standalone/systemctl-fixture.py",
-        "src/agents/standalone/install.py"
+        "src/agents/standalone/install.py",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/metadata_contract.py",
+        "src/agents/shared/subscription_filters.py",
+        "src/agents/shared/subscriptions.py"
       ]
     },
     "agent_sessions": {
       "tags": "L",
       "paths": [
-        "src/agents/standalone/tmux-sessions/"
+        "src/agents/standalone/tmux-sessions/",
+        "src/agents/shared/envfile.py",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/metadata_contract.py"
       ]
     },
     "agent_ai": {
@@ -407,7 +435,8 @@
       "paths": [
         "src/agents/smtp/",
         "src/agents/shared/mail.py",
-        "src/agents/shared/mail_oauth.py"
+        "src/agents/shared/mail_oauth.py",
+        "src/agents/shared/metadata.py"
       ]
     },
     "agent_imap": {
@@ -416,7 +445,10 @@
         "src/agents/imap/",
         "src/agents/shared/file_caller.py",
         "src/agents/shared/mail.py",
-        "src/agents/shared/mail_oauth.py"
+        "src/agents/shared/mail_oauth.py",
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/subscription_filters.py",
+        "src/agents/shared/subscriptions.py"
       ]
     },
     "agent_webhook": {
@@ -468,7 +500,8 @@
         "src/agents/shared/change_sync.py",
         "src/agents/shared/subscriptions.py",
         "src/agents/shared/subscription_filters.py",
-        "src/agents/shared/metadata.py"
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/test_change_sync.py"
       ]
     },
     "agent_dbsync": {
@@ -504,7 +537,8 @@
         "src/agents/shared/subscription_filters.py",
         "src/testdata/event-rings.json",
         "src/testdata/subscriptions.json",
-        "src/clients/python/"
+        "src/clients/python/",
+        "src/agents/shared/metadata.py"
       ]
     },
     "agent_discord": {
@@ -521,7 +555,8 @@
         "src/agents/shared/subscription-port.ts",
         "src/agents/shared/subscriptions.test.ts",
         "src/agents/slack/daemon.ts",
-        "src/testdata/subscriptions.json"
+        "src/testdata/subscriptions.json",
+        "src/agents/shared/image.ts"
       ]
     },
     "agent_pack": {
@@ -551,7 +586,10 @@
         "src/agents/transcribe/package.sh",
         "src/agents/voyage/package.sh",
         "src/agents/linear/package.sh",
-        "src/agents/webhook/package.sh"
+        "src/agents/webhook/package.sh",
+        "src/agents/bedrock/package.sh",
+        "src/agents/dbsync/package.sh",
+        "src/agents/filescan/package.sh"
       ]
     }
   },
@@ -795,6 +833,29 @@
       },
       {
         "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "agents",
+          "-p",
+          "agent_map_test.py",
+          "-v"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "./agents/shared/image.test.ts"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
           "go",
           "test",
           "-count=1",
@@ -1005,6 +1066,21 @@
           "-B",
           "-m",
           "unittest",
+          "-v",
+          "test_server_info.ServerInfo.test_all_sections_and_commands",
+          "test_server_info.ServerInfo.test_no_arguments_ever_reach_a_command",
+          "test_server_info.ServerInfo.test_text_and_json_describe_the_same_fixed_commands"
+        ],
+        "cwd": "agents/standalone/server-info"
+      }
+    ],
+    "agent_debug": [
+      {
+        "argv": [
+          "python3",
+          "-B",
+          "-m",
+          "unittest",
           "discover",
           "-s",
           "agents/debug",
@@ -1012,19 +1088,6 @@
           "test_*.py",
           "-v"
         ]
-      },
-      {
-        "argv": [
-          "python3",
-          "-B",
-          "-m",
-          "unittest",
-          "-v",
-          "test_server_info.ServerInfo.test_all_sections_and_commands",
-          "test_server_info.ServerInfo.test_no_arguments_ever_reach_a_command",
-          "test_server_info.ServerInfo.test_text_and_json_describe_the_same_fixed_commands"
-        ],
-        "cwd": "agents/standalone/server-info"
       }
     ],
     "agent_systemd": [

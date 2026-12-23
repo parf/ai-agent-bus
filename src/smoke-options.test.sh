@@ -31,11 +31,12 @@ mkdir -p "$d/src/clients" "$d/src/agents" "$d/bin"
 cp ./smoke.sh ./smoke-options.sh "$d/src/"
 printf '%s\n' 'echo reached-port >>"$PROBE_MARKER"; exit 77' >"$d/src/smoke-port.sh"
 cat >"$d/src/smoke-select.py" <<'SELECT'
-import pathlib,re,sys
+import os,pathlib,re,sys
 out=pathlib.Path(sys.argv[sys.argv.index('--out')+1])
 source=pathlib.Path('smoke.sh').read_text()
 names=re.search(r'SHARDS=\((.*?)\)',source,re.S)[1].split()
-out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)]))
+out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)])
+               +(f'@whole\t{os.environ["PROBE_WHOLE"]}\n' if os.environ.get('PROBE_WHOLE') else ''))
 SELECT
 cat >"$d/bin/agent-bus" <<'STUB'
 #!/bin/bash
@@ -120,6 +121,9 @@ PROBE_STATUS_ERROR=1 probe status-error 2 --normal
 PROBE_BAD_JSON=1 probe bad-status 2 --normal
 PROBE_HOLDER_ERROR=1 probe holder-error 2 --normal
 PROBE_HOLDER='' probe fast-needs-no-lock 77 --fast
+PROBE_WHOLE=agent_speech PROBE_HOLDER='' probe fast-whole-suite-needs-the-lock 2 --fast
+PROBE_WHOLE=agent_speech PROBE_HOLDER=parf probe fast-whole-suite-refuses-another-holder 2 --fast
+PROBE_WHOLE=agent_speech PROBE_HOLDER='#worker@test' probe fast-whole-suite-own-lock 77 --fast
 PROBE_HOLDER='' probe hand-normal-shard 2 --normal --shard agent_db
 PROBE_HOLDER='' probe hand-slow-shard 2 --slow --shard agent_db
 PROBE_HOLDER='' SMOKE_DRIVER_CHILD=1 probe stale-child-state 2 --normal --shard core
@@ -143,9 +147,11 @@ cat >"$d/src/smoke-port.sh" <<'PORT'
 smoke_port() {
   [ "$1" -le 1000 ] || { echo "smoke: $1 ports do not fit a block of 1000"; return 2; }
   if [ -n "$SHARD" ]; then
+    [ -z "${PROBE_HAND:-}" ] || return 0
     [ "$SMOKE_DRIVER_CHILD" = 1 ] || { echo 'driver child lost its marker'; exit 96; }
     printf '%s\t%s\n' "$SHARD" "$PORT" >>"$PROBE_MARKER"
     if [ "$SHARD" != agent_linear ]; then
+      if [ -n "${PROBE_ORDER:-}" ]; then echo "start $SHARD" >>"$PROBE_ORDER"; sleep .3; echo "end $SHARD" >>"$PROBE_ORDER"; fi
       echo '1 0 0' >"$SMOKE_OUT/$SHARD.result"
       exit 0
     fi
@@ -161,6 +167,7 @@ BUILD
 cat >"$d/src/agents/smoke.sh" <<'AGENT'
 agent_linear() {
   sec "portless Linear"
+  echo '  NOT RUN, needs root: a probe'
   ok_exit "dispatch portless Linear fixture" 0
 }
 AGENT
@@ -190,6 +197,39 @@ for name in go_checks go_unit go_release; do
   grep -Eq "^[[:space:]]+[0-9]+ $name$" <<<"$times" || { echo "missing split-shard time for $name: $output"; exit 1; }
 done
 echo 'normal driver fits the default port block, dispatches Linear without invoking a daemon and times each Go shard: green'
+
+# A landing's whole suites start after every other shard has ended, one after another, and what needs root is named.
+export PROBE_ORDER="$d/order"
+rm -f "$PROBE_MARKER"
+rc=0
+output=$(TMPDIR="$d" PROBE_WHOLE='go_unit agent_speech' PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --fast 2>&1) || rc=$?
+[ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] || { echo "whole suites: rc $rc: $output"; exit 1; }
+[ "$(tail -n 4 "$PROBE_ORDER")" = $'start go_unit\nend go_unit\nstart agent_speech\nend agent_speech' ] && [ "$(wc -l <"$PROBE_ORDER")" = 8 ] || {
+  echo "whole suites did not run alone, after the others: $(cat "$PROBE_ORDER")"; exit 1;
+}
+[ "$(LC_ALL=C sort "$PROBE_MARKER")" = "$expected" ] || { echo "whole suites changed the port ranges: $(cat "$PROBE_MARKER")"; exit 1; }
+[ "$(grep -c '^NOT RUN, needs root: a probe$' <<<"$output")" = 1 ] || { echo "the driver does not name what needs root: $output"; exit 1; }
+unset PROBE_ORDER
+echo 'print("the fast list of", __import__("sys").argv[1])' >"$d/src/smoke-fast.py"
+output=$(TMPDIR="$d" PROBE_HAND=1 PROBE_WHOLE=go_unit PROBE_HOLDER='' bash "$d/src/smoke.sh" --fast --shard go_unit 2>&1) || { echo "hand-run fast shard: $output"; exit 1; }
+[[ $output == *'the fast list of go_unit'* ]] || { echo "a hand-run fast shard ran a whole suite without the lock: $output"; exit 1; }
+echo 'whole agent suites need the lock, run last and alone, and name what needs root: green'
+
+# The real #git and #systemd shards with every command stubbed: a landing starts none as root, a normal run all three.
+root_commands() (
+  MODE=$1
+  source ./agents/smoke.sh
+  sec() { :; }; ok_exit() { :; }; normal() { :; }; level() { echo normal; }; client_fixture() { echo fixture; }
+  python3() { :; }; sudo() { echo 'AS ROOT'; }; timeout() { [[ " $* " != *' sudo '* ]] || echo 'AS ROOT'; }
+  D=$d skipped=0
+  { agent_git; agent_systemd; } | grep .
+)
+output=$(root_commands fast | grep -v '^ *$') || true
+[ "$output" = "$(printf '  NOT RUN, needs root: %s\n' 'agents/standalone/git/ssh_check.py agents/standalone/git/check.py' agents/standalone/systemd/check.py)" ] || {
+  echo "a landing's root parts: $output"; exit 1;
+}
+[ "$(root_commands normal | grep -c 'AS ROOT')" = 3 ] || { echo "a normal run lost a root part: $(root_commands normal)"; exit 1; }
+echo 'a landing runs nothing as root and names what it left out: green'
 
 # The CPU cap: a capped driver re-runs itself through systemd-run exactly once (children never wrap again), a scope
 # that cannot start warns and runs uncapped; unset or SMOKE_CPU_PERCENT=0 says off and does not call it. A stub stands

@@ -23,10 +23,40 @@ class Selection(unittest.TestCase):
         for mode in ('normal', 'fast'):
             p = self.plan(['src/agents/telegram/receive.ts'], mode)
             self.assertTrue(p['agents_only'])
-            self.assertEqual(p['checks']['agent_telegram'], mode)
+            self.assertEqual(p['checks']['agent_telegram'], 'normal')
+            self.assertEqual(p['whole'], ['agent_telegram'] if mode == 'fast' else [])
             self.assertEqual(p['checks']['agent_pack'], mode)
             running = {name for name, level in p['checks'].items() if level != 'skip'}
             self.assertEqual(running, {'agent_telegram', 'agent_pack'}, mode)
+
+    def whole(self, *paths):
+        p = self.plan(list(paths), 'fast')
+        self.assertEqual({p['checks'][name] for name in p['whole']} - {'normal'}, set())
+        return set(p['whole']), {name for name, level in p['checks'].items() if name.startswith('agent_') and level == 'fast'}
+
+    def test_a_landing_runs_the_whole_suite_of_every_agent_that_loads_a_changed_file(self):
+        self.assertEqual(self.whole('src/agents/shared/mail.py'), ({'agent_smtp', 'agent_imap'}, {'agent_pack'}))
+        self.assertEqual(self.whole('src/agents/debug/debug.py'), ({'agent_debug'}, {'agent_pack'}))
+        # Discord's tests start Slack's fake daemon, and so do Telegram's.
+        self.assertEqual(self.whole('src/agents/slack/daemon.ts'), ({'agent_slack', 'agent_discord', 'agent_telegram'}, {'agent_pack'}))
+        # The shared file's own tests stay a fast check beside the agents'.
+        self.assertEqual(self.whole('src/agents/shared/change_sync.py'), ({'agent_filescan', 'agent_dbsync'}, {'agent_pack', 'agent_subscriptions'}))
+        python, _ = self.whole('src/agents/shared/metadata.py')
+        self.assertEqual((len(python), python & {'agent_telegram', 'agent_slack', 'agent_discord'}), (22, set()))
+
+    def test_a_landing_keeps_the_fast_lists_when_no_agents_own_code_changed(self):
+        agents = {name for name in json.loads((ROOT/'src/smoke-map.json').read_text())['fast'] if name.startswith('agent_')}
+        for path, fast in (('src/internal/core/core.go', agents), ('src/agents/protocol.json', agents - {'agent_guide'}),
+                           ('src/clients/python/agent_bus.py', None), ('src/testdata/subscriptions.json', None), ('src/smoke.sh', agents)):
+            with self.subTest(path=path):
+                whole, running = self.whole(path)
+                self.assertEqual(whole, set())
+                self.assertTrue(running)
+                self.assertEqual(running, fast or running)
+        # Another layer's change beside an agent's makes no other agent's suite whole.
+        whole, running = self.whole('src/internal/core/core.go', 'src/agents/ai/ai.py')
+        self.assertEqual(whole, {'agent_ai'})
+        self.assertIn('agent_git', running)
 
     def test_an_agent_change_runs_setups_bundle_contract(self):
         # An agent file setup's bundle contract does not list makes setup refuse the release archive,
@@ -119,6 +149,11 @@ class Selection(unittest.TestCase):
             self.assertIn('check agent_pack: normal',run.stdout)
             self.assertIn('agent pack only',run.stdout)
             self.assertNotIn('check go_unit',run.stdout)
+            self.assertNotIn('@whole',(repo/'plan').read_text())
+            run = subprocess.run(['python3',str(repo/'src/smoke-select.py'),'--mode','fast','--out',str(repo/'plan')],capture_output=True,text=True,timeout=10)
+            self.assertEqual(run.returncode,0,run.stdout+run.stderr)
+            self.assertIn('  whole suites of the changed agents, one after another: agent_rag',run.stdout.splitlines())
+            self.assertIn('@whole\tagent_rag',(repo/'plan').read_text().splitlines())
 
     def test_shared_router_selects_both_platforms(self):
         p = self.plan(['src/agents/shared/router.ts'])
@@ -559,7 +594,7 @@ class Selection(unittest.TestCase):
     def test_an_agent_file_no_check_owns_runs_every_agent_check(self):
         # Fail closed: a pack file outside every check's paths is a shared
         # helper, so every agent check runs, and still nothing outside the pack.
-        p = self.plan(['src/agents/shared/metadata_contract.py'], 'normal')
+        p = self.plan(['src/agents/protocol.json'], 'normal')
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
         agent_checks = {n for n, row in config['checks'].items() if 'L' in row['tags']}
         self.assertGreater(len(agent_checks), 10)
@@ -574,7 +609,7 @@ class Selection(unittest.TestCase):
         pack = {'src/agents/' + f for f in (
             'VERSION', 'CHANGELOG.md', 'smoke.sh', 'package.sh', 'agent_docs.py', 'agent_docs_test.py',
             'docs_order_test.py', 'shared/test_help_golden.py', 'shared/metadata_contract.py', 'shared/test_envfile.py',
-            'protocol.json', 'protocol_test.py', 'agent_versions_test.py',
+            'protocol.json', 'protocol_test.py', 'agent_versions_test.py', 'agent_map_test.py',
             'shared/image.ts', 'shared/image.test.ts', 'shared/test_image.py')}
         config = json.loads((ROOT/'src/smoke-map.json').read_text())
         prefixes = [prefix for row in config['checks'].values() for prefix in row.get('paths', [])]
