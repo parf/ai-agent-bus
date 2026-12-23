@@ -171,7 +171,7 @@ func TestClearDoesNotChangeAnAdmittedName(t *testing.T) {
 	b.restore()
 }
 
-func TestTakeoverDetachesUnlessThisSessionTookOver(t *testing.T) {
+func TestTakeoverDetaches(t *testing.T) {
 	f := start(t, ownID, false)
 	c := f.live()
 	f.evict <- syscall.SIGUSR2
@@ -181,11 +181,6 @@ func TestTakeoverDetachesUnlessThisSessionTookOver(t *testing.T) {
 		f.send(q)
 		f.want(refused(q, parentTaken))
 	}
-	g := start(t, ownID, true)
-	other := g.live()
-	g.evict <- syscall.SIGUSR2
-	g.send(call)
-	other.expect(call)
 }
 
 func TestRefusalNeverPrintsCredentials(t *testing.T) {

@@ -562,17 +562,39 @@ both("the bound session itself, refused its name, does not ask for a fork name",
   expect((await got.call("ab_ls", {})).isError).toBe(true);
 });
 
-// Two --take-over faces started together must not evict each other: the taker
-// ignores the let-go signal.
-both("a face started with --take-over ignores the let-go signal", async () => {
-  const got = await face((_req, url) => url.pathname === "/consume"
-    ? new Promise<Response>(r => setTimeout(() => r(new Response(null, { status: 204 })), 150))
-    : new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" });
-  await settle(300);
+// Of two --take-over faces started together one keeps the name: until a taker
+// reads it, it ignores the let-go signal, and after that it lets go like any other.
+today("connector/ tests the light client's, which has the name once it is attached", "a face started with --take-over ignores the let-go signal until it reads the name", async () => {
+  let first = true;
+  const got = await face((_req, url) => {
+    if (url.pathname !== "/consume") return new Response("no", { status: 404 });
+    if (!first) return Bun.sleep(100).then(() => new Response(null, { status: 204 }));
+    first = false;
+    return Bun.sleep(800).then(() => new Response(null, { status: 204 }));
+  }, { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1" });
+  for (let i = 0; i < 100 && first; i++) await Bun.sleep(10);
   process.kill(got.pid!, "SIGUSR2");
-  await settle(400);
+  await Bun.sleep(300);
   expect((await got.call("ab_ls", {})).isError).toBe(false);
 });
+
+both("a face started with --take-over lets go like any other once it reads the name, and then never reads it again", async () => {
+  let consumes = 0;
+  const got = await face((_req, url) => {
+    if (url.pathname !== "/consume") return new Response("no", { status: 404 });
+    consumes++;
+    return Bun.sleep(100).then(() => new Response(null, { status: 204 }));
+  }, { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1", AGENT_BUS_PUSH_RECHECK_MS: "100" });
+  await settle(500);
+  expect(consumes).toBeGreaterThan(1);
+  process.kill(got.pid!, "SIGUSR2");
+  await settle(300);
+  const before = consumes, said = await got.call("ab_ls", {});
+  expect(said.isError).toBe(true);
+  expect(said.text).toContain("#face@test was taken over by another session");
+  await settle(500);
+  expect(consumes).toBe(before);
+}, 30_000);
 
 import { Bus, BusError } from './bus.ts';
 import {mkdir,mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';

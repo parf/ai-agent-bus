@@ -213,3 +213,24 @@ func TestAReusedPIDClearsThePreviousForkMark(t *testing.T) {
 		t.Fatalf("expected no fork mark for the new parent, got %v", err)
 	}
 }
+
+// Of two sessions started with --take-over one keeps the name: before it is
+// attached a taker is not asked to let go, and after that it is like any other.
+func TestATakerLetsGoOnlyOnceItHasTheName(t *testing.T) {
+	f := start(t, "bound", true)
+	f.evict <- syscall.SIGUSR2
+	for len(f.evict) > 0 {
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond) // it has been judged, too
+	c := f.live()
+	f.send(another)
+	c.expect(another)
+	check(t, c.Answer([]byte("2"), []byte(reply)))
+	f.want(reply + "\n")
+	f.evict <- syscall.SIGUSR2
+	c.next(link.TypeDetach)
+	f.contains(parentTaken)
+	f.send(call)
+	f.want(refused(call, parentTaken))
+}

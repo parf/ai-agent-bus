@@ -935,7 +935,7 @@ const firstReadWait = (v = process.env.AGENT_BUS_PUSH_FIRST_READ_MS): number => 
 let clientReady = mode !== "claude";
 let firstRead: ReturnType<typeof setTimeout> | undefined;
 let leaving = false; // the client is gone: nothing reads for it any more
-// Asked for the session this launcher bound. A fork is another, so it takes nothing over and does let go.
+// Until this face reads the name. Asked for the session this launcher bound. A fork is another, so it takes nothing over and does let go.
 let takeover = process.env.AGENT_BUS_TAKEOVER === "1";
 const sessionFile = () => process.env.AGENT_BUS_SESSION_FILE;
 // A fork is a session the runtime started from this one under another id, so
@@ -1005,14 +1005,16 @@ held.notice = (s) => { void tell(s).catch(() => {}); };
 function readInbox(afterRename = false): void {
   if (!clientReady || leaving || !deliver || takenOver || push?.running()) return;
   push = startPush(bus, deliver, log, undefined, afterRename ? RENAME_READER_RETRY_MS : 0, process.env, refuse, () => {
+    takeover = false; // it has the name: from here on it can be asked to let go, and does not ask again
     if (refusal) log(`push: ${bus.name} is readable again`);
     refusal = undefined;
   }, held);
 }
 
 // An explicit takeover elsewhere asks this face to let go. A face started with
-// --take-over itself ignores it, so two takers never evict each other, unless
-// its own launcher has written that the name is lost: that is final.
+// --take-over ignores it until it reads the name itself, so of two takers one
+// keeps it. What its own launcher has written is final for either: the name is
+// lost.
 const lostName = (): boolean => { try { loadSessionEnv(); } catch { /* the file is gone with the launcher */ } return process.env.AGENT_BUS_LOST === "1"; };
 process.on("SIGUSR2", () => { if (lostName() || !takeover) letGo(); });
 function letGo(): void {

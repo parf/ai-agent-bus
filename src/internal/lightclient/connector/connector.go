@@ -194,6 +194,7 @@ func (s *session) loop(ctx context.Context) error {
 			return r.err
 		}
 		if r.peer != nil {
+			s.ignoreTakeover.Store(false) // it has the name, and from here on can be asked for it
 			s.downReason = unavailable
 			started := time.Now()
 			r.code, err = s.online(ctx, r.peer)
