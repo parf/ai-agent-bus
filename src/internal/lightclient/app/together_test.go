@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,15 +64,45 @@ func takesOver(c *claude) {
 
 func light(*claude) {}
 
-// lets waits until a session's tools say that its name is gone.
-func (c *claude) letsGo() {
+// letsGo waits until a session's tools say that its name was taken over, or one
+// of these other things.
+func (c *claude) letsGo(others ...string) {
 	c.w.t.Helper()
 	until(c.w.t, c.name+" lets go", func() bool {
 		l := c.answer(c.calls("ab_ls", nil))
-		return strings.Contains(l.raw, "taken over")
+		return slices.ContainsFunc(append(others, "taken over"), func(words string) bool { return strings.Contains(l.raw, words) })
 	})
 }
 
+// stream sends numbered messages without a pause, to each of these in turn,
+// until its end, which gives their texts.
+func (w *world) stream(what string, to ...*claude) (end func() []string) {
+	var texts []string
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-w.t.Context().Done(): // the test has failed
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			texts = append(texts, fmt.Sprintf("%s, %d.", what, i))
+			_, err := w.peer.Send(w.t.Context(), protocol.Envelope{To: to[i%len(to)].name, Body: texts[i]})
+			if err != nil && w.t.Context().Err() == nil {
+				w.t.Error(err)
+			}
+		}
+	}()
+	return func() []string { close(stop); <-done; return texts }
+}
+
+// Messages come all the time while the name changes hands. The one that the
+// holder has in hand at that moment can be lost: whether its Claude was shown it
+// is not known, so nobody else gets it. The light client says so in its log,
+// today's face does not. No other message may be missing, and none comes twice.
 func TestEitherFaceTakesANameOverFromTheOther(t *testing.T) {
 	for what, faces := range map[string][2]func(*claude){"new from today's": {todays, light}, "today's from new": {light, todays}, "new from new": {light, light}} {
 		t.Run(what, func(t *testing.T) {
@@ -81,13 +112,50 @@ func TestEitherFaceTakesANameOverFromTheOther(t *testing.T) {
 			w.send("#one@h", "to the holder")
 			holder.sees("to the holder")
 
+			end := w.stream("under way", holder)
+			holder.sees("under way")
 			taker := w.begins("#one@h", takesOver, faces[1])
-			holder.letsGo()
-			until(t, "the holder's read has ended or the taker reads", func() bool { readers, _ := w.inbox("#one@h"); return readers == 1 })
-			time.Sleep(200 * time.Millisecond) // the daemon may still know the holder's last read
-			w.send("#one@h", "to the taker")
+			taker.sees("under way")
+			if taker.today && !holder.today {
+				// J243: today's face asks for the name only when a read of its
+				// own is refused. It may also get one in between two of the
+				// holder's, which then finds that its name is read elsewhere.
+				// When J243 is fixed, only "was taken over" will do here.
+				holder.letsGo("already read by another session")
+			} else {
+				holder.letsGo()
+			}
+			texts := end()
+			w.send("#one@h", "to the taker") // the last one: all others are taken before it
 			taker.sees("to the taker")
 			taker.tool("#bus", "ab_ls", nil)
+			w.ended = func(log string) {
+				var missing []string
+				for _, text := range texts {
+					n := len(holder.pushed(text)) + len(taker.pushed(text))
+					if n > 1 {
+						t.Errorf("%q was shown %d times", text, n)
+					} else if n == 0 {
+						missing = append(missing, text)
+					}
+				}
+				if len(missing) > 1 {
+					t.Errorf("%d of %d messages were lost, and only one can be in hand: %q", len(missing), len(texts), missing)
+				}
+				// The line does not say which message, and few runs lose one:
+				// TestAnIdleBackendLeavesUnlessItHoldsAMessage checks the line.
+				named := strings.Count(log, "a message for #one@h was taken and never confirmed; it is lost")
+				if !holder.today && len(missing) > named {
+					t.Errorf("%q was lost, and the backend's log names %d", missing, named)
+				}
+				t.Logf("%d messages, %d lost, %d named in the backend's log", len(texts), len(missing), named)
+				if strings.Contains(taker.said.String(), "takeover: asked") && !strings.Contains(holder.all(), "was taken over") {
+					t.Error("the holder was asked for its name, and did not let go")
+				}
+				if len(beside.pushed("under way")) != 0 {
+					t.Error("another session was shown a message of this one's")
+				}
+			}
 			if len(holder.pushed("to the taker"))+len(taker.pushed("to the holder")) != 0 {
 				t.Error("a message was shown to both")
 			}
@@ -182,24 +250,7 @@ func TestAPlannedStopLosesNothingAndRepeatsNothing(t *testing.T) {
 	call := one.calls("ab_call", map[string]any{"to": "#peer@h", "text": "a question", "wait": "30s"})
 	asked, err := w.peer.Consume(t.Context(), busclient.Read{Wait: 5 * time.Second})
 	check(t, err)
-	stop := make(chan struct{})
-	sent := make(chan []string)
-	go func() { // messages come all the time, also while no backend reads
-		var texts []string
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				sent <- texts
-				return
-			case <-time.After(20 * time.Millisecond):
-			}
-			text := "during the stop, " + strings.Repeat("i", i+1) + "."
-			if _, err := w.peer.Send(t.Context(), protocol.Envelope{To: both[i%2].name, Body: text}); err != nil {
-				t.Error(err)
-			}
-			texts = append(texts, text)
-		}
-	}()
+	end := w.stream("during the stop", both...) // also while no backend reads
 	time.Sleep(200 * time.Millisecond)
 	check(t, syscall.Kill(pid, syscall.SIGTERM))
 	time.Sleep(300 * time.Millisecond)
@@ -212,8 +263,7 @@ func TestAPlannedStopLosesNothingAndRepeatsNothing(t *testing.T) {
 	for _, c := range both {
 		c.tool("#bus", "ab_ls", nil)
 	}
-	close(stop)
-	texts := <-sent
+	texts := end()
 	for i, text := range texts {
 		both[i%2].sees(text)
 	}

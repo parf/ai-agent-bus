@@ -85,7 +85,8 @@ type world struct {
 	place       link.Place
 	secret      map[string]string // every credential there is, by whose it is
 	owner, peer *busclient.Client
-	noBackend   bool // none is started in this test
+	noBackend   bool             // none is started in this test
+	ended       func(log string) // judges what is only certain once nothing runs any more
 }
 
 // keeper ends the daemon and the backend of a test program that is killed, by go
@@ -250,6 +251,9 @@ func (w *world) end() {
 	before, _ := os.ReadFile(w.place.Log() + ".1") // a killed one's
 	log, _ := os.ReadFile(w.place.Log())
 	log = append(before, log...)
+	if w.ended != nil {
+		w.ended(string(log))
+	}
 	w.clean("the backend's log", string(log))
 	if strings.Contains(string(log), "\ninit ") {
 		w.t.Error("the backend has the environment of a session")
@@ -283,6 +287,7 @@ type claude struct {
 	in          io.Writer
 	n           int
 	listens     time.Time
+	said        bytes.Buffer // on its standard error, to be read once it has ended
 
 	mu    sync.Mutex
 	asked []string // of the launcher
@@ -387,8 +392,7 @@ func (w *world) session(name string, how ...func(*claude)) *claude {
 	check(w.t, err)
 	out, err := cmd.StdoutPipe()
 	check(w.t, err)
-	var said bytes.Buffer
-	cmd.Stderr = &said
+	cmd.Stderr = &c.said
 	check(w.t, cmd.Start())
 	c.in = in
 	read := make(chan struct{})
@@ -414,8 +418,8 @@ func (w *world) session(name string, how ...func(*claude)) *claude {
 		if err := cmd.Wait(); err != nil && !c.killed {
 			w.t.Errorf("the connector of %s: %v", name, err)
 		}
-		w.clean("what the connector of "+name+" wrote", said.String()+c.all())
-		if !c.today && !strings.Contains(said.String(), "init ") {
+		w.clean("what the connector of "+name+" wrote", c.said.String()+c.all())
+		if !c.today && !strings.Contains(c.said.String(), "init ") {
 			w.t.Error("GODEBUG shows nothing, so nothing is known of the backend's environment")
 		}
 	})
