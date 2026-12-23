@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { absence, alive, faceEvent, faceMarks, markFace, markFork, holders, evict, startTime, FACE_ABSENT_MS, type Absence } from "./face-mark.ts";
 
@@ -127,16 +127,23 @@ test("a fork's face holds its own name and never its parent's", () => {
     writeFileSync(mark, `${startTime(pid)}\n${FORK_NAME}`);
     expect(held()).toEqual([none, yes]); // the last line feed is optional
     // Any other second mark says that this may be the parent's face, and signals nobody.
+    writeFileSync(join(dir, FORK_NAME.toUpperCase()), JSON.stringify({ AGENT_BUS_NAME: "#f@h" }));
     writeFileSync(join(dir, "fork-x.json"), JSON.stringify({ AGENT_BUS_NAME: "#f@h" }));
-    for (const bad of ["", `1\n${FORK_NAME}\n`, startTime(pid), `${startTime(pid)}\nfork-x.json`, `${startTime(pid)}\n../claude-B/${FORK_NAME}`, `${startTime(pid)}\n${FORK_NAME}\nmore\n`, `${startTime(pid)}\nbus-env.json\n`]) {
+    for (const bad of ["", `1\n${FORK_NAME}\n`, startTime(pid), `${startTime(pid)}\nfork-x.json`, `${startTime(pid)}\n../claude-B/${FORK_NAME}`, `${startTime(pid)}\n${FORK_NAME}\nmore\n`, `${startTime(pid)}\nbus-env.json\n`, `${startTime(pid)}\n${FORK_NAME.toUpperCase()}\n`]) {
       writeFileSync(mark, bad);
       expect(held()).toEqual([maybe, none]);
     }
+    for (const to of ["nowhere", FORK_NAME]) {
+      rmSync(mark);
+      symlinkSync(join(dir, to), mark);
+      expect(held()).toEqual([maybe, none]);
+    }
     markFork(own, pid);
+    expect(held()).toEqual([none, yes]);
     writeFileSync(own, "{");
     expect(held()).toEqual([maybe, none]);
     unmark();
-    expect(readdirSync(dir).sort()).toEqual(["bus-env.json", FORK_NAME, "fork-x.json"].sort());
+    expect(readdirSync(dir).sort()).toEqual(["bus-env.json", FORK_NAME, FORK_NAME.toUpperCase(), "fork-x.json"].sort());
     expect(held()).toEqual([none, none]);
     // A fork that died leaves both marks; whoever gets its pid here is no fork.
     writeFileSync(mark, `1\n${FORK_NAME}\n`);

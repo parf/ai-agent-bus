@@ -463,6 +463,28 @@ for (const [what, env] of [["", {}], [" of a session started with --take-over", 
     expect(said.text).toContain("#face.job@test was taken over by another session");
   }, 15_000);
 
+test("a fork that gets no name of its own leaves its parent alone, also with --take-over", async () => {
+  const r = runs("#face@test");
+  const parent = Bun.spawn(["sleep", "30"]);
+  cleanup.push(() => parent.kill());
+  const ctl = control(() => new Response("no more names", { status: 409 }));
+  const env = { AGENT_BUS_PUSH: "claude", AGENT_BUS_TAKEOVER: "1", AGENT_BUS_SESSION_ID: BOUND, AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl" };
+  let consumes = 0;
+  const got = await face((_req, url) => url.pathname === "/consume" ? (consumes++, new Response("held", { status: 409 })) : new Response("no", { status: 404 }),
+    { ...env, CLAUDE_CODE_SESSION_ID: FORK, AGENT_BUS_PUSH_RECHECK_MS: "100" }, () => {
+      const file = r.mine(env);
+      writeFileSync(join(r.root, "claude-mine", `face-${parent.pid}`), startTime(parent.pid));
+      return { AGENT_BUS_SESSION_FILE: file };
+    });
+  for (let i = 0; i < 200 && consumes < 4; i++) await Bun.sleep(20); // well past the first recheck
+  expect(consumes).toBeGreaterThanOrEqual(4);
+  expect(ctl.asked.length).toBe(1);
+  expect([parent.exitCode, parent.signalCode]).toEqual([null, null]);
+  const said = await got.call("ab_ls", {});
+  expect(said.isError).toBe(true);
+  expect(said.text).toContain(`face pid ${parent.pid}`);
+}, 15_000);
+
 test("a changed session id without a held name is not a fork", async () => { // /clear, then an /mcp reconnect
   const r = runs("#face@test");
   const ctl = control(() => new Response("#face.job@test"));

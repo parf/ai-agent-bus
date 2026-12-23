@@ -912,7 +912,7 @@ let refusal: string | undefined;
 let takenOver = false; // told to let go: never reads this name again
 let forkTried = false, takeoverTried = false; // each once per face, never a loop
 let recheck: ReturnType<typeof setInterval> | undefined;
-const RECHECK_MS = 30_000;
+const RECHECK_MS = Number(process.env.AGENT_BUS_PUSH_RECHECK_MS) || 30_000; // set for tests only
 // Claude mode reads its inbox only once the client is ready for it: after
 // notifications/initialized, and then after a wait. Claude Code's log shows its
 // channel listener attached 5 to 14 ms after it sends that notification, and
@@ -927,7 +927,7 @@ const firstReadWait = (v = process.env.AGENT_BUS_PUSH_FIRST_READ_MS): number => 
 let clientReady = mode !== "claude";
 let firstRead: ReturnType<typeof setTimeout> | undefined;
 let leaving = false; // the client is gone: nothing reads for it any more
-// Asked for the name this launcher bound. A fork's own name is another, so a fork takes nothing over and does let go.
+// Asked for the session this launcher bound. A fork is another, so it takes nothing over and does let go.
 let takeover = process.env.AGENT_BUS_TAKEOVER === "1";
 const sessionFile = () => process.env.AGENT_BUS_SESSION_FILE;
 // A fork is a session the runtime started from this one under another id, so
@@ -954,7 +954,6 @@ async function becomeFork(): Promise<boolean> {
   // parent's file, and so the parent's name, are untouched.
   const own = join(dirname(sessionFile()!), `fork-${process.env.CLAUDE_CODE_SESSION_ID}.json`);
   markFork(own);
-  takeover = false;
   process.env.AGENT_BUS_SESSION_FILE = own;
   loadSessionEnv();
   push = undefined;
@@ -969,6 +968,7 @@ function refuse(why: string): void {
   const found = holders(sessionFile(), bus.name);
   if (!forkTried && forked()) {
     forkTried = true;
+    takeover = false; // also when it gets no name of its own: the held one is its parent's
     becomeFork().then(ok => { if (!ok) setRefusal(why, found); }, e => { log(`fork: ${e}`); setRefusal(why, found); });
     return;
   }

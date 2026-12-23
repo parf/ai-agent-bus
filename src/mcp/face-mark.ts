@@ -4,11 +4,11 @@
 // process is gone is a face that died on its own: the session has lost its bus
 // tools, and the launcher says so and recovers
 // (docs/06-launchers.md#runtime-isolation-and-recovery).
-import { readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
 const MARK = /^face-(\d+)$/;
-const FORK_FILE = /^fork-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\.json$/i;
+const FORK_FILE = /^fork-[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\.json$/;
 const forkMark = (dir: string, pid: number) => join(dir, `fork-face-${pid}`);
 
 /** Marks this face as running; the returned function clears it on a let-go. */
@@ -110,17 +110,24 @@ export function startTime(pid: number, stat = (p: number) => readFileSync(`/proc
 
 const nameIn = (file: string): string | undefined => JSON.parse(readFileSync(file, "utf8")).AGENT_BUS_NAME;
 
+/** What a fork's mark says, or undefined when there is no such entry: only that makes a face its parent's. A link,
+ *  wherever it leads, is an entry. One that cannot be read says nothing. */
+function forkText(mark: string): string | undefined {
+  try { if (!lstatSync(mark).isFile()) return ""; }
+  catch (e: any) { return e.code === "ENOENT" ? undefined : ""; }
+  try { return readFileSync(mark, "utf8"); } catch { return ""; }
+}
+
 /** Whether the face marked as `pid` in `dir` reads `name`: "yes" is safe to signal, "maybe" is a live mark that
  *  cannot be matched. A fork's own session file says what it reads, any other face's is bus-env.json. */
 function reads(dir: string, pid: number, name: string): "yes" | "maybe" | "no" {
-  let written: string, parent: string | undefined, fork: string | undefined;
+  let written: string, parent: string | undefined;
   try {
     if (!alive(pid)) return "no";
     written = readFileSync(join(dir, `face-${pid}`), "utf8").trim();
     parent = nameIn(join(dir, "bus-env.json"));
   } catch { return "no"; } // let go meanwhile
-  try { fork = readFileSync(forkMark(dir, pid), "utf8"); }
-  catch (e: any) { if (e.code !== "ENOENT") return parent === name ? "maybe" : "no"; }
+  const fork = forkText(forkMark(dir, pid));
   let own = parent;
   if (fork !== undefined) {
     const [started, file, ...more] = fork.replace(/\n$/, "").split("\n");
