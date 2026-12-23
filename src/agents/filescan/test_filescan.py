@@ -19,7 +19,7 @@ import settings as cfg
 import change_sync as core
 import test_change_sync as fake
 from agent_bus.message import CallReply
-from agent_bus.errors import BusTimeout, Refusal
+from agent_bus.errors import BusTimeout, Refusal, TransportError, UncertainOutcome
 from agent_bus import storage as bus_storage
 sys.path.insert(0,str(HERE.parent/'rag'))
 import rag as rag_agent
@@ -49,6 +49,25 @@ def msg(who='#me@n.test',roles=('write',),body='',ask=None,original=None):
     env={'from':who,'roles':list(roles),'body':body}
     if original:env['original_to']=original
     return SimpleNamespace(envelope=env,body=body,ask=ask)
+
+
+class RunnerExitTests(unittest.TestCase):
+    def test_only_configuration_stops_restarts(self):
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ,
+                AGENT_BUS_ASK='',AGENT_BUS_DIR=work,AGENT_BUS_WORK=work), patch('signal.signal'), patch.object(fs,'Bus') as factory:
+            bus=factory.return_value.__enter__.return_value
+            bus.name=NAME
+            bus.record.side_effect=TransportError()
+            self.assertEqual(fs.run(),1)
+            bus.record.side_effect=Refusal(401,'invalid token')
+            self.assertEqual(fs.run(),78)
+            bus.record.side_effect=None
+            bus.record.return_value.config={'mode':'invalid'}
+            self.assertEqual(fs.run(),78)
+            bus.record.return_value.config={'mode':'demand'}
+            bus.serve.side_effect=UncertainOutcome()
+            self.assertEqual(fs.run(),1)
+            bus.serve.assert_called_once()
 
 
 class Base(unittest.TestCase):

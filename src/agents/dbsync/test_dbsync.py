@@ -8,6 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
@@ -15,7 +16,7 @@ sys.path.insert(0,str(HERE.parent/'shared'))
 import dbsync
 import settings as cfg
 import statements
-from agent_bus.errors import Refusal
+from agent_bus.errors import BusTimeout, Refusal, TransportError, UncertainOutcome
 from agent_bus.message import CallReply
 
 DB='#db/orders@n.test'
@@ -86,6 +87,31 @@ class Base(unittest.TestCase):
 
     def keys(self,change=None):
         return [m['key'] for _,m in self.bus.sent if change is None or m['change']==change]
+
+
+class RunnerExitTests(Base):
+    def test_only_configuration_stops_restarts(self):
+        with patch.dict('os.environ',AGENT_BUS_ASK='',AGENT_BUS_WORK=self.tmp.name), patch('signal.signal'), \
+                patch.object(dbsync.core,'PollTimer'), patch.object(dbsync,'Bus') as factory:
+            bus=factory.return_value.__enter__.return_value
+            bus.name=NAME
+            bus.record.return_value.config=self.config
+            bus.record.side_effect=TransportError()
+            self.assertEqual(dbsync.run(),1)
+            bus.record.side_effect=None
+            bus.call.side_effect=Refusal(403,'not allowed')
+            self.assertEqual(dbsync.run(),78)
+            for failure in (BusTimeout(),TransportError(),UncertainOutcome()):
+                with self.subTest(failure=type(failure).__name__):
+                    bus.call.side_effect=failure
+                    self.assertEqual(dbsync.run(),1)
+            bus.call.side_effect=self.bus.call
+            self.db.fail='error: no such table'
+            self.assertEqual(dbsync.run(),78)
+            self.db.fail=None
+            bus.serve.side_effect=UncertainOutcome()
+            self.assertEqual(dbsync.run(),1)
+            bus.serve.assert_called_once()
 
 
 class StatementTests(unittest.TestCase):
@@ -453,6 +479,11 @@ class CallTests(Base):
         self.bus.kinds['#eventlog@n.test']='agent';self.agent.poll()
         self.assertEqual(self.bus.sent,[]);self.assertIn(('agent_contract_missing',sub_id),self.warnings)
         self.assertEqual(self.agent.status()['subscribers'][0]['confirmed'],0)
+
+    def test_a_lost_query_during_a_call_still_reports_db_unavailable(self):
+        with patch.object(self.bus,'call',side_effect=UncertainOutcome()):
+            reply=json.loads(self.agent.handle(msg(f'sub add {QUEUE}')))
+        self.assertEqual(reply['error']['code'],'db_unavailable')
 
     def test_a_db_agent_error_is_named_and_its_text_kept(self):
         self.db.fail='error: relation "orders" does not exist'

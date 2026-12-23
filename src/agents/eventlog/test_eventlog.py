@@ -32,6 +32,7 @@ from datetime import datetime, timedelta, timezone
 sys.path.insert(0,str(HERE))
 import eventlog as e
 from agent_bus import Bus
+from agent_bus.errors import BusTimeout, Refusal, UncertainOutcome
 
 spec=importlib.util.spec_from_file_location('shared_subscription_fixture',HERE.parent/'shared/test_subscriptions.py')
 shared=importlib.util.module_from_spec(spec);spec.loader.exec_module(shared)
@@ -39,6 +40,24 @@ shared=importlib.util.module_from_spec(spec);spec.loader.exec_module(shared)
 
 def envelope(body='',roles=('write',),**values):
     return SimpleNamespace(body=body,ask=values.pop('ask',None),envelope={'from':'#caller@fixture','roles':list(roles),**values})
+
+
+class RunnerExitTests(unittest.TestCase):
+    def test_only_configuration_stops_restarts(self):
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ,
+                AGENT_BUS_ASK='',AGENT_BUS_WORK=work), patch('signal.signal'), patch.object(e,'Bus') as factory:
+            bus=factory.return_value.__enter__.return_value
+            bus.name='#eventlog@fixture'
+            bus.record.side_effect=BusTimeout()
+            self.assertEqual(e.run(),1)
+            bus.record.side_effect=Refusal(403,'not allowed')
+            self.assertEqual(e.run(),78)
+            bus.record.side_effect=None
+            bus.record.return_value.config={'max_logs':0}
+            self.assertEqual(e.run(),78)
+            bus.record.return_value.config={}
+            bus.consume.side_effect=[UncertainOutcome(),AssertionError('retried a lost read')]
+            self.assertEqual(e.run(),1)
 
 
 class Pure(unittest.TestCase):

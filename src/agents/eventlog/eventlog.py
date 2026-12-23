@@ -16,13 +16,14 @@ SUPPORT = HERE/'support' if (HERE/'support').is_dir() else HERE.parents[1]
 sys.path.insert(0, str(SUPPORT/'clients/python'))
 sys.path.insert(0, str(SUPPORT/'agents/shared'))
 from agent_bus import Bus
-from agent_bus.errors import BusError, BusTimeout
+from agent_bus.errors import BusError, BusTimeout, TransportError, UncertainOutcome
 import event_rings as rings
 from metadata import dispatch, answer as metadata_answer
 from subscriptions import Subscriptions, SubscriptionError
 
 # Read grants own-subscription management; direct instance managers manage all.
 SUB_ROLES = frozenset({'read', 'write'})
+BUS_LOSS = (TransportError, BusTimeout, UncertainOutcome)
 MAX_REQUEST = 16384
 MAX_REPLY = 1024*1024
 FIELDS = {'write': {'log','level','text'}, 'read': {'log','level'}, 'list': set(),
@@ -268,6 +269,7 @@ def run():
             agent = Agent(bus,cfg,os.environ.get('AGENT_BUS_WORK') or os.getcwd())
             while not stopping:
                 try: message = bus.consume(wait=1)
+                except BUS_LOSS: raise
                 except BusError:
                     print('eventlog: bus unavailable',file=sys.stderr);time.sleep(.2);continue
                 if message is None or message.receipt or message.re: continue
@@ -275,6 +277,8 @@ def run():
                 try: message.reply(answer)
                 except BusError: print('eventlog: answer delivery failed',file=sys.stderr)
             return 0
+    except BUS_LOSS:
+        print('eventlog: bus unavailable',file=sys.stderr);return 1
     except (rings.RingError,BusError):
         print('eventlog: startup refused',file=sys.stderr);return 78
     finally:
