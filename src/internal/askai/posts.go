@@ -26,6 +26,10 @@ const (
 	postRate      = 5  // posts within postWindow
 	postWindow    = time.Minute
 	postFileLimit = 1 << 20
+	// A later time is damage: the next posts count on from it, past what the
+	// web face takes as a number. One merely in the future is kept, as after a
+	// clock that ran ahead: the browser has seen it, and shows only later ones.
+	postTimeLimit = 1 << 52
 )
 
 // Post is a message the session put in its person's panel by itself. It
@@ -88,7 +92,7 @@ func readPosts(path string) ([]Post, error) {
 		return nil, errors.New("not a list of posts")
 	}
 	for _, row := range rows {
-		if row.ID == "" || len(row.ID) > 64 || len(row.Session) > 64 || row.Time < 1 || checkPost(row.Text) != nil {
+		if row.ID == "" || len(row.ID) > 64 || len(row.Session) > 64 || row.Time < 1 || row.Time > postTimeLimit || checkPost(row.Text) != nil {
 			return nil, errors.New("not a list of posts")
 		}
 	}

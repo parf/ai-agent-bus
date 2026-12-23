@@ -448,3 +448,30 @@ func TestAskAIFailingPostSocketEndsWithItsSession(t *testing.T) {
 		t.Fatal("the post socket's retries outlived the session")
 	}
 }
+
+// A time past the bound is damage; one that is only in the future is kept,
+// and the next post still comes after it.
+func TestAskAIPostTimesAreBounded(t *testing.T) {
+	for _, tc := range []struct {
+		time int64
+		kept bool
+	}{{postTimeLimit - 1, true}, {postTimeLimit + 1, false}, {1 << 54, false}} {
+		dir := t.TempDir()
+		row := fmt.Sprintf(`[{"id":"a","session":"s","time":%d,"text":"old"}]`, tc.time)
+		if err := os.WriteFile(filepath.Join(dir, "posts.json"), []byte(row), 0600); err != nil {
+			t.Fatal(err)
+		}
+		p := OpenPosts(dir)
+		before := time.Now().UnixMilli()
+		if err := p.add("s", "new"); err != nil {
+			t.Fatal(err)
+		}
+		texts, latest := postTexts(p.newest(replyLimit)), p.latest()
+		if tc.kept && (texts != "old new" || latest != tc.time+1) {
+			t.Errorf("time %d: kept %q, newest at %d", tc.time, texts, latest)
+		}
+		if !tc.kept && (texts != "new" || latest < before || latest > time.Now().UnixMilli()) {
+			t.Errorf("time %d: kept %q, newest at %d", tc.time, texts, latest)
+		}
+	}
+}
