@@ -147,3 +147,8 @@ change, wherever its files are, that touches:
 - a substantial architecture change.
 
 Anything else needs one reader. An author never counts as a reader.
+
+When a bundled agent changed, its author and every reader run that agent's whole test suite, not a chosen part, one
+suite at a time, and the verdict says so. The landing's fast set runs only a fixed part of most agents' tests: on
+2026-12-23 a failing Telegram test reached main because the author, both readers and the fast set all left it out.
+When a shared file changed, run the suites of the agents whose behaviour the change can alter, and name them.
