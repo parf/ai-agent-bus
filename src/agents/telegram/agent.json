@@ -83,7 +83,8 @@
         {
           "name": "channel"
         }
-      ]
+      ],
+      "returns": "id, title, type and description; for a group also bot_status and reaches_bot"
     },
     "users": {
       "help": "Find the senders the bot has seen, optionally by part of the name.",
@@ -161,7 +162,8 @@
     "whoami": {
       "help": "See which bot you are talking to, whether its privacy mode is on, and its last polling error, if any.",
       "args": [],
-      "example": "agent-bus call '#telegram/parf' whoami"
+      "example": "agent-bus call '#telegram/parf' whoami",
+      "returns": "username and id, privacy_mode (on or off, when Telegram says) and poll_error, if any"
     },
     "refused": {
       "help": "See the last 20 senders turned away by routing and not on the list; direct Owner and Maintainers only.",

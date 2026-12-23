@@ -15,7 +15,7 @@ export function reaches(member: { status?: unknown; is_member?: unknown }, priva
   const status = member.status;
   if (status === "left" || status === "kicked" || (status === "restricted" && member.is_member === false)) return "nothing, the bot is not in this group";
   if (status === "administrator" || status === "creator") return `everything; ${otherBots}`;
-  if (status !== "member" && status !== "restricted") return "unknown, Telegram did not say what the bot is here";
+  if (status !== "member" && !(status === "restricted" && member.is_member === true)) return "unknown, Telegram did not say what the bot is here";
   if (privacy === "on") return "only replies to its posts and commands to it";
   if (privacy === "off") return `everything, if the bot joined after privacy mode was turned off; ${otherBots}`;
   return "unknown, Telegram did not say whether privacy mode is on";
@@ -36,8 +36,11 @@ export async function botInGroup(botId: string | undefined, chat_id: string, ask
 // A sender picks their own name, and the session reads it: letters, digits, commas, apostrophes and
 // hyphens stay, on one line, so it cannot close its quotes, look like a "[person (TG)]" line or be formatting.
 const nameLimit = 40;
+// Other letters go too: modifier letters, most of which look like quotes or colons (but for the two
+// that Japanese names are written with), and those that look like a bar, bracket, quote or colon or like nothing.
+const lookalikes = /(?![ー々])\p{Lm}|[\u01C0-\u01C3\u0903\u0A83\u030E\u0348\u05F2\u115F\u1160\u141C-\u142B\u1431\u1433\u1438\u144A\u3164\uFFA0]/gu;
 export function plainName(name: string | undefined): string {
-  const plain = [...(name ?? "").normalize("NFC").replace(/[^\p{L}\p{M}\p{N},'-]+/gu, " ").trim()];
+  const plain = [...(name ?? "").normalize("NFC").replace(lookalikes, " ").replace(/[^\p{L}\p{M}\p{Nd},'-]+/gu, " ").trim()];
   return plain.length > nameLimit ? plain.slice(0, nameLimit - 1).join("").trimEnd() + "…" : plain.join("");
 }
 

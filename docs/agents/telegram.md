@@ -161,6 +161,7 @@ agent-bus config '#telegram/ann@node.example' '{"default":"@ann","aliases":{"@an
 <details>
 <summary>Technical details: other bots and refused replies</summary>
 
+- In a JSON answer, `whoami` gives the mode as `privacy_mode` (`on` or `off`); `channel` gives the bot's status in a group as `bot_status` and what reaches it as `reaches_bot`.
 - In privacy mode the bot also gets commands meant for it, such as `/start@your_bot` ([Telegram privacy mode](https://core.telegram.org/bots/features#privacy-mode)).
 - Messages from other bots need Bot-to-Bot Communication Mode, set in @BotFather ([Telegram's rules](https://core.telegram.org/bots/features#bot-to-bot-communication)).
 - A refused Reply to a session's post sends that session a notice: the chat, the message, the sender's id and name, and the reason, never the text. It comes at most once an hour per chat and session; the next one says how many were left out.

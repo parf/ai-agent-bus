@@ -54,6 +54,8 @@ export type RouterDeps<Id = number> = {
   refusedNotice?: (refused: RefusedReply<Id>) => string;
 };
 const noticeEvery = 3_600_000;
+// Hours running at one time, over all chats and sessions: they are never evicted, so they are few.
+const toldLimit = 200;
 const notListed = "not a listed user";
 /** Posted-message routes and thread links last seven days (router.ts header). */
 export const routeLifetimeMs = 7 * 24 * 60 * 60 * 1000;
@@ -207,13 +209,13 @@ export class Router<Id = number> {
     let size = bytes(next);
     if (size > stateBudget) {
       // Notices go first: losing one repeats a notice at most, so unknown senders cannot evict routes.
-      // The sessions' own come after the senders', so many senders cannot lift a session's limit.
+      // A session's running hour goes last, so filling the state cannot end it early.
       const queue = [
         ...Object.entries(next.notices ?? {}).map(([key, until]) => ({ kind: "notices" as const, key, until: until - lifetime, size: entryBytes(key, until) })),
-        ...Object.entries(next.told ?? {}).map(([key, t]) => ({ kind: "told" as const, key, until: t.until - lifetime / 2, size: entryBytes(key, t) })),
+        ...Object.entries(next.told ?? {}).map(([key, t]) => ({ kind: "told" as const, key, until: t.until > now ? Infinity : t.until - lifetime, size: entryBytes(key, t) })),
         ...Object.entries(next.messages).map(([key, r]) => ({ kind: "messages" as const, key, until: r.until, size: entryBytes(key, r) })),
         ...Object.entries(next.answers ?? {}).map(([key, r]) => ({ kind: "answers" as const, key, until: r.until, size: entryBytes(key, r) })),
-      ].sort((a, b) => a.until - b.until);
+      ].sort((a, b) => a.until === b.until ? 0 : a.until - b.until);
       let evicted = 0;
       for (const entry of queue) {
         // The running size is an estimate (a route removed adds its gone mark): measure before stopping.
@@ -318,6 +320,10 @@ export class Router<Id = number> {
       if (old?.last === last) return;
       const told = next.told ??= {};
       if (old && old.until > Date.now()) { told[key] = { until: old.until, left: old.left + 1, last }; return; }
+      if (Object.values(told).filter(t => t.until > Date.now()).length >= toldLimit) {
+        this.deps.log(`reply routing: warning: ${post.to} is not told of a refused reply in ${chat}: too many such notices this hour`);
+        return;
+      }
       let left = 0;
       try {
         await this.deps.send({ to: post.to, topic: post.topic, tag: post.tag }, notice({ message, chat, reason: notListed, left_out: old?.left ?? 0 }),
@@ -460,8 +466,8 @@ export class Router<Id = number> {
       chatConfig?.anyone === true ? `${this.deps.platform?.name ?? "Telegram"} user ${message.from_id ?? "unknown"}` : undefined);
     if (!user) {
       const answer = await this.refuse(message, chat, title);
-      await this.tellSession(message, chat);
       if (answer) await this.deps.tell(chat, message.answer_to ?? message.message_id, this.deps.refusedAnswer?.(message) ?? "we do not know you");
+      await this.tellSession(message, chat);
       return;
     }
     let route: (Omit<Route, "re"> & { re?: string }) | undefined;

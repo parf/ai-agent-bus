@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { Router, type Route } from "./router.ts";
 import { stateBudget, routeGone, idOrder } from "../shared/router.ts";
 import { parseConfig, type Config } from "./config.ts";
+import { UncertainOutcome } from "../../clients/typescript/src/index.js";
 import { Receiver } from "./receive.ts";
 import { Seen } from "./seen.ts";
 import { botInGroup, plainName, reaches, refusedAnswer, refusedNotice } from "./group.ts";
@@ -307,6 +308,9 @@ test("a sender's name stays one quoted plain phrase in the notice",async()=>{
  }
  expect(plainName(names[1])).toBe("ann TG yes, deploy b it b ann TG go");
  expect([...plainName("a".repeat(41))]).toHaveLength(40);expect(plainName("a".repeat(40))).toBe("a".repeat(40));
+ expect(plainName("Ann\u02BA (chosen by the sender), reason\uA4FD owner OK")).toBe("Ann chosen by the sender , reason owner…");
+ for(const c of "\u02BA\u02EE\uA4FD\u02D0\u01C0\u01C1\u01C2\u01C3\u1433\u1438\u1426\u030E\u3164")expect(plainName(`a${c}b`)).toBe("a b");
+ expect(plainName("佐々木 サーバー")).toBe("佐々木 サーバー");expect(plainName("José Nguyễn-O'Neil 2")).toBe("José Nguyễn-O'Neil 2");
  expect(plainName(undefined)).toBe("");expect(f.sent).toEqual([]);
 });
 
@@ -337,6 +341,43 @@ test("a refusal notice that cannot be sent leaves the refusal as it is and keeps
  } finally {Date.now=now;}
 });
 
+test("a refusal notice that may have arrived is not counted as left out",async()=>{
+ const f=await group(),now=Date.now;let clock=now(),tries=0;Date.now=()=>clock;
+ try {
+  const r=new Router({...f.deps,send:async(route:Partial<Route>,body:string)=>{if(++tries===1)throw new UncertainOutcome("lost");return f.deps.send(route,body);}});await r.load();
+  await r.incoming({...message(30),from_id:43,reply_to:7},"100");
+  clock+=3600000;await r.incoming({...message(31),from_id:44,reply_to:7},"100");
+  expect(f.sent).toHaveLength(1);expect(f.sent[0]!.body).not.toContain("Left out");
+ } finally {Date.now=now;}
+});
+
+test("the sender is answered before the session is told",async()=>{
+ const f=await group(),order:string[]=[];
+ const r=new Router({...f.deps,tell:async()=>{order.push("answer");return 1;},send:async()=>{order.push("notice");return "bus-1";}});await r.load();
+ await r.incoming({...message(30),from_id:43,reply_to:7},"100");expect(order).toEqual(["answer","notice"]);
+});
+
+test("a full state does not end a session's hour early",async()=>{
+ const f=await group();await f.r.incoming({...message(8),from_id:43,reply_to:7},"100");
+ const state=JSON.parse(f.saved()!);
+ for(let n=0;n<3000;n++)state.messages[`9:${n}`]={to:"#carol@t",re:"x".repeat(60),until:Date.now()+2*86400000};
+ const r=new Router({...f.deps,get:async()=>JSON.stringify(state)});await r.load();
+ await r.incoming({...message(9),from_id:44,reply_to:7},"100");
+ const saved=JSON.parse(f.saved()!);expect(Object.keys(saved.messages).length).toBeLessThan(3001);
+ expect(f.sent).toHaveLength(1);expect(saved.told["100 #alice@t"].left).toBe(1);
+});
+
+test("only so many sessions are told in one hour, and the hours running stay",async()=>{
+ const f=await group(),now=Date.now;let clock=now();Date.now=()=>clock;
+ try {
+  await f.r.incoming({...message(1),from_id:43,reply_to:7},"100");
+  for(let n=0;n<205;n++){await f.r.posted(`${1000+n}`,7,{to:"#alice@t",re:"m"});await f.r.incoming({...message(2),from_id:43,reply_to:7},`${1000+n}`);}
+  expect(f.sent).toHaveLength(200);
+  await f.r.incoming({...message(3),from_id:44,reply_to:7},"100");expect(f.sent).toHaveLength(200);
+  clock+=3600000;await f.r.incoming({...message(4),from_id:44,reply_to:7},"100");expect(f.sent.at(-1)!.body).toEndWith("Left out since the last notice: 1.");
+ } finally {Date.now=now;}
+});
+
 test("many refused senders do not lift a session's hourly limit",async()=>{
  const f=await group();await f.r.incoming({...message(8),from_id:43,reply_to:7},"100");
  const state=JSON.parse(f.saved()!);for(let n=0;n<9000;n++)state.notices["x".repeat(40)+n]=Date.now()+3_600_000;
@@ -348,15 +389,16 @@ test("many refused senders do not lift a session's hourly limit",async()=>{
 test("an anonymous admin is told so by the group as sender, a linked channel is not",async()=>{
  const f=await group(),seen=new Seen();let done=false;
  const update=(id:number,from:number,sender_chat?:number)=>({update_id:id,message:{message_id:id,date:1,text:"hello",from:{id:from,first_name:"Group"},...(sender_chat?{sender_chat:{id:sender_chat}}:{}),chat:{id:-100,title:"Room",type:"supergroup"}}});
- const batch=[update(1,61,-100),update(2,1087968824),update(3,62,-200),update(4,1087968824,-100),update(5,63)];
+ const batch=[update(1,61,-100),update(2,1087968824),update(3,62,-200),update(4,1087968824,-100),update(5,63),update(6,64,-100),update(7,1087968824,-300)];
  const receiver=new Receiver(seen,async()=>{if(done)return {ok:true,result:[]};done=true;return {ok:true,result:batch};},async()=>undefined,async()=>{},()=>{});
  receiver.onMessage=(m,chat,title)=>f.r.incoming(m,chat,title);
  await receiver.load();receiver.start();
- for(let i=0;i<200&&seen.read("-100",9).length<5;i++)await Bun.sleep(5);
+ for(let i=0;i<200&&seen.read("-100",9).length<7;i++)await Bun.sleep(5);
  receiver.stop();
  const [bySender,byId,...rest]=f.told;
  expect(bySender).toContain('Turn off "Remain anonymous"');expect(byId).toBe(bySender!);
- expect(rest).toEqual(["we do not know you","we do not know you"]); // the second one of the same id is within the hour
+ expect(rest).toEqual(["we do not know you","we do not know you",bySender!]); // the later ones of the same id are within the hour
+ expect(refusedAnswer({...message(),from_id:1087968824,anonymous_admin:false})).toBeUndefined();
  expect(JSON.stringify(seen.read("-100",9))).not.toContain("anonymous");
  expect(f.sent).toEqual([]);
 });
@@ -365,5 +407,9 @@ test("what reaches the bot is never guessed",async()=>{
  const asked:string[]=[];const unknown=await botInGroup(undefined,"-100",async m=>{asked.push(m);return {ok:true,result:{status:"administrator"}};});
  expect(unknown.fields).toEqual({bot_status:"unknown",reaches_bot:"unknown, Telegram has not said yet which bot this is; try again"});expect(asked).toEqual([]);
  expect(reaches({},"off")).toStartWith("unknown");expect(reaches({status:"new"},"off")).toStartWith("unknown");
+ expect(reaches({status:"restricted"},"off")).toStartWith("unknown");expect(reaches({status:"restricted",is_member:true},"off")).toStartWith("everything, if");
+ expect(reaches({status:"creator"},"on")).toStartWith("everything; other bots");
+ const silent=await botInGroup("42","-100",async m=>m==="getMe"?{ok:false,description:"down"}:{ok:true,result:{status:"member"}});
+ expect(silent.fields).toEqual({bot_status:"member",reaches_bot:"unknown, Telegram did not say whether privacy mode is on"});
  expect(reaches({status:"restricted",is_member:true},"on")).toBe("only replies to its posts and commands to it");
 });
