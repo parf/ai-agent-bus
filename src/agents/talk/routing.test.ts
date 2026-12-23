@@ -17,7 +17,7 @@ async function world(config: Config, matches: (m: TalkMessage) => boolean = () =
     forward: async m => { if (!matches(m)) return false; forwarded.push(m.text); return true; },
   });
   await router.load();
-  await router.posted("team1234", "50", { to: "#a", topic: "t1", tag: "x1", re: "r1" });
+  if (kept === undefined) await router.posted("team1234", "50", { to: "#a", topic: "t1", tag: "x1", re: "r1" });
   let id = 100;
   const hear = (o: Partial<TalkMessage> & { room?: Partial<Room> } = {}) => {
     const text = o.text ?? "hello";
@@ -144,7 +144,7 @@ test("a session's post brings its conversation into use for a week; a notice to 
   expect(next.router.active()).toEqual(["team1234", "dm012345"]);
   const now = Date.now;
   try { Date.now = () => now() + 8 * 24 * 3600 * 1000; expect(next.router.active()).toEqual([]); } finally { Date.now = now; }
-  expect((await world(listed, () => false, "not JSON")).router.active()).toEqual(["team1234"]);
+  expect((await world(listed, () => false, "not JSON")).router.active()).toEqual([]);
 });
 
 test("a Reply to a post whose link has expired is answered, never routed as something new", async () => {
