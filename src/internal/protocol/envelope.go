@@ -53,6 +53,10 @@ type Envelope struct {
 	// passed through every forward unchanged. A sender never states them
 	// (Plans/R1.0-Release/roles.md#roles-are-for-agents).
 	Roles []string `json:"roles,omitempty"`
+	// Relayed says the text is passed on, not the sender's own. A sender may
+	// state it; the daemon accepts it and clears it at every send. One in
+	// stored data stays (docs/09-daemon-api.md#send-and-consume).
+	Relayed bool `json:"relayed,omitempty"`
 
 	// ReplyTo sends the answer somewhere other than back to the sender. The
 	// default route needs no field — the sender's own name with this topic

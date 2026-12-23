@@ -11,6 +11,7 @@ import time
 
 from agent_bus.errors import BusError, InvalidArgument, Refusal
 from agent_bus.storage import BigfileHashMismatch
+from file_caller import why_no_file
 from provider_http import ProxyError
 
 FILES_MAX = 5
@@ -88,7 +89,7 @@ class Files:
         if total > FILES_TOTAL:
             raise ProxyError(f'files_too_large: {total} bytes together; at most {FILES_TOTAL} per request')
         if self.wanted and (not isinstance(self.caller, str) or not self.caller.strip()):
-            raise ProxyError('bigfile_forbidden: a bigfile is read only for an authenticated caller')
+            raise ProxyError('bigfile_forbidden: ' + why_no_file(envelope))
 
     def read(self):
         """Each file's (kind, media type, bytes) in order: the referenced version, of a type its place takes."""

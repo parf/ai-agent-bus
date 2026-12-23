@@ -1206,8 +1206,8 @@ func (s *Server) reply(w http.ResponseWriter, v any, err error) {
 	oops(w, err)
 }
 
-// read applies the shared request schema policy: unknown members ignored,
-// duplicate known members and invalid types refused.
+// read applies the shared request schema policy: an unknown member, a
+// duplicate one and an invalid type are refused.
 func (s *Server) read(w http.ResponseWriter, r *http.Request, v any) bool {
 	const limit = protocol.MaxJSONRequestBytes
 	if r.ContentLength > limit {

@@ -167,6 +167,29 @@ class Calls(unittest.TestCase):
                 self.assertEqual(self.server.commands, [])
                 self.assertEqual(self.writes(), [])
 
+    def test_a_relayed_request_names_no_file(self):
+        self.enable()
+        big = self.big_store()
+        direct, scheduled = {'from': '#author@fixture'}, {'from': '#bus', 'schedule': {'id': 's', 'by': '#author@fixture'}}
+        def ask(body, **envelope):
+            self.envelope.clear()
+            self.envelope.update(envelope)
+            return self.call(body)
+        for mark in (True, 1, 'true', 0, 0.0, '', 'false', [], {}):
+            for sender in (direct, scheduled):
+                with self.subTest(mark=mark, sender=sender):
+                    self.assertEqual(ask('append Other --bigfile source/mail', relayed=mark, **sender),
+                                     "error: bigfile access refused: a relayed request can't name a bigfile; send the request directly to this agent")
+        big.get.assert_not_called()
+        self.bus.record.assert_not_called()
+        self.assertEqual(self.server.commands, [])
+        for mark in (None, False):
+            for sender in (direct, scheduled):
+                with self.subTest(mark=mark, sender=sender):
+                    self.assertIn('destination UID', ask('append Other --bigfile source/mail', relayed=mark, **sender))
+        self.assertEqual([c.kwargs['who'] for c in big.get.call_args_list], ['#author@fixture'] * 4)
+        self.assertNotIn('error', ask('folders', relayed=True, **direct), 'one that names no file is answered')
+
     def test_a_sender_named_in_the_body_is_never_the_caller(self):
         self.enable()
         big = self.big_store()

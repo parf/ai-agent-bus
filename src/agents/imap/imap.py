@@ -23,7 +23,7 @@ sys.path.insert(0, str(HERE))
 from agent_bus import Bus
 from agent_bus.errors import InvalidArgument, BusError, BusTimeout, Refusal, TransportError, UncertainOutcome
 from cache import Cache, CacheError, MiB, uid
-from file_caller import file_caller
+from file_caller import file_caller, why_no_file
 from mail import MailError, deadline, tls_context
 from mail_oauth import google_access_token
 from metadata import dispatch
@@ -371,7 +371,7 @@ class Agent:
                 # message, is named on every read, and the daemon admits both or neither. A refusal is final.
                 caller = file_caller(message.envelope)
                 if caller is None:
-                    raise BigfileRefused('bigfile access refused: a bigfile is read only for an authenticated caller')
+                    raise BigfileRefused('bigfile access refused: ' + why_no_file(message.envelope))
                 try:
                     raw, _ = self.bus.record(record).bigfile.get(name, max_size=folder_admin.MAIL_CAP, who=caller)
                 except Refusal as error:

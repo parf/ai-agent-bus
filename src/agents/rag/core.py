@@ -8,7 +8,7 @@ import secrets
 import time
 import uuid
 from chunks import extract
-from file_caller import file_caller
+from file_caller import RELAYED,file_caller,relayed
 from prompts import Cache
 from rules import (RagError,Unknown,Refused,Deadline,Incomplete,RECORD_MAX,SUMMARY_MAX,SCALARS_MAX,INDEXES,SUMMARY_FIELDS,BM25_VECTOR,NO_VECTOR,NO_IDF,INDEX_BYTES,INDEX_RECHECK,
                    config,dumps,identity,match,point_id,revision,scope,number,sparse,vector,summary,text,CHUNK_MAX,DATA_MAX,BODY_MAX)
@@ -86,6 +86,7 @@ class Core:
         if method=='drop_namespace' and request.get('confirm')!=request['namespace']:
             raise NamedRefusal('confirmation_required','confirm must equal the requested namespace')
         self.caller=file_caller(envelope)
+        if 'bigfile' in request and relayed(envelope):raise NamedRefusal('bigfile_forbidden',RELAYED)
         self.budget=Budget(envelope,LARGE_DEADLINE if method=='bulk_upsert' or method=='upsert' and 'bigfile' in request else 120);self.backend.begin(self.budget)
         self.verify()
         # This count is a provisioning check, not an unscoped record read.

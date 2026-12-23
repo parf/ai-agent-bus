@@ -1179,6 +1179,25 @@ class Files(Fixture):
         self.assertIn('bigfile_forbidden', self.ask_files(parts, **{'from': '#bus'}))
         self.assertEqual(self.store.bus.asked, [('#fixture@h', '#team@h'), ('#other@h', '#team@h')])
 
+    def test_a_relayed_request_names_no_file(self):
+        self.store.bus = CallerFiles({('#fixture@h', 'f'): JPEG})
+        self.models(['text', 'image'])
+        parts = [{'type': 'image_url', 'image_url': {'bigfile': self.ref('#fixture@h', 'f', JPEG)}}]
+        scheduled = {'from': '#bus', 'schedule': {'by': '#fixture@h'}}
+        for mark in (True, 1, 'true', 0, 0.0, '', 'false', [], {}):
+            for sender in ({}, scheduled):
+                with self.subTest(mark=mark, sender=sender):
+                    self.assertEqual(self.ask_files(parts, relayed=mark, **sender),
+                                     "error: bigfile_forbidden: a relayed request can't name a bigfile; send the request directly to this agent")
+        self.assertEqual((self.store.bus.asked, self.store.bus.gets, self.server.requests), ([], [], []))
+        for mark in (None, False):
+            for sender in ({}, scheduled):
+                with self.subTest(mark=mark, sender=sender):
+                    self.assertNotIn('error', self.ask_files(parts, relayed=mark, **sender))
+        self.assertEqual(self.store.bus.asked, [('#fixture@h', '#fixture@h')] * 4)
+        answer = self.call('ask hi', relayed=True)[0]
+        self.assertEqual(answer, 'Hello from the model', 'one that names no file is answered')
+
     def test_a_bigfile_the_caller_may_not_read_is_refused_with_no_download(self):
         self.store.bus = CallerFiles({('#other@h', 'f'): PNG})
         self.models(['text', 'image'])

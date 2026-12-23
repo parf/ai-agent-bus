@@ -386,6 +386,29 @@ class Large(unittest.TestCase):
             with self.subTest(envelope=envelope):
                 self.store.callers.clear();self.app.run(request,envelope)
                 self.assertEqual(self.store.callers,[caller])
+    def test_a_relayed_request_names_no_file(self):
+        ref=self.store.put_file(document());lines=self.store.put_file(dumps({'id':'b','data':'x'}))
+        base={'namespace':'team','tableName':'docs'}
+        upsert=parse(dumps({**base,'method':'upsert','id':'a','source':'a','content_hash':ref['sha256'],'bigfile':ref}))
+        bulk=parse(dumps({**base,'method':'bulk_upsert','bigfile':lines}))
+        direct={'from':'alice@node'};scheduled={'from':'#bus','schedule':MappingProxyType({'id':'s','by':'alice@node'})}
+        def run(request,envelope):
+            try:return self.app.run(request,envelope)
+            except Exception as error:return f'{type(error).__name__}: {error}'
+        for mark in (True,1,'true',0,0.0,'','false',[],{}):
+            for sender in (direct,scheduled):
+                for request in (upsert,bulk):
+                    with self.subTest(mark=mark,sender=sender,method=request['method']):
+                        self.assertEqual(run(request,{**sender,'relayed':mark}),
+                                         "NamedRefusal: bigfile_forbidden: a relayed request can't name a bigfile; send the request directly to this agent")
+        self.assertEqual((self.store.callers,self.store.downloads,self.store.paid,self.store.calls),([],[],[],[]))
+        for mark in (None,False):
+            for sender in (direct,scheduled):
+                with self.subTest(mark=mark,sender=sender):self.assertIsInstance(run(upsert,{**sender,'relayed':mark}),dict)
+        self.assertEqual(self.store.callers,['alice@node']*4)
+        get=parse(dumps({**base,'method':'get','id':'a','check':True}));plain=run(get,direct)
+        self.assertIsInstance(plain,dict)
+        self.assertEqual(run(get,{**direct,'relayed':True}),plain,'one that names no file is answered as before')
     def test_a_schedule_that_names_no_file_goes_on(self):
         self.put(document())
         got=self.app.run(parse(dumps({'namespace':'team','tableName':'docs','method':'get','id':'Plans/big.md','check':True})),{'from':'#bus','schedule':{'id':'s','by':'alice@node'}})

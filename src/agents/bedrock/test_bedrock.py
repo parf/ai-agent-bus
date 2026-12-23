@@ -446,6 +446,23 @@ class Files(Fixture):
         self.assertIn('bigfile_forbidden', self.ask_files(blocks, **{'from': '#bus'}))
         self.assertEqual(self.bus.asked, [('#alice@t', '#team@t'), ('#other@t', '#team@t')])
 
+    def test_a_relayed_request_names_no_file(self):
+        self.bus = CallerFiles({('#alice@t', 'f'): PNG})
+        blocks = [{'image': {'format': 'png', 'source': {'bigfile': self.ref('#alice@t', 'f', PNG)}}}]
+        scheduled = {'from': '#bus', 'schedule': {'by': '#alice@t'}}
+        for mark in (True, 1, 'true', 0, 0.0, '', 'false', [], {}):
+            for sender in ({}, scheduled):
+                with self.subTest(mark=mark, sender=sender):
+                    self.assertEqual(self.ask_files(blocks, relayed=mark, **sender),
+                                     "error: bigfile_forbidden: a relayed request can't name a bigfile; send the request directly to this agent")
+        self.assertEqual((self.bus.asked, self.bus.gets, self.server.requests), ([], [], []))
+        for mark in (None, False):
+            for sender in ({}, scheduled):
+                with self.subTest(mark=mark, sender=sender):
+                    self.said(self.ask_files(blocks, relayed=mark, **sender))
+        self.assertEqual(self.bus.asked, [('#alice@t', '#alice@t')] * 4)
+        self.said(self.ask_files([], relayed=True))  # one that names no file is answered
+
     def test_files_reach_bedrock_as_their_own_bytes_and_formats(self):
         scan, voice = pdf_scan(), wav_voicemail()
         self.assertNotIn(b'BT', scan)  # no text object: only a scanned page
