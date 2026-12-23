@@ -370,6 +370,12 @@ func (r *runner) serve(ctx context.Context) {
 			continue
 		}
 		name, as, env, box := p.name, p.as, p.env, p.box
+		// Only a kept agent is restarted for its files, so only it is told of: the path, never content.
+		if s := r.served[name]; s != nil && (s.stream != nil || s.kept != nil) && in.Digest != s.in.Digest {
+			if path := s.in.Compared.firstChanged(in.Compared); path != "" {
+				fmt.Fprintf(r.say, "%s: %s: package changed since its last load, first at %q\n", r.name, in.Key, path)
+			}
+		}
 		// The package directory, serving mode and process span are fixed at
 		// adoption: slots and keeper loops cannot be resized in place. Retire
 		// any change before adopting its replacement. Compare the whole span:

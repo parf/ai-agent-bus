@@ -108,6 +108,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | `tags` | Labels, joined with inventory tags and the automatic `runner` label ([tag rules](../03-records.md#tags)) |
 | `roles` | Roles the agent understands, registered on its record; grants no caller any role |
 | `depends` | Agents started before this one, as bus names (`#db`); see below |
+| `ignore_changes` | Package files and folders whose changes do not restart the agent at `reload`; see below |
 | `needs.network` | A list of host names, such as `["api.example.com"]`. A nonempty list grants the host's [network reach](security.md#network-reach); the names are not an allowlist |
 | `needs.dir` | `true`: the directory named by the agent's Configuration key `dir` is bound read-only into its sandbox, and its checked real path is given as `AGENT_BUS_DIR`; it must lie inside one of the node owner's [`roots`](#inventory) ([rules](security.md#isolation-today)) |
 | `needs.desktop` | `true`: the agent works only in the desktop session of the person at the machine, such as its sound server, which the sandbox hides; it runs with the sandbox off unless its inventory entry says `"sandbox": "on"` |
@@ -122,6 +123,20 @@ The [isolation rules](security.md#isolation-today) define which code and support
 - A realm in a name (`#db@host`) is not checked.
 - An agent still starts when what it depends on is refused or disabled.
 - `status` lists agents in start order.
+
+</details>
+
+<details>
+<summary>How <code>ignore_changes</code> works</summary>
+
+- `"ignore_changes": ["notes", "data/cache.json"]` leaves out the folder `notes`, everything below it, and one file. Without the key, every file is compared.
+- The files stay in the package: installed, served and readable. Only the comparison at `reload` leaves them out.
+- A path is written from the package folder, with `/` between folders, and matches exactly: `notes` covers `notes/a.md`, not `notes2` or `x/notes`.
+- A link is matched by its own path. A path that does not exist does nothing.
+- 🚫 Refused: an empty path, an absolute one, `.` or `..` as a part, a backslash, a doubled or trailing `/`, and the wildcards `*`, `?` and `[`.
+- 🚫 Also refused: `agent.json`, `protocol.json`, `env.dist`, the `image` file, any package file `command` names, whatever these link to inside the package, and any folder that holds one of them.
+- ⚠️ A bad entry refuses the package by name, with the entry and the reason. An agent that is already running stops at the next `reload` and stays stopped until the entry is fixed and the runner reloads; its messages wait in its inbox.
+- `command` is split at spaces to find its files. A file it reaches another way, such as an imported module, is not protected: do not list code.
 
 </details>
 
@@ -200,7 +215,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 |---|---|
 | Processes | A fixed count (`processes` as a number), each in the agent's cgroup and sandbox |
 | What it is told | `AGENT_BUS_NAME`; its own `AGENT_BUS_TOKEN`, since it talks to the bus itself; `AGENT_BUS_ADDR` with the bus socket mounted in; `AGENT_BUS_WORK`, its work folder; `AGENT_BUS_CONFIG` at start when configured; its env files. Not the bus Secret: it reads that as its record |
-| A change | A changed command, package files, Configuration, env values or private env-source classification restarts it at `reload`. Package comparison skips `__pycache__` directories and entries matching `*.pyc` or `*.local*`. A bundled agent running from a Git checkout also restarts when its shared, client or version inputs change. |
+| A change | A changed command, package files, Configuration, env values or private env-source classification restarts it at `reload`. Package comparison skips `__pycache__` directories and entries matching `*.pyc` or `*.local*`. It also skips the package's own [`ignore_changes`](#package-options); a bad entry there stops the running agent at the next `reload` until it is fixed. The runner's log names the first changed path, never its content. A bundled agent running from a Git checkout also restarts when its shared, client or version inputs change. |
 | Stopping | `SIGTERM` to its processes, then its cgroup is killed after its `deadline`, 10 s by default |
 | A bus restart | Only the socket is mounted, never its folder, whose account sockets would identify it as the runner. A new socket cannot appear in the mount, so each sandboxed process is stopped and started again within about 2 s of the new socket |
 | `env.dist` | Only describes its keys: no defaults are injected and no requirements enforced |

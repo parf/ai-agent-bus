@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,8 +60,9 @@ type installed struct {
 	Path         string // the package's own directory, a symbolic link's target resolved
 	Bundled      bool   // requires an explicit enabled:true
 	Implicit     bool   // no key for this agent in the host inventory
-	Digest       string // installed package files at load
+	Digest       string // installed package files at load; Compared has them path by path
 	Agent        agentFile
+	Compared     compared
 	Host         hostEntry
 	Span         span
 	overlayFiles []overlayFile
@@ -186,11 +188,11 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 	var out []installed
 	seen := map[string]bool{}
 	packages := map[string]bool{}
-	type supportDigest struct {
-		digest string
-		err    error
+	type supportSums struct {
+		sums pathSums
+		err  error
 	}
-	checkoutDigests := map[string]supportDigest{}
+	checkoutSums := map[string]supportSums{}
 	for _, source := range sources {
 		agentDir := source.path
 		entries, err := os.ReadDir(agentDir)
@@ -233,18 +235,22 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 				continue
 			} else if sp, err = a.check(); err != nil {
 				refused = err.Error()
+			} else if err := a.checkIgnoredPaths(path); err != nil {
+				refused = err.Error()
 			}
 			packages[dir] = true
-			digest := ""
+			digest, files := "", compared{}
 			if refused == "" {
-				digest, err = packageDigest(path)
+				files[0], err = packageSums(path, a.IgnoreChanges)
+				digest = files[0].digest()
 				if err == nil && source.checkout != "" {
-					support, ok := checkoutDigests[source.checkout]
+					support, ok := checkoutSums[source.checkout]
 					if !ok {
-						support.digest, support.err = checkoutSupportDigest(source.checkout)
-						checkoutDigests[source.checkout] = support
+						support.sums, support.err = checkoutSupportSums(source.checkout)
+						checkoutSums[source.checkout] = support
 					}
-					digest += support.digest
+					files[1] = support.sums
+					digest += support.sums.digest()
 					err = support.err
 				}
 				if err != nil {
@@ -265,7 +271,7 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 			for _, k := range keys {
 				seen[k] = true
 				entry, explicit := host[k]
-				in := installed{Key: k, Dir: dir, Source: agentDir, Path: path, Bundled: source.bundled, Implicit: !explicit, Digest: digest, Agent: a, Host: entry, Span: sp, Refused: refused}
+				in := installed{Key: k, Dir: dir, Source: agentDir, Path: path, Bundled: source.bundled, Implicit: !explicit, Digest: digest, Compared: files, Agent: a, Host: entry, Span: sp, Refused: refused}
 				if refused == "" {
 					if o, osp, ok, err := overridden(runnerDir, dir, k, author); err != nil {
 						in.Refused = err.Error()
@@ -276,6 +282,9 @@ func loadSources(sources []agentSource, runnerDir string) ([]installed, error) {
 						in.Refused = err.Error()
 					} else if len(over) > 0 {
 						in.Over, in.Digest, in.overlayFiles = over, in.Digest+sum, files
+						for _, f := range files {
+							in.Compared[2] = append(in.Compared[2], pathSum{f.name, fmt.Sprintf("%x", sha256.Sum256(f.body))})
+						}
 					}
 				}
 				// The image is checked where it is served from, after any override names another.

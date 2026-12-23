@@ -20,6 +20,9 @@
   "depends": [
     "#vault@your-realm"
   ],
+  "ignore_changes": [
+    "notes"
+  ],
   "needs": {
     "network": [
       "imap.example.com"

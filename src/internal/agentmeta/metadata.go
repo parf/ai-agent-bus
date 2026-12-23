@@ -4,6 +4,7 @@ package agentmeta
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -130,6 +131,50 @@ func (a *AskList) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// PathList is ignore_changes: package paths whose changes do not restart a kept agent.
+type PathList []string
+
+func (l *PathList) UnmarshalJSON(raw []byte) error {
+	var paths []string
+	if err := json.Unmarshal(raw, &paths); err != nil || paths == nil {
+		return errors.New("ignore_changes must be an array of package paths; omit it to compare every file")
+	}
+	*l = paths
+	return nil
+}
+
+func (l PathList) check() error {
+	for _, entry := range l {
+		if why := badPackagePath(entry); why != "" {
+			return fmt.Errorf("agent.json: ignore_changes %q %s", entry, why)
+		}
+	}
+	return nil
+}
+
+// badPackagePath is why entry is not a plain path inside a package, or "".
+func badPackagePath(entry string) string {
+	switch {
+	case entry == "":
+		return "is empty"
+	case strings.HasPrefix(entry, "/"):
+		return "is absolute; name a path inside the package"
+	case strings.Contains(entry, `\`):
+		return "has a backslash; separate folders with /"
+	case strings.ContainsAny(entry, "*?["):
+		return "has a wildcard; name one file or folder"
+	}
+	for _, part := range strings.Split(entry, "/") {
+		switch part {
+		case "":
+			return "has a doubled or trailing /"
+		case ".", "..":
+			return fmt.Sprintf("has a %q part; name a path inside the package", part)
+		}
+	}
+	return ""
+}
+
 // Manifest includes the existing runner fields so both consumers reject the
 // same misspelled fields, including those nested in method and config entries.
 type Manifest struct {
@@ -158,6 +203,8 @@ type Manifest struct {
 	Tags        []string            `json:"tags,omitempty"`
 	Depends     []string            `json:"depends,omitempty"`
 	Needs       *Needs              `json:"needs,omitempty"`
+	// IgnoreChanges are package paths left out of the comparison that restarts a kept agent.
+	IgnoreChanges PathList `json:"ignore_changes,omitempty"`
 }
 
 func Decode(data []byte) (Manifest, error) {
@@ -236,6 +283,9 @@ func (m Manifest) Check() error {
 		}
 	}
 
+	if err := m.IgnoreChanges.check(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(m.Description) == "" {
 		return fmt.Errorf("agent.json: description is required")
 	}
