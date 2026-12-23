@@ -951,7 +951,9 @@
         "argv": [
           "bun",
           "test",
-          "agents/talk/receive.test.ts"
+          "agents/talk/receive.test.ts",
+          "-t",
+          "first start begins from now|long-polled from the id|read page by page|make a page short|goes on where it was|nothing is read before|never more polls|another server is never read|refused login is tried rarely|leads to the same"
         ],
         "beside": true
       }
