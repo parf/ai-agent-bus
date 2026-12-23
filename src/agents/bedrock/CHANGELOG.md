@@ -1,5 +1,9 @@
 # bedrock changelog
 
+## 1.0.6
+
+Updated together with bus 1.1.26; answers and commands are unchanged.
+
 ## 1.0.5
 
 Reads a bigfile only when the daemon admits the caller too.

@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.26 — 2026-12-22
+
+A script agent's answer no longer starts work at another agent.
+A script agent's answer sent to a name on another bus through a mount is refused; the runner's log shows it. Ordinary calls over a mount are answered as before.
+
 ## 1.1.25 — 2026-12-22
 
 FileScan, DBSync and Eventlog restart by themselves after losing the bus.

@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.12
+
+Updated together with bus 1.1.26; answers and commands are unchanged.
+
 ## 1.0.11
 
 append --bigfile reads a bigfile only when the daemon admits the caller too.

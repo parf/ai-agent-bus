@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.15
+
+Updated together with bus 1.1.26; answers and commands are unchanged.
+
 ## 0.4.14
 
 Reads a bigfile only when the daemon admits the caller too.

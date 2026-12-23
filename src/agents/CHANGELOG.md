@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.32 — 2026-12-22
+
+RAG, AI, Bedrock and IMAP are updated together with bus 1.1.26.
+
 ## 1.0.31 — 2026-12-22
 
 FileScan, DBSync and Eventlog exit for a restart after losing the bus, and stop only for a real configuration error.
