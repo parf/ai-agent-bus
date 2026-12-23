@@ -1415,10 +1415,7 @@ func (r *runner) receipt(ctx context.Context, as *client, e protocol.Envelope, k
 
 func (r *runner) answerAs(as *client, e protocol.Envelope, body string) {
 	back, topic, tag := route(e)
-	answer := protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: body}
-	if e.Ask == protocol.AskMCP && e.From == e.To {
-		answer.Re = e.ID
-	}
+	answer := protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: body, Re: e.ID}
 	if err := as.post("/send", answer, nil); err != nil {
 		fmt.Fprintf(r.say, "%s: could not answer %s: %v\n", r.name, e.ID, err)
 	}

@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import sys
 import time
-from types import SimpleNamespace
+from types import MappingProxyType,SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
@@ -375,6 +375,21 @@ class Large(unittest.TestCase):
         self.app.run(parse(dumps({'namespace':'team','tableName':'docs','method':'upsert','id':'a','source':'a',
                                   'content_hash':ref['sha256'],'bigfile':ref})),{'from':'alice@node'})
         self.assertEqual(self.store.callers,['alice@node'])
+    def test_a_file_is_read_for_the_schedules_creator_and_never_for_the_bus(self):
+        ref=self.store.put_file(document())
+        request=parse(dumps({'namespace':'team','tableName':'docs','method':'upsert','id':'a','source':'a','content_hash':ref['sha256'],'bigfile':ref}))
+        stamp=MappingProxyType({'id':'s','by':'alice@node'})  # as the client hands it over
+        for envelope,caller in (({'from':'#bus','schedule':stamp},'alice@node'),({'from':'#bus@node','schedule':stamp},'alice@node'),
+                                ({'from':'#bus'},None),({'from':' #BUS '},None),({'from':'#bus','schedule':{'by':' '}},None),({'from':'#bus','schedule':'alice@node'},None),
+                                ({'from':'#filescan/docs@node'},'#filescan/docs@node'),({'from':'#business@node'},'#business@node'),
+                                ({'from':'bob@node','schedule':stamp},'bob@node'),({},None)):
+            with self.subTest(envelope=envelope):
+                self.store.callers.clear();self.app.run(request,envelope)
+                self.assertEqual(self.store.callers,[caller])
+    def test_a_schedule_that_names_no_file_goes_on(self):
+        self.put(document())
+        got=self.app.run(parse(dumps({'namespace':'team','tableName':'docs','method':'get','id':'Plans/big.md','check':True})),{'from':'#bus','schedule':{'id':'s','by':'alice@node'}})
+        self.assertNotIn('error',got)
     def test_a_large_upsert_gets_thirty_minutes_unless_its_sender_waits_less(self):
         seen=[]
         self.store.begin=lambda budget:seen.append(budget.end-time.monotonic())

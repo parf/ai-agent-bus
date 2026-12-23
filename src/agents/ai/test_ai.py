@@ -1170,6 +1170,15 @@ class Files(Fixture):
         self.assertEqual(self.posts()[0]['messages'][0]['content'][1]['image_url'], {'url': 'data:image/jpeg;base64,' + b64(JPEG)})
         self.assertEqual(self.store.bus.asked, [('#fixture@h', '#team@h')])
 
+    def test_a_scheduled_request_reads_files_for_its_creator(self):
+        self.store.bus = CallerFiles({('#team@h', 'f'): JPEG}, readers={('#fixture@h', '#team@h'), ('#bus', '#team@h')})
+        self.models(['text', 'image'])
+        parts = [{'type': 'image_url', 'image_url': {'bigfile': self.ref('#team@h', 'f', JPEG)}}]
+        self.assertNotIn('error', self.ask_files(parts, **{'from': '#bus', 'schedule': {'by': '#fixture@h'}}))
+        self.assertIn('bigfile_forbidden', self.ask_files(parts, **{'from': '#bus', 'schedule': {'by': '#other@h'}}))
+        self.assertIn('bigfile_forbidden', self.ask_files(parts, **{'from': '#bus'}))
+        self.assertEqual(self.store.bus.asked, [('#fixture@h', '#team@h'), ('#other@h', '#team@h')])
+
     def test_a_bigfile_the_caller_may_not_read_is_refused_with_no_download(self):
         self.store.bus = CallerFiles({('#other@h', 'f'): PNG})
         self.models(['text', 'image'])

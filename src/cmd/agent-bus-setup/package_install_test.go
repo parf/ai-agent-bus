@@ -37,6 +37,7 @@ var requiredBundleContract = []string{
 	"agents/telegram/env.dist",
 	"agents/telegram/telegram.js",
 	"agents/ai/support/agents/shared/provider_http.py", "agents/ai/support/agents/shared/bigfile_input.py", "agents/ai/support/agents/shared/envfile.py", "agents/ai/support/agents/shared/sigv4.py", "agents/ai/bedrock_backend.py",
+	"agents/shared/file_caller.py", "agents/ai/support/agents/shared/file_caller.py", "agents/bedrock/support/agents/shared/file_caller.py", "agents/imap/support/agents/shared/file_caller.py", "agents/rag/support/agents/shared/file_caller.py",
 	"agents/shared/provider_http.py", "agents/shared/bigfile_input.py", "agents/shared/batch_job.py", "agents/shared/batch_runner.py", "agents/shared/sigv4.py",
 	"agents/bedrock/agent.json", "agents/bedrock/env.dist",
 	"agents/bedrock/bedrock.py", "agents/bedrock/support/agents/shared/sigv4.py",

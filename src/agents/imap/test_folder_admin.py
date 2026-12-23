@@ -148,11 +148,14 @@ class Calls(unittest.TestCase):
                 self.assertEqual(self.writes(), [])
                 self.assertEqual(big.get.call_count, number)
                 big.get.assert_called_with('mail', max_size=26214400, who='#author@fixture')
+        self.envelope.update({'from': '#bus', 'schedule': {'id': 's', 'by': '#author@fixture'}})
+        self.call('append Other --bigfile source/mail')
+        big.get.assert_called_with('mail', max_size=26214400, who='#author@fixture')
 
     def test_big_append_without_a_sender_is_refused_before_any_bus_call(self):
         self.enable()
         big = self.big_store()
-        for sender in ({}, {'from': None}, {'from': ''}, {'from': '  '}):
+        for sender in ({}, {'from': None}, {'from': ''}, {'from': '  '}, {'from': '#bus'}):
             with self.subTest(sender=sender):
                 self.envelope.clear()
                 self.envelope.update(sender)
@@ -277,6 +280,41 @@ class Calls(unittest.TestCase):
         self.assertEqual(request('#both@fixture/none'), 'error: bigfile is absent or expired; put it again')
         self.assertEqual(self.server.commands, [])
         self.assertIn('destination UID', request('#both@fixture/mail'))
+        self.assertEqual([row[1] for row in self.server.appended], [raw])
+
+    def test_a_scheduled_append_reads_the_file_its_creator_may_read(self):
+        from test_subscriptions_bus import Fixture
+        live = Fixture(self)
+        self.addCleanup(live.close)
+        address = urlparse(live.info['addr'])
+        allowed = {('127.0.0.1', self.server.server_address[1]), (address.hostname, address.port)}
+        def only_fixtures(address, *args, **kwargs):
+            if address not in allowed: raise AssertionError('external connection forbidden')
+            return CONNECT(address, *args, **kwargs)
+        patch('socket.create_connection', side_effect=only_fixtures).start()
+        owner, creator, imap = [live.client(name) for name in ('owner@fixture', '#caller@fixture', '#worker@fixture')]
+        owner.record(imap.name).manage(allow=[creator.name])  # the creator by name only, never #bus or @owner
+        self.enable()
+        raw = b'Subject: scheduled\r\n\r\nmail'
+        for name, allow in (('#creators@fixture', [imap.name, creator.name]), ('#others@fixture', [imap.name, '#bus'])):
+            record = owner.record(name)
+            record.register(kind='agent', allow=allow)
+            record.bigfile.put('mail', raw, ttl=60, memory=True)
+        owner.record(creator.name).manage(allow=[])
+        agent = fixture.proxy.Agent(imap, self.cfg, self.env, self.work.name)
+        self.addCleanup(agent.close)
+        def scheduled(body):
+            row = creator.record(creator.name).schedules.add(imap.name, body, in_='1h')['schedule']
+            creator.record(creator.name).schedules.run(row['id'])
+            message = imap.consume(wait=1)
+            self.assertIsNotNone(message)
+            self.assertEqual((message.envelope['from'], message.envelope['schedule']['by']), ('#bus', creator.name))
+            return agent.handle(message)
+        self.assertIn('Other', scheduled('folders'))  # one that names no file goes on as before
+        before = list(self.server.commands)
+        self.assertEqual(scheduled('append Other --bigfile #others@fixture/mail'), self.FORBIDDEN)
+        self.assertEqual(self.server.commands, before)
+        self.assertIn('destination UID', scheduled('append Other --bigfile #creators@fixture/mail'))
         self.assertEqual([row[1] for row in self.server.appended], [raw])
 
     def test_create_ungated_and_utf7_quoted_without_selection(self):

@@ -10,6 +10,9 @@ test("a plain pushed message spells out its whole reply route without etiquette"
   expect(text.match(/^Reply to /gm)).toHaveLength(1);
   for (const tail of ["Route {", "ab_receipt", "answer this turn", "later turn", "never done", "reports, notices or receipts"]) expect(text).not.toContain(tail);
 });
+test("an answer that names the message it answers is shown like any other", () => {
+  for (const show of [codexMessage, describe]) expect(show({ ...message, re: "0123456789abcdef" })).toBe(show(message));
+});
 test("Codex replies show a different requested return route exactly once", () => {
   const text = codexMessage({ ...message, reply_to: { name: "collector@h", topic: "return", tag: "match" } });
   expect(text).toBe(`${head}\nReply to collector@h · topic return · tag match\n\n> question`);

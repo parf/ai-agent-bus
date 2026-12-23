@@ -687,7 +687,7 @@ func (r *runner) answer(e protocol.Envelope, answer string) {
 	if e.ReplyTo != nil {
 		back, topic, tag = e.ReplyTo.Name, e.ReplyTo.Topic, e.ReplyTo.Tag
 	}
-	if err := r.bus.post("/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: answer}, nil); err != nil {
+	if err := r.bus.post("/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: answer, Re: e.ID}, nil); err != nil {
 		fmt.Fprintf(r.say, "%s: could not answer %s: %v\n", r.name, e.ID, err)
 	}
 }

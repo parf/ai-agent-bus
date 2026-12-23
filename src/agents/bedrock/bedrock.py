@@ -28,6 +28,7 @@ from agent_bus.errors import BusError, Refusal
 from envfile import parse as parse_env
 from provider_http import MAX_BYTES, ProxyError, provider_error, arm_deadline
 from bigfile_input import FILE_MAX, Files
+from file_caller import file_caller
 import sigv4
 
 # The hosts: bedrock-runtime for Converse, bedrock for the model catalogue. Both sign as service "bedrock".
@@ -220,8 +221,8 @@ def attach_files(request, envelope, bus):
     blocks = file_blocks(request)
     if not blocks:
         return 0
-    # The daemon set from; nothing in the body names the caller.
-    files = Files(bus, envelope.get('from'))
+    # Nothing in the body names the caller.
+    files = Files(bus, file_caller(envelope))
     for body, kind in blocks:
         kinds, cap, where = FILE_BLOCKS[kind]
         files.add(body['source']['bigfile'], cap, kinds, where)

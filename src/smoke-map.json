@@ -296,6 +296,7 @@
         "src/agents/ai/",
         "src/agents/shared/metadata.py",
         "src/agents/shared/provider_http.py",
+        "src/agents/shared/file_caller.py",
         "src/agents/shared/bigfile_input.py",
         "src/agents/shared/batch_job.py",
         "src/agents/shared/batch_runner.py",
@@ -325,6 +326,7 @@
       "tags": "L",
       "paths": [
         "src/agents/bedrock/",
+        "src/agents/shared/file_caller.py",
         "src/agents/shared/bigfile_input.py",
         "src/agents/shared/envfile.py",
         "src/agents/shared/metadata.py",
@@ -373,6 +375,7 @@
       "tags": "L",
       "paths": [
         "src/agents/rag/",
+        "src/agents/shared/file_caller.py",
         "src/agents/shared/metadata.py",
         "src/clients/python/"
       ]
@@ -389,6 +392,7 @@
       "tags": "L",
       "paths": [
         "src/agents/imap/",
+        "src/agents/shared/file_caller.py",
         "src/agents/shared/mail.py",
         "src/agents/shared/mail_oauth.py"
       ]

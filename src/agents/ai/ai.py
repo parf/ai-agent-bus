@@ -26,6 +26,7 @@ from agent_bus.errors import BusError, Refusal
 
 from provider_http import MAX_BYTES, ProxyError, redact, scrub, provider_error, arm_deadline, connect, post
 from bigfile_input import FILE_MAX, Files
+from file_caller import file_caller
 from batch import CONFIG_KEYS as BATCH_KEYS, Batches, batch_call
 import bedrock_backend
 
@@ -624,8 +625,8 @@ def attach_files(request, envelope, base, key, store, caps=None):
         return 0
     if store is None or not hasattr(store, "bus"):
         raise ProxyError("files need the kept #ai process, which reads the caller's bigfiles")
-    # The daemon set from; nothing in the body names the caller.
-    files = Files(store.bus, envelope.get("from"))
+    # Nothing in the body names the caller.
+    files = Files(store.bus, file_caller(envelope))
     for body, kind in parts:
         files.add(body["bigfile"], (caps or {}).get(kind, FILE_MAX), FILE_PARTS[kind][1], FILE_PARTS[kind][2])
     files.check(envelope)

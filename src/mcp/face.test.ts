@@ -1014,7 +1014,7 @@ test("ab_send answer warning has a bounded check and leaves acceptance intact", 
 // reads what the daemon was asked and what the face wrote, not the face's word
 // (docs/06-launchers.md#pushed-messages-kept).
 
-type Queued = { message_id: string; from: string; to: string; body: string; at: string; topic?: string; tag?: string };
+type Queued = { message_id: string; from: string; to: string; body: string; at: string; topic?: string; tag?: string; re?: string };
 const queuedMessage = (id: string, more: Partial<Queued> = {}): Queued =>
   ({ message_id: id, from: "#peer@test", to: "#face@test", body: `body of ${id}`, at: "2026-12-22T00:00:00Z", ...more });
 
@@ -1149,6 +1149,12 @@ test("the first read waits after the client is ready, for as long as it is set",
   expect(await until(() => f.pushed.length === 1, 5000)).toBe(true);
   expect(f.pushed[0]!.at - ready).toBeGreaterThanOrEqual(690);
   expect(f.stderr.join("")).toContain("push mode claude is reading #face@test");
+});
+
+test("an answer to a send that nobody waited for is pushed", async () => {
+  const f = await channelFace([queuedMessage("answer", { from: "#script@test", re: "sent1" })]);
+  await f.start();
+  expect(f.pushed.map((p) => [p.id, p.content.includes("body of answer")])).toEqual([["answer", true]]);
 });
 
 test("with nothing set the first read waits two seconds", async () => {

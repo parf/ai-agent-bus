@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -28,6 +29,24 @@ func TestConsumeCarriesIndependentInboxAndFilters(t *testing.T) {
 	q := got.URL.Query()
 	if q.Get("inbox") != "jobs@h" || q.Get("topic") != "MyTopic" || q.Get("tag") != "result" || q.Get("wait") != "0s" {
 		t.Fatalf("consume query: %v", q)
+	}
+}
+
+// A script agent's answer names the message it answers; consume shows it like any other.
+func TestConsumeShowsAnAnswer(t *testing.T) {
+	t.Setenv("AGENT_BUS_TOKEN", "fixture-token")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	srv := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"message_id":"m2","from":"#script@h","to":"caller@h","re":"m1","body":"the answer","at":"2026-12-22T00:00:00Z"}`))
+	}))
+	defer srv.Close()
+	oldAddress, oldTransport := cliAddress, transport
+	cliAddress = srv.URL
+	transport = sync.OnceValues(connect)
+	t.Cleanup(func() { cliAddress, transport = oldAddress, oldTransport })
+	out, err := captureStdout(t, func() error { return consume([]string{"--wait", "0s"}) })
+	if err != nil || !strings.Contains(out, "the answer") {
+		t.Fatalf("consume = %v, printed %q", err, out)
 	}
 }
 

@@ -261,7 +261,7 @@ zero. The [count](04-messaging.md#verbs) belongs to the response only.
 | `to`, `body` | the caller | destination name and text; `body` is empty for an `ask` |
 | `topic`, `tag` | the caller | labels a receiver or a waiting reader filters on; both optional |
 | `receipt` | the caller | `ack` or `done`; any other value is `400`. Receivers use it to report progress on the message named by `re`; the daemon does not authenticate that correlation |
-| `re` | the caller | the `message_id` a receipt is about |
+| `re` | the caller | the `message_id` a receipt or an answer is about; the client libraries' serve loops never hand a message with `re` to the request handler, while a script agent runs its script for one. A mounted name takes none |
 | `ask` | the caller | `help`, `help-config`, `help-secret`, `help-json`, `image`, `mcp` or `status`; the body must be empty and no receipt may accompany it |
 | `reply_to` | the caller | `{name, topic?, tag?}`: where an answer goes when it is not the sender; `name` must be registered |
 | `ttl` | the caller | how long the message is worth delivering, a duration; the receiver's bound caps it; invalid is `400` |
@@ -351,7 +351,7 @@ A bigfile is a named value up to 32 MiB held for a limited time. The bytes are a
 
 - **Limits:** [bigfile storage limits](03-records-kv.md#bigfiles) apply; an empty put is `400`, exceeding a limit is `413 malformed`.
 - **Refusals:** `403 acl` (put and delete need the Owner, a Maintainer or the record's own Agent; get and list also admit the allow list), `404 not_found` (absent or expired key, unknown record), `400 malformed` (bad `ttl`, `memory`, name or hash, an empty body), `503 unavailable` with the cause in `error` when the bigfile store cannot be opened.
-- **Reading for another name:** with `who`, the read rule must admit `who` as well as the caller, or the answer is `403 acl` with no bytes: one and the same answer for a hidden, absent or inactive record and for an unknown or inactive `who`. An absent key is `404` only once both are admitted; an empty or malformed `who` is `400`. An agent that downloads for someone passes only the authenticated sender (the envelope's `from`), never a name taken from a message body.
+- **Reading for another name:** with `who`, the read rule must admit `who` as well as the caller, or the answer is `403 acl` with no bytes: one and the same answer for a hidden, absent or inactive record and for an unknown or inactive `who`. An absent key is `404` only once both are admitted; an empty or malformed `who` is `400`. An agent that downloads for someone passes only the authenticated sender (the envelope's `from`), or for a message from `#bus` the creator in its `schedule` stamp (`by`), never a name taken from a message body; a message from `#bus` without a stamp reads no file.
 - **An unknown query key** is `400` with no bytes, never ignored. A caller reading for someone treats every refusal as final and never repeats the read without `who`.
 - **Early refusal:** a refusal that comes before the body is read is sent after the daemon has read and discarded the declared bytes for at most two seconds, so a client still writing sees the status and its cause; a client may send `Expect: 100-continue` to see it before sending the body, and the connection is closed after such an answer.
 - **A replace** is a `200` with `replaced: true`, never a `412`. A put never retries; a lost reply may leave the key stored, and the client reads the list to see.

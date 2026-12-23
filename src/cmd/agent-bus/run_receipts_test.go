@@ -93,8 +93,54 @@ func TestRunReceiptsOnlyForSlowScripts(t *testing.T) {
 					t.Fatalf("ack arrived before slow threshold: %s", at.Sub(start))
 				}
 			}
-			if e := <-posts; e.Receipt != "" || e.Body != "answer" {
+			if e := <-posts; e.Receipt != "" || e.Body != "answer" || e.Re != "fixture" {
 				t.Fatalf("last message is not answer: %+v", e)
+			}
+		})
+	}
+}
+
+// Whoever gets the answer must be able to tell it from a request, whichever way it came about.
+func TestRunMarksEveryAnswerAsOne(t *testing.T) {
+	saved := transport
+	defer func() { transport = saved }()
+	t.Setenv("AGENT_BUS_TOKEN", "fixture")
+	for _, tc := range []struct{ name, ask, broken, body string }{
+		{"the script's", "", "", "answer"},
+		{"an ask's", protocol.AskMCP, "", `{"tools":[]}`},
+		{"no configuration", "", "/config", "error: configuration unavailable"},
+		{"no secret", "", "/secret", "error: bus secret unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var sent []protocol.Envelope
+			server := protocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == tc.broken:
+					w.WriteHeader(http.StatusForbidden)
+				case r.URL.Path == "/secret":
+					http.NotFound(w, r)
+				case r.URL.Path == "/config":
+					w.Write([]byte("null"))
+				default:
+					var e protocol.Envelope
+					if err := json.NewDecoder(r.Body).Decode(&e); err != nil {
+						t.Error(err)
+					}
+					sent = append(sent, e)
+					w.Write([]byte(`{}`))
+				}
+			}))
+			defer server.Close()
+			transport = func() (*http.Client, string) { return server.Client(), server.URL }
+			dir := t.TempDir()
+			script := filepath.Join(dir, "reply.sh")
+			if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf answer\n"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			handle(agent{Name: "#fixture@h", Script: script, Algo: algoArgs, box: sandbox.Off{}, work: dir, say: io.Discard}, protocol.Envelope{
+				ID: "m1", From: "caller@h", Ask: tc.ask, ReplyTo: &protocol.ReplyTo{Name: "#third@h", Topic: "t", Tag: "1"}})
+			if len(sent) != 1 || sent[0].Body != tc.body || sent[0].Re != "m1" || sent[0].To != "#third@h" || sent[0].Receipt != "" {
+				t.Fatalf("sent %+v", sent)
 			}
 		})
 	}

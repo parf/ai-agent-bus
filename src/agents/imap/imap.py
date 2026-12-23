@@ -23,6 +23,7 @@ sys.path.insert(0, str(HERE))
 from agent_bus import Bus
 from agent_bus.errors import InvalidArgument, BusError, BusTimeout, Refusal, TransportError, UncertainOutcome
 from cache import Cache, CacheError, MiB, uid
+from file_caller import file_caller
 from mail import MailError, deadline, tls_context
 from mail_oauth import google_access_token
 from metadata import dispatch
@@ -366,10 +367,10 @@ class Agent:
             raw = None
             if method == 'append' and 'bigfile' in call:
                 record, name = call['bigfile']
-                # Read under the sender's rights and this instance's: the envelope's `from`, which the daemon sets, is
-                # named on every read, and the daemon admits both or neither. A refusal is final.
-                caller = message.envelope.get('from')
-                if not isinstance(caller, str) or not caller.strip():
+                # Read under the caller's rights and this instance's: the caller, from what the daemon set on the
+                # message, is named on every read, and the daemon admits both or neither. A refusal is final.
+                caller = file_caller(message.envelope)
+                if caller is None:
                     raise BigfileRefused('bigfile access refused: a bigfile is read only for an authenticated caller')
                 try:
                     raw, _ = self.bus.record(record).bigfile.get(name, max_size=folder_admin.MAIL_CAP, who=caller)

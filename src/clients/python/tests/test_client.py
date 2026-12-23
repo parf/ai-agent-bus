@@ -446,6 +446,8 @@ class LiveClient(unittest.TestCase):
             result = self.caller.call(self.worker.name, "question", timeout=2)
         self.assertIsInstance(result, CallReply)
         self.assertEqual(result.message.body, "real answer")
+        # The answer to a call is routed to it by topic and tag, also when it names its request.
+        self.assertTrue(result.message.re)
 
     def test_late_answer_is_never_handler_work(self):
         original = self.caller._request

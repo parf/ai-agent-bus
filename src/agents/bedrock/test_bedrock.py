@@ -438,6 +438,14 @@ class Files(Fixture):
         self.assertTrue(answer.startswith('{'), answer)
         return json.loads(answer)['output']['message']['content'][-1]['text']
 
+    def test_a_scheduled_request_reads_files_for_its_creator(self):
+        self.bus = CallerFiles({('#team@t', 'f'): PNG}, readers={('#alice@t', '#team@t'), ('#bus', '#team@t')})
+        blocks = [{'image': {'format': 'png', 'source': {'bigfile': self.ref('#team@t', 'f', PNG)}}}]
+        self.said(self.ask_files(blocks, **{'from': '#bus', 'schedule': {'by': '#alice@t'}}))
+        self.assertIn('bigfile_forbidden', self.ask_files(blocks, **{'from': '#bus', 'schedule': {'by': '#other@t'}}))
+        self.assertIn('bigfile_forbidden', self.ask_files(blocks, **{'from': '#bus'}))
+        self.assertEqual(self.bus.asked, [('#alice@t', '#team@t'), ('#other@t', '#team@t')])
+
     def test_files_reach_bedrock_as_their_own_bytes_and_formats(self):
         scan, voice = pdf_scan(), wav_voicemail()
         self.assertNotIn(b'BT', scan)  # no text object: only a scanned page

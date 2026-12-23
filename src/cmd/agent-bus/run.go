@@ -596,7 +596,7 @@ func handle(ag agent, e protocol.Envelope) {
 		if err != nil {
 			body = "error: " + err.Error()
 		}
-		if err := deliver(context.WithoutCancel(stop), until(), "/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: body}); err != nil {
+		if err := deliver(context.WithoutCancel(stop), until(), "/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: body, Re: e.ID}); err != nil {
 			fmt.Fprintf(ag.say, "%s: ask answer: %v\n", ag.Name, err)
 		}
 		return
@@ -644,7 +644,7 @@ func handle(ag agent, e protocol.Envelope) {
 		}
 		fmt.Fprintf(ag.say, "%s: configuration unavailable: %v; not run\n", ag.Name, err)
 		finishAck()
-		if err := deliver(stop, until(), "/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: "error: configuration unavailable"}); err != nil {
+		if err := deliver(stop, until(), "/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: "error: configuration unavailable", Re: e.ID}); err != nil {
 			fmt.Fprintf(ag.say, "%s: config failure answer: %v\n", ag.Name, err)
 		}
 		return
@@ -666,7 +666,7 @@ func handle(ag agent, e protocol.Envelope) {
 	if err != nil {
 		fmt.Fprintf(ag.say, "%s: its bus secret: %v; not run\n", ag.Name, err)
 		finishAck()
-		if err := deliver(stop, until(), "/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: "error: bus secret unavailable"}); err != nil {
+		if err := deliver(stop, until(), "/send", protocol.Envelope{To: back, Topic: topic, Tag: tag, Body: "error: bus secret unavailable", Re: e.ID}); err != nil {
 			fmt.Fprintf(ag.say, "%s: secret failure answer: %v\n", ag.Name, err)
 		}
 		return
@@ -725,7 +725,7 @@ func handle(ag agent, e protocol.Envelope) {
 		return
 	}
 	if err := deliver(stop, until(), "/send", protocol.Envelope{
-		To: back, Topic: topic, Tag: tag, Body: answer,
+		To: back, Topic: topic, Tag: tag, Body: answer, Re: e.ID,
 	}); err != nil {
 		fmt.Fprintf(ag.say, "%s: could not answer %s: %v\n", ag.Name, e.ID, err)
 	}

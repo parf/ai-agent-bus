@@ -46,6 +46,7 @@ agent-bus schedule list '#worker@node.example'
 
 - From `#bus`, topic `schedule`, tag `by <creator>`; a reply goes to the creator.
 - It carries the creator's [roles](03-records-agent.md#roles) on the target, worked out at each firing, so it may call what the creator may.
+- A bigfile that the message names is read with the creator's rights ([bigfiles](03-records-kv.md#bigfiles)).
 - It carries a `schedule` stamp: its id, creator and slot, plus `late_by` and `missed` when it fired late. Only the bus sets it, so a receiver can trust it ([daemon API](09-daemon-api.md#schedules)).
 - Every record admits `#bus`; no access list needs to name it ([answers](02-access.md#answers)).
 

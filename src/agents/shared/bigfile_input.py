@@ -1,7 +1,7 @@
 """Files a request names by bigfile reference instead of carrying their bytes: read under the caller's rights, typed by their bytes.
 
 The agent downloads as itself, so every read names the caller, and the daemon admits both or neither
-(docs/09-daemon-api.md#bigfiles). The caller is the envelope's `from`, which the daemon sets, never a field of the
+(docs/09-daemon-api.md#bigfiles). The caller is file_caller's, from what the daemon set, never a field of the
 body. No read goes out without one, and a refusal is final: a daemon that cannot check the caller answers 400.
 """
 import datetime
