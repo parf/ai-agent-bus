@@ -72,6 +72,8 @@ Agreed with #ab-dir, 2026-12-04, after [J177](../../issues/2026-12/2026-12-03.md
 
 - Remove only the exact worktree path you created, confirmed in `git worktree list` in the same command. Never a pattern, never a sweep, never a bare `git worktree prune`.
 - A reader never removes a writer's worktree; the writer cleans its own.
+- No recursive `rm` on a relative path, by anyone (#ab-ceo, 2026-12-23): on 12-23 an `rm -rf tmp` meant for a worktree ran in the repository root and deleted the shared `tmp/`. Name the full path of your own directory, and list it before you delete it.
+- `tmp/` may vanish. What must survive it lives elsewhere: [what never goes in tmp/](../../../.claude/docs/scratch.md#what-never-goes-in-tmp).
 - Log every removal (path, commit, time) in your checkpoint.
 
 ## Mac cleanup

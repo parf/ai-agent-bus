@@ -10,7 +10,7 @@ On 2026-10-19 `tmp/` reached 164 GB and filled the root disk: 430 worktrees, non
 
 | When | Do |
 |---|---|
-| Your commit lands, or your review or report is sent | `git worktree remove --force tmp/<yours>`, test output included; remove loose `tmp/` files you wrote for it |
+| Your commit lands, or your review or report is sent | `git worktree remove --force /usr/local/src/ai-agent-bus/tmp/<yours>`, test output included; remove loose `tmp/` files you wrote for it, each by its full path |
 | You hand work to another agent | it removes the worktree once it lands, and the hand-off message says so |
 | You run Rust | the shared `tmp/cargo-target` only, never a target in your worktree (`cargo clean` one you find) |
 | Before a full gate | `df -h /`: under 30 GB free, clean your own finished `tmp/` first and tell Claude B |
@@ -19,7 +19,16 @@ On 2026-10-19 `tmp/` reached 164 GB and filled the root disk: 430 worktrees, non
 - Keep evidence a review needs in the commit message, the report or a plan's `done/` file, never in `tmp/`.
 - A daemon backup lives only in `/var/lib/agent-bus/daemon.backup/`.
 - Remove only what is yours; another agent's live worktree is its work in progress.
+- No recursive `rm` on a relative path: `rm -rf tmp` deletes your own scratch in a worktree and everybody's in the repository root. Use the full path of your own directory, and list it first.
 - `.gitignore` covers every scratch home; the point is to use them rather than to rely on it.
+
+## What never goes in tmp/
+
+| What | Where |
+|---|---|
+| Programs saved to undo a deploy, with their `SHA256SUMS` | `~/.local/state/ab-dvp-rollback/<version>/` |
+| Notes and check output still needed after the task | `~/.local/state/ab-dvp-notes/`, directory 700, files 600 |
+| Work you would miss | a commit on your branch |
 
 ## Not /tmp
 
