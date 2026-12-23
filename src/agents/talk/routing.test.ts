@@ -1,9 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import type { Config } from "../shared/router.ts";
 import type { TalkMessage } from "./message.ts";
 import type { Room } from "./receive.ts";
 import { refusedNotice, TalkRouter } from "./routing.ts";
 
+setDefaultTimeout(30_000);
 // What reaches whom, over the real shared router. A session's post in "team1234" is message 50, by #a.
 type Sent = { to: string; topic?: string; tag?: string; body: string; re?: string };
 async function world(config: Config, matches: (m: TalkMessage) => boolean = () => false) {

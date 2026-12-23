@@ -38,7 +38,7 @@ export function oneLine(text: unknown, limit = 80): string {
 }
 
 // A person picks their own name and the session reads it, so it is cut exactly as #telegram cuts one
-// (telegram/group.ts plainName, compared by message.test.ts): letters, digits, commas, apostrophes and
+// (telegram/group.ts plainName, compared in parse.test.ts): letters, digits, commas, apostrophes and
 // hyphens on one line. It cannot close quotes, look like a "[person (Talk)]" line or be formatting.
 const nameLimit = 40;
 const lookalikes = /(?![ー々])\p{Lm}|[\u01C0-\u01C3\u0903\u0A83\u0C03\u0C83\u030E\u0348\u05F2\u115F\u1160\u16C1\u141C-\u142B\u1431\u1433\u1438\u144A\u2D4F\u3164\uFFA0]/gu;

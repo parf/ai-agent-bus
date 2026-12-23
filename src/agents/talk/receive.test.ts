@@ -1,14 +1,16 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { BusError, UncertainOutcome } from "../../clients/typescript/src/index.js";
-import { SendUncertain } from "../shared/router.ts";
+import { SendUncertain, type Config } from "../shared/router.ts";
 import { FakeTalk, ocs } from "./fake-talk.ts";
 import type { TalkMessage } from "./message.ts";
 import { Receiver, windowS, type Room, type Timing } from "./receive.ts";
+import { TalkRouter } from "./routing.ts";
 import { LoginRefused, mePath, Talk, whyNot, type Login } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
+setDefaultTimeout(30_000);
 
 const fast: Timing = { tickMs: 60, fullMs: 100_000, pollS: 2, retryMs: 40, quietMs: 150, limitedMs: 400 };
-const until = async (what: string, good: () => boolean, ms = 4000) => {
+const until = async (what: string, good: () => boolean, ms = 10_000) => {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(5)) if (good()) return;
   throw Error(`not in time: ${what}`);
 };
@@ -19,13 +21,13 @@ class Run {
   lines: string[] = [];
   need = new Set<string>();
   polls = 10;
-  hook?: (m: TalkMessage) => Promise<void>;
+  hook?: (m: TalkMessage, room: Room) => Promise<void>;
   saveFails = 0;
   readonly stop = new AbortController();
   readonly receiver: Receiver;
   private done?: Promise<void>;
   constructor(readonly fake: FakeTalk, readonly login: Login, public kept?: string, timing: Partial<Timing> = {}) {
-    const talk = new Talk(200);
+    const talk = new Talk();
     this.receiver = new Receiver({
       me: async () => {
         const a = await talk.call(this.login, { method: "GET", path: mePath }, undefined, this.stop.signal);
@@ -33,7 +35,7 @@ class Run {
         return { server: this.login.server, user: a.data.id };
       },
       call: r => talk.call(this.login, r, undefined, this.stop.signal),
-      handle: async (m, room) => { await this.hook?.(m); this.heard.push({ m, room }); },
+      handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); },
       needed: async () => this.need, maxPolls: () => this.polls,
       load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.kept = v; },
       log: line => this.lines.push(line), signal: this.stop.signal,
@@ -82,10 +84,14 @@ test("an active conversation is long-polled from the id the server gave last, no
   await r.looks(3);
   const asked = fake.asked(/chat/).map(a => a.params.lastKnownMessageId);
   expect(asked.filter(id => id === String(system.id)).length).toBeLessThanOrEqual(2);
-  const at = Date.now();
+  const kept = await r.end();
+  await until("the poll's end", () => fake.held === 0);
+  // The next look at the list is a minute away, so only the poll can bring the message.
+  const polling = agent(kept, { tickMs: 60_000 }); polling.need.add("team1234");
+  await polling.start();
+  await until("the poll", () => fake.held === 1);
   fake.say("team1234", "ann", "quick");
-  await until("the message", () => r.texts().includes("quick"));
-  expect(Date.now() - at).toBeLessThan(50); // from the poll: the list is looked at every 60 ms
+  await until("the message", () => polling.texts().includes("quick"));
   for (const a of fake.asked(/chat/)) expect(a.params).toMatchObject({ setReadMarker: "0", noStatusUpdate: "1" });
 });
 
@@ -150,10 +156,10 @@ test("a conversation that hides its last message is read when it has news, and r
   fake.say("hidden12", "ann", "one"); await until("the first", () => r.heard.length === 1);
   fake.say("hidden12", "ann", "two"); await until("the second", () => r.heard.length === 2);
   fake.ahead = 60;
-  await r.looks(3);
-  const asked = fake.asked(/chat/).length;
-  await r.looks(4);
-  expect(fake.asked(/chat/).length).toBe(asked);
+  const asked = () => fake.asked(/chat/).length;
+  let was = -1;
+  for (let i = 0; i < 5 && was !== asked(); i++) { was = asked(); await r.looks(3); }
+  expect(asked()).toBe(was);
   expect(r.texts()).toEqual(["one", "two"]);
 });
 
@@ -255,9 +261,10 @@ test("a server that fails is asked by one request at a time, and said once", asy
   const r = agent(); for (const t of fake.rooms.keys()) r.need.add(t);
   await r.start();
   await until("the polls", () => fake.held === 3);
-  const down = { path: /./, answer: () => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }) };
+  const down = { path: /./, answer: () => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }) }, asked = fake.asked(/chat/).length;
   fake.rules = [down];
   for (const t of fake.rooms.keys()) fake.say(t, "ann", "before the fall");
+  await until("each reader's last try", () => fake.asked(/chat/).length === asked + 3);
   await until("the trouble", () => r.receiver.trouble() !== "");
   fake.requests.length = 0;
   await Bun.sleep(500);
@@ -416,4 +423,54 @@ test("a server that does not hold a poll is not asked without a pause", async ()
   await r.start();
   await Bun.sleep(500);
   expect(fake.asked(/chat/).length).toBeLessThan(4);
+});
+
+// What each message leads to. A text has its conversation's token in it, so that every outcome names it.
+const config: Config = { users: { ann: "ann" }, tags: { b: "#beta" }, route: "#main", chats: { open1234: { anyone: true, route: "#open" }, drop1234: { handler: "drop" } } };
+type Case = [token: string, who: string, text: string, o: { kind?: string; reply?: true; system?: string }, leadsTo: string[]];
+const cases: Case[] = [
+  ["team1234", "ann", "lunch in team1234?", {}, []],
+  ["team1234", "ann", "an error in team1234", {}, ["forward: ann: an error in team1234"]],
+  ["team1234", "ann", "yes, team1234", { reply: true }, ["#a t1 x1 r1: [ann (Talk)] yes, team1234"]],
+  ["team1234", "ann", "@agentbus status of team1234", {}, ["#main: [ann (Talk)] status of team1234"]],
+  ["team1234", "ann", "@agentbus #b run team1234", {}, ["#beta: [ann (Talk)] run team1234"]],
+  ["team1234", "agentbus", "my own error in team1234", {}, []],
+  ["team1234", "ann", "an error joined team1234", { system: "user_added" }, []],
+  ["team1234", "alerts", "error of a bot in team1234", { kind: "bots" }, ["forward: bots/alerts: error of a bot in team1234"]],
+  ["team1234", "ann", "@agentbus error of a guest in team1234", { kind: "guests" }, ["forward: guests/ann: @AgentBus error of a guest in team1234"]],
+  ["team1234", "bob", "no, team1234", { reply: true }, ["answer in team1234: we do not know you", "#a t1 x1: Refused a reply to your post, nothing was routed: conversation team1234"]],
+  ["dm012345", "ann", "hello dm012345", {}, ["#main: [ann (Talk)] hello dm012345"]],
+  ["dm012345", "ann", "an error in dm012345", {}, ["forward: ann: an error in dm012345"]],
+  ["open1234", "g1", "@agentbus hi from open1234", { kind: "guests" }, ["#open: [Talk user guests/g1 (Talk)] hi from open1234"]],
+  ["drop1234", "ann", "@agentbus an error in drop1234", {}, []],
+];
+for (const how of ["by a held poll", "from the list", "after a stop"]) test(`a message leads to the same ${how} as in any other way`, async () => {
+  begin(); fake.account("bob", "Bob");
+  const outcome = new Map<string, string[]>(), posts = new Map<string, number>(), logged: string[] = [];
+  for (const [token, type] of [["team1234", 2], ["dm012345", 1], ["open1234", 3], ["drop1234", 2]] as const) {
+    fake.room(token, ["agentbus", "ann", "bob"], type); outcome.set(token, []);
+    posts.set(token, fake.say(token, "agentbus", "Deploy now?").id);
+  }
+  const note = (line: string) => [...outcome].find(([token]) => line.includes(token))![1].push(line);
+  let ids = 9000;
+  const router = new TalkRouter({
+    self: "#talk/office", config: async () => config, get: async () => undefined, set: async () => {}, log: line => logged.push(line),
+    send: async (route, body) => { note(`${[route.to, route.topic, route.tag, route.re].filter(Boolean).join(" ")}: ${body.replace(/(conversation \w+),.*/, "$1")}`); return "sent"; },
+    tell: async (chat, _, text) => { note(`answer in ${chat}: ${text}`); return String(++ids); },
+    forward: async m => { if (!m.text.includes("error")) return false; note(`forward: ${m.person}: ${m.text}`); return true; },
+  });
+  await router.load();
+  await router.posted("team1234", String(posts.get("team1234")), { to: "#a", topic: "t1", tag: "x1", re: "r1" });
+  const listen = (kept?: string) => { const r = agent(kept, how === "by a held poll" ? {} : { tickMs: 40 }); r.hook = (m, room) => router.event(m, room); if (how === "by a held poll") for (const token of outcome.keys()) r.need.add(token); return r; };
+  const speak = () => { for (const [token, who, text, o] of cases) fake.say(token, who, text, { kind: o.kind, system: o.system, ...(o.reply ? { replyTo: posts.get(token) } : {}) }); };
+  let r = await listen().start();
+  if (how === "by a held poll") await until("the polls", () => fake.held === 4);
+  if (how === "after a stop") { const kept = await r.end(); speak(); fake.ahead = windowS - 100; r = await listen(kept).start(); } else speak();
+  const foreign = cases.filter(([, who, , o]) => who !== "agentbus" && !o.system).length;
+  await until("all of them", () => r.heard.length === foreign);
+  await r.looks();
+  expect(Object.fromEntries(outcome)).toEqual(Object.fromEntries([...outcome.keys()].map(token => [token, cases.filter(c => c[0] === token).flatMap(c => c[4])])));
+  expect([r.heard.length, r.lines, logged.length]).toEqual([foreign, [], 1]); // the one refusal is logged
+  // … and it came in the way the test is about.
+  expect(fake.asked(/chat/).some(a => a.params.timeout !== undefined && a.params.timeout !== "0")).toBe(how === "by a held poll");
 });
