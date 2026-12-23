@@ -43,6 +43,8 @@ export const usual: Timing = { tickMs: 10_000, fullMs: 300_000, pollS: 30, retry
 export const windowS = 24 * 60 * 60;
 const pageSize = 100;
 const readersAtOnce = 5;
+// … each for so many pages at a turn, so that one written to without end does not keep the others waiting.
+const pagesAtOnce = 20;
 // The list tells changes by the second, and a message can enter it a moment after its own time. So each
 // look goes back this far, and `mark` keeps what is listed twice from being read twice.
 const overlapS = 30;
@@ -65,6 +67,8 @@ export class Receiver {
   private polling = new Set<string>();  // long-polled now, a leaving one included until its request ends
   private reading = new Set<string>();  // read once, because the list showed something new
   private readTo = new Map<string, string>(); // the mark with which a conversation was last read to its end
+  private turn = new Map<string, number>(); // counts up: when a conversation was last read once
+  private turns = 0;
   private quiet = new Map<string, number>(); // a conversation that failed on its own rests until then
   private failed = new Map<string, string>(); // … and why, said once
   private misses = new Map<string, number>(); // reads in a row that got no answer
@@ -206,12 +210,13 @@ export class Receiver {
   private start(): void {
     const ready = (token: string) => !this.polling.has(token) && !this.reading.has(token) && (this.quiet.get(token) ?? 0) <= Date.now();
     for (const token of this.wanted) if (this.polling.size < this.deps.maxPolls() && ready(token)) this.follow(token, this.polling);
-    for (const room of this.rooms.values()) {
-      if (this.reading.size >= readersAtOnce) return;
+    const news = (room: Room) => {
       const last = this.spots.get(room.token)?.last;
-      const news = room.mark !== this.readTo.get(room.token) && (room.last === undefined || (idOrder(room.last, last ?? "0") ?? 0) > 0);
-      if (ready(room.token) && (last === undefined || news)) this.follow(room.token, this.reading);
-    }
+      return last === undefined || (room.mark !== this.readTo.get(room.token) && (room.last === undefined || (idOrder(room.last, last) ?? 0) > 0));
+    };
+    // The one that has waited longest is next.
+    const next = [...this.rooms.values()].filter(r => ready(r.token) && news(r)).sort((a, b) => (this.turn.get(a.token) ?? 0) - (this.turn.get(b.token) ?? 0));
+    for (const room of next.slice(0, readersAtOnce - this.reading.size)) { this.turn.set(room.token, ++this.turns); this.follow(room.token, this.reading); }
   }
 
   private follow(token: string, as: Set<string>): void {
@@ -247,7 +252,7 @@ export class Receiver {
         if (found === undefined) return;
         spot.last = found; delete spot.since; moved = true;
       }
-      while (!this.deps.signal.aborted) {
+      for (let pages = 1; !this.deps.signal.aborted; pages++) {
         const asked = Date.now(), from = spot.last;
         const a = await this.call({ method: "GET", path: chatPath(token), waitS: poll ? this.timing.pollS : 0,
           params: { lookIntoFuture: 1, lastKnownMessageId: spot.last, timeout: poll ? this.timing.pollS : 0, limit: pageSize, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });
@@ -265,6 +270,7 @@ export class Receiver {
         if (moved) { this.save(); moved = false; }
         const still = spot.last === from;
         if (poll ? !this.wanted.has(token) : still) { if (listed !== undefined) this.readTo.set(token, listed); return; }
+        if (!poll && pages === pagesAtOnce) return;
         if (this.down !== undefined) await this.isUp;
         // A server that does not hold a poll must not be asked without a pause.
         else if (still && Date.now() - asked < 1000) await this.rest(1000);

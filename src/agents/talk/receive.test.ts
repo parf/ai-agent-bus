@@ -289,6 +289,25 @@ test("a conversation of another server is never read: who wrote there is only wh
   expect([r.heard, fake.asked(/chat/), r.receiver.knows("away1234")]).toEqual([[], [], false]);
 });
 
+test("conversations that are written to without end do not keep the others from being read", async () => {
+  begin();
+  // As many as are read at once, first in the list, and with their last message hidden: always news.
+  const busy = Array.from({ length: 5 }, (_, i) => `busy000${i}`);
+  for (const token of busy) fake.room(token, ["agentbus", "ann"]).sensitive = true;
+  fake.room("calm1234", ["agentbus", "ann"]);
+  const r = agent(); let on = true;
+  r.hook = async (_, room) => { if (on && room.token !== "calm1234") fake.say(room.token, "ann", "more"); };
+  await r.start();
+  for (const token of busy) fake.say(token, "ann", "more");
+  const heard = (token: string) => r.heard.filter(h => h.room.token === token).length;
+  await until("all five", () => busy.every(token => heard(token) > 0));
+  fake.say("calm1234", "ann", "me too");
+  await until("the calm one", () => heard("calm1234") === 1);
+  // … and they themselves go on, turn after turn.
+  await until("more than a turn of each", () => busy.every(token => heard(token) > 30));
+  on = false;
+});
+
 test("a server that fails is asked by one request at a time, and said once", async () => {
   begin();
   for (const t of ["room1000", "room2000", "room3000"]) fake.room(t, ["agentbus", "ann"]);
