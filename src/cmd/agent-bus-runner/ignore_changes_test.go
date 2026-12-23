@@ -260,8 +260,8 @@ func TestABadIgnoredPathStopsTheRunningAgentUntilFixed(t *testing.T) {
 	}{
 		{[]string{"notes", "../up"}, `agent.json: ignore_changes "../up" has a ".." part`},
 		{[]string{"worker.sh"}, `agent.json: ignore_changes "worker.sh" is a file whose changes always count, which command names`},
-		{"notes", "ignore_changes must be an array of package paths"},
-		{nil, "agent.json: ignore_changes must be an array of package paths"},
+		{"notes", "ignore_changes must be an array of strings"},
+		{nil, "agent.json: ignore_changes must be an array of strings"},
 	} {
 		setIgnored(t, dir, c.value)
 		r.reload()

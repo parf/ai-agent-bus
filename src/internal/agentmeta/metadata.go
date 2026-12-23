@@ -135,11 +135,15 @@ func (a *AskList) UnmarshalJSON(raw []byte) error {
 type PathList []string
 
 func (l *PathList) UnmarshalJSON(raw []byte) error {
-	var paths []string
-	if err := json.Unmarshal(raw, &paths); err != nil || paths == nil {
-		return errors.New("ignore_changes must be an array of package paths; omit it to compare every file")
+	// Pointers tell a null from an empty string, which is refused as an entry.
+	var paths []*string
+	if err := json.Unmarshal(raw, &paths); err != nil || paths == nil || slices.Contains(paths, nil) {
+		return errors.New("ignore_changes must be an array of strings, each a package path; omit it to compare every file")
 	}
-	*l = paths
+	*l = make(PathList, len(paths))
+	for i, path := range paths {
+		(*l)[i] = *path
+	}
 	return nil
 }
 

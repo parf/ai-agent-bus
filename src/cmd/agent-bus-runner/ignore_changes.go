@@ -48,7 +48,7 @@ func (a agentFile) checkIgnoredPaths(dir string) error {
 }
 
 // commandFiles are the existing files a command line names: relative words as paths in the
-// package at root, absolute ones as written. The line is split at spaces, not read as a shell
+// package at root, absolute ones as written. The line is split at whitespace, not read as a shell
 // would, so a file named another way is not found.
 func commandFiles(root, line string) []string {
 	var files []string

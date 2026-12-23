@@ -69,3 +69,32 @@ func TestRunJSONUsesExactUniqueFields(t *testing.T) {
 		}
 	}
 }
+
+// ignore_changes is for a runner package's agent.json: run has no reload to compare at.
+func TestRunJSONRefusesIgnoreChanges(t *testing.T) {
+	saved := os.Stdin
+	defer func() { os.Stdin = saved }()
+	for body, field := range map[string]string{
+		`{"name":"#a","script":"echo"}`:                                         "",
+		`{"name":"#a","script":"echo","ignore_changes":["notes"]}`:              "ignore_changes",
+		`{"name":"#a","script":"echo","metadata":{"ignore_changes":["notes"]}}`: "metadata",
+	} {
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.WriteString(body); err != nil {
+			t.Fatal(err)
+		}
+		w.Close()
+		os.Stdin = r
+		_, err = describe([]string{"-"})
+		r.Close()
+		if field == "" && err != nil {
+			t.Fatalf("%s was refused: %v", body, err)
+		}
+		if field != "" && (err == nil || !strings.Contains(err.Error(), `unknown field "`+field+`"`)) {
+			t.Fatalf("%s: %v, want %q refused by name", body, err, field)
+		}
+	}
+}

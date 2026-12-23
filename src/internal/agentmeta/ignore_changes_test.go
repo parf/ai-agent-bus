@@ -19,12 +19,13 @@ func TestIgnoreChangesEntries(t *testing.T) {
 		}
 	}
 	for value, why := range map[string]string{
-		`null`:        "must be an array",
-		`"notes"`:     "must be an array",
-		`{"notes":1}`: "must be an array",
-		`[1]`:         "must be an array",
-		`[["notes"]]`: "must be an array",
-		`[null]`:      `"" is empty`,
+		`null`:        "must be an array of strings",
+		`"notes"`:     "must be an array of strings",
+		`{"notes":1}`: "must be an array of strings",
+		`[1]`:         "must be an array of strings",
+		`[["notes"]]`: "must be an array of strings",
+		`[null]`:      "must be an array of strings",
+		`["ok",null]`: "must be an array of strings",
 		`["ok",""]`:   `"" is empty`,
 		`["/etc"]`:    `"/etc" is absolute`,
 		`["a\\b"]`:    `"a\\b" has a backslash`,

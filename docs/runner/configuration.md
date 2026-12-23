@@ -136,7 +136,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 - 🚫 Refused: an empty path, an absolute one, `.` or `..` as a part, a backslash, a doubled or trailing `/`, and the wildcards `*`, `?` and `[`.
 - 🚫 Also refused: `agent.json`, `protocol.json`, `env.dist`, the `image` file, any package file `command` names, whatever these link to inside the package, and any folder that holds one of them.
 - ⚠️ A bad entry refuses the package by name, with the entry and the reason. An agent that is already running stops at the next `reload` and stays stopped until the entry is fixed and the runner reloads; its messages wait in its inbox.
-- `command` is split at spaces to find its files. A file it reaches another way, such as an imported module, is not protected: do not list code.
+- To find its files, `command` is split at whitespace, with one pair of surrounding quotes removed from each word. A file it reaches another way, such as an imported module, is not protected: do not list code.
 
 </details>
 
