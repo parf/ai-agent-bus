@@ -3,8 +3,7 @@ import { fencedInput, fencedOutput } from "./bigfile-fence.ts";
 import { PIN_ENV, pinnedCertificate } from "./pin.ts";
 import os from "node:os";
 import {createHash} from "node:crypto";
-import {open,mkdtemp,rename,rm,stat} from "node:fs/promises";
-import {dirname,join} from "node:path";
+import {join} from "node:path";
 import { realpathSync, statSync } from "node:fs";
 
 export const ownerACL = "@owner";
@@ -120,7 +119,7 @@ export class Bus {
     return new Bus({ ...this.#env, AGENT_BUS_NAME: name, AGENT_BUS_TOKEN: await this.token(name) });
   }
 
-  async #call(method: string, path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}, raw = false, binaryBody?: ReturnType<typeof Bun.file>, binaryReply = false): Promise<any> {
+  async #call(method: string, path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}, raw = false, binaryBody?: Uint8Array<ArrayBuffer>, binaryReply = false): Promise<any> {
     const protocolSignal = signal ?? AbortSignal.timeout(30000);
     if (path.split('?')[0] !== '/identity') {
       if (!this.#protocolFlight) {
@@ -186,13 +185,17 @@ export class Bus {
     bigKey(name);
     const ttl=bigSeconds(options.ttl??"24h");
     if(options.memory!==undefined&&typeof options.memory!=="boolean")throw new Error("memory must be boolean");
-    input_path=await fencedInput(this.#env,input_path);
-    const source=Bun.file(input_path), details=await stat(input_path);
-    if(!details.isFile()||details.size<1||details.size>BIG_CAP)throw new Error("input_path must name a nonempty file of at most 33554432 bytes");
-    const hash=createHash('sha256');let size=0;
-    for await(const chunk of source.stream()){size+=chunk.length;if(size>BIG_CAP)throw new Error("input_path exceeds 33554432 bytes");hash.update(chunk);}
-    if(size!==details.size)throw new Error("input_path changed while reading");
-    const sha256=hash.digest('hex');
+    // The bytes hashed are the bytes sent: the file is opened once and read once.
+    const file=await fencedInput(this.#env,input_path);let source:Uint8Array<ArrayBuffer>,size=0;
+    try {
+      const {size:expected}=await file.stat();
+      if(expected<1||expected>BIG_CAP)throw new Error("input_path must name a nonempty file of at most 33554432 bytes");
+      source=new Uint8Array(expected+1);
+      for(let got=1;got>0&&size<source.length;size+=got)got=(await file.read(source,size,source.length-size,size)).bytesRead;
+      if(size!==expected)throw new Error("input_path changed while reading");
+      source=source.subarray(0,size);
+    }finally{await file.close();}
+    const sha256=createHash('sha256').update(source).digest('hex');
     const query=new URLSearchParams({record,name,ttl:String(ttl),memory:String(options.memory??false)});
     const info=await this.#call('PUT','/bigfile?'+query,undefined,AbortSignal.timeout(30000),{'Content-Type':'application/octet-stream','X-Bigfile-Sha256':sha256},false,source);
     if(info?.sha256!==sha256||info?.size!==size)throw new Error("bigfile put size or SHA-256 mismatch; upload may have completed");
@@ -201,26 +204,23 @@ export class Bus {
   async bigGet(record:string,name:string,output_path:string):Promise<any> {
     if(typeof output_path!=="string"||!output_path.trim())throw new Error("output_path is required; MCP cannot download to stdout");
     bigKey(name);
-    output_path=await fencedOutput(this.#env,output_path);
-    const query=new URLSearchParams({record,name});
-    const res:Response=await this.#call('GET','/bigfile?'+query,undefined,AbortSignal.timeout(30000),{},false,undefined,true);
-    const expected=res.headers.get('Content-Length'),sum=res.headers.get('X-Bigfile-Sha256');
-    if(!expected||!/^\d+$/.test(expected)||Number(expected)<1||Number(expected)>BIG_CAP||!sum||!/^[a-f0-9]{64}$/.test(sum)){
-      await res.body?.cancel();throw new Error("big download has invalid size or SHA-256 metadata");
-    }
-    let directory:string|undefined;
+    const output=await fencedOutput(this.#env,output_path);let res:Response|undefined;
     try {
-      directory=await mkdtemp(join(dirname(output_path),'.agent-bus-big-'));
-      const path=join(directory,'value'),file=await open(path,'wx',0o600),hash=createHash('sha256');let size=0;
-      try {
-        if(!res.body)throw new Error("big download has no body");
-        for await(const chunk of res.body){size+=chunk.length;if(size>Number(expected))throw new Error("big size or SHA-256 mismatch");hash.update(chunk);await file.writeFile(chunk);}
+      const query=new URLSearchParams({record,name});
+      res=await this.#call('GET','/bigfile?'+query,undefined,AbortSignal.timeout(30000),{},false,undefined,true) as Response;
+      const {body,headers}=res,expected=headers.get('Content-Length'),sum=headers.get('X-Bigfile-Sha256');
+      if(!expected||!/^\d+$/.test(expected)||Number(expected)<1||Number(expected)>BIG_CAP||!sum||!/^[a-f0-9]{64}$/.test(sum))
+        throw new Error("big download has invalid size or SHA-256 metadata");
+      let size=0;
+      await output.put(async file => {
+        const hash=createHash('sha256');
+        if(!body)throw new Error("big download has no body");
+        for await(const chunk of body){size+=chunk.length;if(size>Number(expected))throw new Error("big size or SHA-256 mismatch");hash.update(chunk);await file.writeFile(chunk);}
         if(size!==Number(expected)||hash.digest('hex')!==sum)throw new Error("big size or SHA-256 mismatch; discard the download");
         await file.sync();
-      }finally{await file.close();}
-      await rename(path,output_path);
-      return {record,name,size,sha256:sum,held:res.headers.get('X-Bigfile-Held'),expires:res.headers.get('X-Bigfile-Expires')};
-    }finally{if(directory)await rm(directory,{recursive:true,force:true});await res.body?.cancel().catch(()=>{});}
+      });
+      return {record,name,size,sha256:sum,held:headers.get('X-Bigfile-Held'),expires:headers.get('X-Bigfile-Expires')};
+    }finally{await output.close();await res?.body?.cancel().catch(()=>{});}
   }
   async bigList(record:string):Promise<any>{const result=await this.#call('GET','/bigfile/list?'+new URLSearchParams({record}));return {record:result.record,keys:result.keys.map((k:any)=>({name:k.name,size:k.size,sha256:k.sha256,held:k.held,expires:k.expires}))};}
   async bigDelete(record:string,name:string):Promise<any>{bigKey(name);const result=await this.#call('POST','/bigfile/delete',{record,name});return {record,name,deleted:result.deleted};}
