@@ -46,9 +46,9 @@ The agent shards live in `src/agents/smoke.sh`, and each agent names the shared 
 At `--fast`, each agent whose folder changed, or whose suite loads a changed file under `src/agents/`, runs its whole suite:
 
 - The whole suites start after the fast checks, one after another. A hand-run `--fast` that selects one needs your own hold on [the gate lock](#the-gate-lock).
-- An agent's row in `src/smoke-map.json` names every file under `src/agents/` that the agent or its tests import. `src/agents/agent_map_test.py`, part of `agent_pack`, fails with the missing path, or with the folder of an agent that has no check.
+- An agent's row in `src/smoke-map.json` names every code file under `src/agents/` that the agent or its tests load, another agent's included. `src/agents/agent_map_test.py`, part of `agent_pack`, fails with the missing path, or with the folder of an agent that has no check.
 - A landing runs nothing as root. The root parts of #git and #systemd are named in the output as `NOT RUN, needs root`; the author and the readers run them by hand.
-- Limit: the whole suites one landing selects must stay under about 7 minutes, because the gate holds its lock for 15 minutes and reruns a red once. Measured 2026-12-23: all of them take 371 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
+- Limit: the whole suites one landing selects must stay under about 8 minutes, because the gate holds its lock for 20 minutes, reruns a red once and never extends the hold (`.ai-team/tests/gate-lock-test.sh` checks that it is long enough). The fast checks before them take up to about 100 s. Measured 2026-12-23: all of them take 371 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
 
 ## Quarantine
 

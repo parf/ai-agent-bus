@@ -4,6 +4,7 @@ A landing runs the whole suite of each check that owns a changed path. A file mi
 agent's tests out in silence. What an agent loads is read from its imports, its tests' included.
 """
 import ast
+import functools
 import json
 from pathlib import Path
 import re
@@ -14,25 +15,34 @@ AGENTS = SRC/'agents'
 SHARED = AGENTS/'shared'
 
 
-def python_imports(file):
+def named(file):
+    """The files and folders a quoted path in this file names, tried from each folder above it up to src/."""
+    above = [folder for folder in file.parents if folder.is_relative_to(SRC)]
+    text = re.sub(r"""['"]\s*/\s*['"]""", '/', file.read_text())   # 'db'/'db.py' is one path
+    names = set(re.findall(r"""['"]([\w./-]+)(?:\?[\w-]+)?['"]""", text))
+    if file.suffix == '.ts':   # an import writes a .ts file's name also as .js or with no ending
+        names |= {re.sub(r'\.js$', '', name)+'.ts' for name in names}
+    return {path.resolve() for folder in above for name in names if (path := folder/name).exists()}
+
+
+def python_imports(file, paths):
     names = set()
     for node in ast.walk(ast.parse(file.read_bytes())):
         if isinstance(node, ast.Import):
             names |= {alias.name for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             names |= {node.module} | {f'{node.module}.{alias.name}' for alias in node.names}
-    # A shared file is imported by its bare name, another agent's by its path from src/.
-    files = {SHARED/f'{part}.py' for name in names for part in name.split('.')}
-    files |= {SRC/(name.replace('.', '/')+'.py') for name in names if name.startswith('agents.')}
-    return {found for found in files if found.is_file()}
+    # A bare import is a file beside this one, in shared/ or in a folder this file names for sys.path, such as another
+    # agent's; agents.… is a path from src/.
+    files = {folder/f'{part}.py' for folder in {file.parent, SHARED} | paths for name in names for part in name.split('.')}
+    return files | {SRC/(name.replace('.', '/')+'.py') for name in names if name.startswith('agents.')}
 
 
-def typescript_imports(file):
-    found = set()
-    for name in re.findall(r'''(?:\bfrom|\bimport|\brequire)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]''', file.read_text()):
-        path = (file.parent/name).resolve()
-        found |= {path} if path.is_file() else {path.with_name(path.name+'.ts')}
-    return {path for path in found if path.is_file()}
+@functools.cache
+def imports(file):
+    paths = named(file)
+    found = paths | (python_imports(file, paths) if file.suffix == '.py' else set())
+    return {path for path in found if path.is_file() and path.suffix in ('.py', '.ts', '.json')}
 
 
 def loads(files):
@@ -42,7 +52,7 @@ def loads(files):
         file = todo.pop()
         if file not in seen:
             seen.add(file)
-            todo += python_imports(file) if file.suffix == '.py' else typescript_imports(file) if file.suffix == '.ts' else ()
+            todo += imports(file) if file.suffix in ('.py', '.ts') else ()
     return seen
 
 
@@ -84,10 +94,18 @@ class AgentMap(unittest.TestCase):
         self.assertEqual(stale(self.checks, agents()), [], 'src/smoke-map.json')
 
     def test_a_row_without_a_loaded_file_is_named(self):
-        # One of each kind: a direct import, one through another shared file, and another agent's file.
-        for check, path, agent in (('agent_discord', 'src/agents/shared/router.ts', 'discord'),
-                                   ('agent_discord', 'src/agents/slack/daemon.ts', 'discord'),
-                                   ('agent_filescan', 'src/agents/shared/subscription_filters.py', 'filescan')):
+        # One of each kind of load.
+        for check, path, agent in (
+                ('agent_discord', 'src/agents/shared/router.ts', 'discord'),                  # an import
+                ('agent_telegram', 'src/agents/shared/envfile.ts', 'telegram'),               # … written as .js
+                ('agent_discord', 'src/agents/slack/daemon.ts', 'discord'),                   # another agent's file
+                ('agent_filescan', 'src/agents/shared/subscription_filters.py', 'filescan'),  # through a shared file
+                ('agent_filescan', 'src/agents/rag/rag.py', 'filescan'),                      # a folder put on sys.path
+                ('agent_filescan', 'src/agents/rag/core.py', 'filescan'),                     # … and what that file imports
+                ('agent_git', 'src/agents/webhook/webhook.py', 'standalone/git'),             # … named from src/
+                ('agent_eventlog', 'src/agents/shared/test_subscriptions.py', 'eventlog'),    # loaded by its path
+                ('agent_dbsync', 'src/agents/db/db.py', 'dbsync'),                            # … a path in two parts
+                ('agent_git', 'src/agents/standalone/systemd/fixture-unit.py', 'standalone/git')):  # run as a program
             with self.subTest(check=check, path=path):
                 row = self.checks[check]
                 checks = {**self.checks, check: {**row, 'paths': [kept for kept in row['paths'] if kept != path]}}

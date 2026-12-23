@@ -9,15 +9,16 @@
 # reason, with the answer in GATE_LOCK_ERROR.
 # Self-wait: a grant that lands just as the 60 s client wait ends is held by
 # this gate, yet the next try reads "already hold" like another session's hold
-# and waits on it. It is bounded: that hold lapses with its 15 min ttl, well
+# and waits on it. It is bounded: that hold lapses with its 20 min ttl, well
 # inside the bound, and the next try is then granted.
 GATE_LOCK_BOUND=${GATE_LOCK_BOUND:-1800} # seconds, the gate's 30 minutes
 GATE_LOCK_PAUSE=${GATE_LOCK_PAUSE:-10}   # seconds between busy tries
+GATE_LOCK_TTL=1200s # the hold is never extended: it must outlast the longest run and its rerun
 take_gate_lock() {
   local rec=$1 name=$2 log=$3 deadline=$((SECONDS + ${GATE_LOCK_BOUND})) out
   GATE_LOCK_HOLDER="" GATE_LOCK_ERROR=""
   while :; do
-    out=$(agent-bus lock "$rec" "$name" --ttl=900s --wait=60s 2>&1) && { printf '%s\n' "$out" >>"$log"; return 0; }
+    out=$(agent-bus lock "$rec" "$name" --ttl="$GATE_LOCK_TTL" --wait=60s 2>&1) && { printf '%s\n' "$out" >>"$log"; return 0; }
     printf '%s\n' "$out" >>"$log"
     if [[ $out != *'"kind":"busy"'* && $out != *'already hold'* ]]; then
       GATE_LOCK_ERROR=$(tr '\n' ' ' <<<"$out" | cut -c1-300)

@@ -316,7 +316,13 @@
         "src/agents/standalone/git/",
         "src/agents/standalone/install.py",
         "src/agents/shared/metadata.py",
-        "src/agents/shared/metadata_contract.py"
+        "src/agents/shared/metadata_contract.py",
+        "src/agents/shared/envfile.py",
+        "src/agents/standalone/systemd/fixture-unit.py",
+        "src/agents/webhook/incoming.py",
+        "src/agents/webhook/outgoing.py",
+        "src/agents/webhook/rules.py",
+        "src/agents/webhook/webhook.py"
       ]
     },
     "agent_logwatch": {
@@ -337,7 +343,8 @@
         "src/agents/standalone/tmux-sessions/",
         "src/agents/shared/envfile.py",
         "src/agents/shared/metadata.py",
-        "src/agents/shared/metadata_contract.py"
+        "src/agents/shared/metadata_contract.py",
+        "src/agents/standalone/install.py"
       ]
     },
     "agent_ai": {
@@ -427,7 +434,8 @@
         "src/agents/rag/",
         "src/agents/shared/file_caller.py",
         "src/agents/shared/metadata.py",
-        "src/clients/python/"
+        "src/clients/python/",
+        "src/agents/db/fixtures.py"
       ]
     },
     "agent_smtp": {
@@ -501,7 +509,21 @@
         "src/agents/shared/subscriptions.py",
         "src/agents/shared/subscription_filters.py",
         "src/agents/shared/metadata.py",
-        "src/agents/shared/test_change_sync.py"
+        "src/agents/shared/test_change_sync.py",
+        "src/agents/eventlog/eventlog.py",
+        "src/agents/rag/agent.json",
+        "src/agents/rag/blocks.py",
+        "src/agents/rag/bulk.py",
+        "src/agents/rag/chunks.py",
+        "src/agents/rag/core.py",
+        "src/agents/rag/namespaces.py",
+        "src/agents/rag/prompts.py",
+        "src/agents/rag/rag.py",
+        "src/agents/rag/rules.py",
+        "src/agents/rag/test_rag.py",
+        "src/agents/shared/event_rings.py",
+        "src/agents/shared/file_caller.py",
+        "src/agents/shared/test_subscriptions.py"
       ]
     },
     "agent_dbsync": {
@@ -513,7 +535,8 @@
         "src/agents/shared/subscription_filters.py",
         "src/agents/shared/metadata.py",
         "src/agents/db/db.py",
-        "src/agents/db/fixtures.py"
+        "src/agents/db/fixtures.py",
+        "src/agents/shared/provider_http.py"
       ]
     },
     "agent_subscriptions": {
@@ -538,7 +561,8 @@
         "src/testdata/event-rings.json",
         "src/testdata/subscriptions.json",
         "src/clients/python/",
-        "src/agents/shared/metadata.py"
+        "src/agents/shared/metadata.py",
+        "src/agents/shared/test_subscriptions.py"
       ]
     },
     "agent_discord": {
