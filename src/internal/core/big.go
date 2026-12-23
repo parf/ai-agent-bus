@@ -81,7 +81,8 @@ func (b *Bus) bigStore(caller, record, name string, write bool, who ...string) (
 	may := live && admits(caller)
 	whoMay := may
 	for _, w := range who {
-		whoMay = whoMay && b.acting(w) == nil && admits(w)
+		// #bus sends for others: a file is read for the one it sends for, never for #bus.
+		whoMay = whoMay && b.resolve(w) != DaemonAgent && b.acting(w) == nil && admits(w)
 	}
 	if b.big == nil && b.bigReopen != nil && b.clock().Sub(b.bigTried) >= time.Minute {
 		b.bigTried = b.clock()

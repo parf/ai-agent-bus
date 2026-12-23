@@ -226,6 +226,35 @@ func TestBigKeysOfTheDaemonRecordAreNobodys(t *testing.T) {
 	}
 }
 
+// #bus sends for others, so nobody reads a file on its behalf, however an allow list admits it.
+func TestBigKeysAreNeverReadForTheDaemonsOwnAgent(t *testing.T) {
+	b := bigFixture(t)
+	if err := b.EstablishDaemonAgent("h"); err != nil {
+		t.Fatal(err)
+	}
+	if err := put(b, "alice@h", "k", "bytes"); err != nil {
+		t.Fatal(err)
+	}
+	for _, allow := range [][]string{{"*"}, {"@owner", "bob@h"}, {"#bus", "bob@h"}} {
+		if _, err := b.Manage("alice@h", Management{Name: "#svc@h", Allow: &allow}); err != nil {
+			t.Fatal(err)
+		}
+		for _, who := range []string{"#bus", "#BUS", " #bus ", "#bus@h", "#Bus@H"} {
+			if rc, _, err := b.BigGetFor("#svc@h", who, "#svc@h", "k"); err == nil {
+				rc.Close()
+				t.Errorf("allow %v: a file was read for %q", allow, who)
+			} else if !errors.Is(err, ErrNotOwner) {
+				t.Errorf("allow %v: read for %q = %v", allow, who, err)
+			}
+		}
+		rc, _, err := b.BigGetFor("#svc@h", "bob@h", "#svc@h", "k")
+		if err != nil {
+			t.Fatalf("allow %v: read for bob@h = %v", allow, err)
+		}
+		rc.Close()
+	}
+}
+
 func bigKeysOf(t *testing.T, b *Bus, store ports.BigStore, id uint32) int {
 	t.Helper()
 	l, err := store.BigList(id, b.clock())
