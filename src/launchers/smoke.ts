@@ -120,7 +120,9 @@ async function twoLaunchers(launcher: string, cwd: string, env: NodeJS.ProcessEn
   const first = start(1);
   for (let i = 0; i < 200 && !rowsIn(first.events).some(r => r.kind === "delivered"); i++) await Bun.sleep(50);
   const refused = start(2);
-  check("a second launcher does not get a name the first one holds", await refused.proc.exited === 1 && !rowsIn(refused.events).some(r => r.kind === "identity"));
+  const refusedCode = await refused.proc.exited, why = await refused.said;
+  check("a second launcher does not get a name the first one holds", refusedCode === 1 && why.includes(`${name} is already live`) && !rowsIn(refused.events).some(r => r.kind === "identity"));
+  if (!why.includes("is already live")) console.log(`second launcher: exit ${refusedCode}\n${why}`);
   // The docs promise that the second launcher gets the name here. It does not: the first one's lock on the name
   // refuses it before any take-over begins. This pins the refusal and that nothing is disturbed; the fix turns it round.
   const second = start(3, "--take-over");
