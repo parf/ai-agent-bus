@@ -4039,16 +4039,23 @@ mcp_rename() { mcp_face "coordinated launcher rename" mcp_rename_body; }
 # go_unit. Each session waits before its first read, so this takes far longer
 # than the same file in mcp_rpc.
 light_client_body() {
-    local out=$D/light-client.out rc
+    local out=$D/light-client.out rc found
     (cd mcp && timeout -k 5 200 env AB_FACE_PROGRAM="$D/agent-bus" bun test --timeout 30000 face.test.ts) >"$out" 2>&1
     rc=$?
     sed 's/^/  /' "$out"
     ok_exit "the MCP face checks, against the light client" "$rc"
-    # With -v, so that a host where no other account can be had says NOT TESTED.
     go test -count=1 -v -run '^(TestABackendHearsNoOtherAccount|TestAConnectorTellsAnotherAccountNothing)$' ./internal/lightclient/app >"$out" 2>&1
     rc=$?
     sed 's/^/  /' "$out"
-    ok_exit "another account is told nothing at either end of the light client's socket" "$rc"
+    # go test also succeeds when it skipped a test, as it does where no other
+    # account can be had (it says so above), and when a test is gone. One that is
+    # quarantined by its Go name looks gone, and this fails: quarantine the title.
+    found=$(grep -c -E '^--- (PASS|SKIP): ' "$out")
+    if [ "$rc" -eq 0 ] && [ "$found" -eq 2 ] && grep -q '^--- SKIP: ' "$out"; then
+      echo "  NOT TESTED another account is told nothing at either end of the light client's socket"; skipped=$((skipped+1))
+    else
+      has "another account is told nothing at either end of the light client's socket" "exit $rc, $found of 2 tests" '^exit 0, 2 of 2 '
+    fi
 }
 light_client() { mcp_face "the light client" light_client_body; }
 # agent-bus-setup --samples fills a node with a galaxy far, far away, and
