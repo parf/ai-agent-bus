@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -20,11 +20,11 @@ function area() {
 type Env = Record<string, string>;
 const read = async (env: Env, path: string) => {
   const file = await fencedInput(env, path);
-  try { return await file.readFile("utf8"); } finally { await file.close(); }
+  try { return readFileSync(file, "utf8"); } finally { closeSync(file); }
 };
 const write = async (env: Env, path: string, text: string) => {
   const out = await fencedOutput(env, path);
-  try { await out.put((file) => file.writeFile(text)); } finally { await out.close(); }
+  try { await out.put(async (file) => writeFileSync(file, text)); } finally { out.close(); }
 };
 const refused = async (p: Promise<unknown>, text?: string) => {
   let error: any;
@@ -57,6 +57,7 @@ test("a file inside is read by absolute or relative path", async () => {
   await write(env, join(allowed, "ok"), "replaced");
   expect(await read(env, "ok")).toBe("replaced");
   expect(readdirSync(allowed).sort()).toEqual(["ok", "sub"]);
+  expect(statSync(join(allowed, "ok")).mode & 0o7777).toBe(0o600);
 });
 
 test("a .. segment is refused even when it stays inside", async () => {
@@ -169,4 +170,24 @@ test("a path that keeps changing is read and written inside, or refused", async 
   expect(readdirSync(outside)).toEqual(["secret"]);
   expect(inside).toBeGreaterThan(0);
   expect(wrote).toBeGreaterThan(0);
+});
+
+test("a target that cannot be looked at is refused", async () => {
+  const { env } = area();
+  await refused(fencedOutput(env, "n".repeat(300)), "cannot be checked");
+});
+
+test("a transfer that fails leaves nothing behind and closes what it opened", async () => {
+  const { allowed, env } = area();
+  const next = () => { const file = openSync(join(allowed, "ok"), "r"); closeSync(file); return file; };
+  await read(env, "ok");
+  const before = next();
+  for (let i = 0; i < 20; i++) {
+    const out = await fencedOutput(env, "ok");
+    try { await refused(out.put(async () => { throw new Error("cut off"); }), "cut off"); } finally { out.close(); }
+    await refused(fencedInput(env, "missing"), "does not exist");
+  }
+  expect(next()).toBe(before);
+  expect(readdirSync(allowed)).toEqual(["ok"]);
+  expect(await read(env, "ok")).toBe("o");
 });
