@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.13
+
+A refused bigfile read says whom the record's allow list must admit.
+
 ## 1.0.12
 
 Updated together with bus 1.1.26; answers and commands are unchanged.

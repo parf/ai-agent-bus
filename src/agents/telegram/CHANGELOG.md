@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.9
+
+`whoami` tells whether privacy mode is on, and `channel` tells what reaches the bot in a group. A session hears when a reply to its post is refused, at most once an hour per chat. An anonymous admin is told why the bot cannot know them.
+
 ## 1.0.8
 
 Help and examples name the agent bare, as the bus does since SN1.

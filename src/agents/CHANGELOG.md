@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.33 — 2026-12-23
+
+Telegram says what reaches the bot in a group and tells a session when a reply to its post is refused. IMAP's bigfile refusal says whom to admit.
+
 ## 1.0.32 — 2026-12-22
 
 RAG, AI, Bedrock and IMAP are updated together with bus 1.1.26.
