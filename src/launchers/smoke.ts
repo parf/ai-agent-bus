@@ -78,10 +78,10 @@ async function collisions(launcher: string, cwd: string, env: NodeJS.ProcessEnv)
 async function explicitReservation(launcher: string, cwd: string, env: NodeJS.ProcessEnv) {
   const name = `#claude/pinned-${process.pid}@srv1`;
   await owner.register({ name, kind: "agent", descr: "Dormant pin", allow: ["@owner"] });
-  const run = async (suffix: string) => {
+  const run = async (suffix: string, ...args: string[]) => {
     const home = join(dir, `pin-home-${suffix}`), events = join(dir, `pin-${suffix}.events`);
     mkdirSync(home);
-    const proc = Bun.spawn([launcher], { cwd, env: { ...env, AGENT_BUS_NAME: name,
+    const proc = Bun.spawn([launcher, ...args], { cwd, env: { ...env, AGENT_BUS_NAME: name,
       CLAUDE_CONFIG_DIR: home, XDG_STATE_HOME: join(dir, `pin-state-${suffix}`), TEST_EVENTS: events }, stdout: "ignore", stderr: "pipe" });
     processes.push(proc);
     const diagnostic = new Response(proc.stderr).text();
@@ -95,7 +95,8 @@ async function explicitReservation(launcher: string, cwd: string, env: NodeJS.Pr
   check("resume keeps a web-edited purpose and the same identity", resumed.code === 17 && resumed.rows.some(r => r.kind === "identity" && r.data.name === name) && (await owner.ls()).find(r => r.name === name)?.descr === "Web-edited purpose");
   const original = (await owner.ls()).find(r => r.name === name);
   const bus = await owner.as(name), cancel = new AbortController();
-  const reader = (async () => { while (!cancel.signal.aborted) await bus.consume({ wait: "5s" }, cancel.signal); })().catch(e => { if (!cancel.signal.aborted) throw e; });
+  let ended = "";
+  const reader = (async () => { while (!cancel.signal.aborted) await bus.consume({ wait: "5s" }, cancel.signal); })().catch(e => { if (!cancel.signal.aborted) ended = String(e); });
   try {
     for (let i = 0; i < 100 && !(await owner.ls()).some(r => r.name === name && r.readers); i++) await Bun.sleep(20);
     check("explicit-name fixture has a live reader", (await owner.ls()).some(r => r.name === name && !!r.readers));
@@ -103,8 +104,68 @@ async function explicitReservation(launcher: string, cwd: string, env: NodeJS.Pr
     check("an explicit live name is refused by name without starting the runtime", live.code !== 0 && live.diagnostic.includes(`${name} is already live`) && !live.rows.some(r => r.kind === "identity"));
     const after = (await owner.ls()).find(r => r.name === name);
     check("refused explicit claim preserves the live record", after?.descr === original?.descr && JSON.stringify(after?.allow) === JSON.stringify(original?.allow));
+    check("the refused claim leaves the live reader reading", ended === "");
   } finally { cancel.abort(); await reader; }
 }
+// Two launchers of one account and one name.
+async function twoLaunchers(launcher: string, cwd: string, env: NodeJS.ProcessEnv) {
+  const name = `#claude/taken-${process.pid}`, state = join(dir, "takeover-state");
+  const start = (n: number, ...args: string[]) => {
+    const events = join(dir, `takeover-${n}.events`), home = join(dir, `takeover-home-${n}`);
+    mkdirSync(home);
+    const proc = Bun.spawn([launcher, ...args], { cwd, env: { ...env, AGENT_BUS_NAME: name, CLAUDE_CONFIG_DIR: home, XDG_STATE_HOME: state, TEST_EVENTS: events, ...(n === 1 ? { TEST_HOLD: "30000" } : {}) }, stdout: "ignore", stderr: "pipe" });
+    processes.push(proc);
+    return { proc, events, said: new Response(proc.stderr).text() };
+  };
+  const first = start(1);
+  for (let i = 0; i < 200 && !rowsIn(first.events).some(r => r.kind === "delivered"); i++) await Bun.sleep(50);
+  const refused = start(2);
+  check("a second launcher does not get a name the first one holds", await refused.proc.exited === 1 && !rowsIn(refused.events).some(r => r.kind === "identity"));
+  // The docs promise that the second launcher gets the name here. It does not: the first one's lock on the name
+  // refuses it before any take-over begins. This pins the refusal and that nothing is disturbed; the fix turns it round.
+  const second = start(3, "--take-over");
+  const code = await second.proc.exited, said = await second.said;
+  check("--take-over against a running launcher is refused in words, without starting the runtime",
+    code === 1 && said.includes("session bus identity is already launched") && !rowsIn(second.events).some(r => r.kind === "identity"));
+  check("the first session keeps its name through both refusals", first.proc.exitCode === null && !!(await owner.ls()).find(r => r.name === name)?.readers);
+  first.proc.kill("SIGTERM");
+  await first.proc.exited;
+}
+// A session whose bus face dies, or is let go without a trace, is told so and how to come back
+// (docs/06-launchers.md#runtime-isolation-and-recovery). The alarms wait 20 s, so this runs beside the other checks.
+async function lostFaces(launcher: string, cwd: string, env: NodeJS.ProcessEnv): Promise<() => void> {
+  const watch = async (how: "SIGKILL" | "SIGTERM") => {
+    const events = join(dir, `lost-${how}.events`), home = join(dir, `lost-home-${how}`);
+    mkdirSync(home);
+    let output = "";
+    const proc = Bun.spawn([launcher, "--name", `Lost ${how} ${process.pid}`], { cwd, env: { ...env, CLAUDE_CONFIG_DIR: home, XDG_STATE_HOME: join(dir, `lost-state-${how}`), TEST_EVENTS: events,
+      TEST_HOLD: "60000", TERM: "xterm-256color", KITTY_WINDOW_ID: "", KONSOLE_DBUS_SERVICE: "", TMUX: "" }, terminal: { data(_terminal, data) { output += Buffer.from(data).toString(); } } });
+    processes.push(proc);
+    const until = async (ready: () => boolean, ms: number) => { for (const end = performance.now() + ms; !ready() && performance.now() < end;) await Bun.sleep(50); return ready(); };
+    const attached = await until(() => rowsIn(events).some(r => r.kind === "delivered"), 20_000);
+    const rows = rowsIn(events), argv = rows.find(r => r.kind === "argv" && r.data[0] !== "plugin")?.data as string[] | undefined;
+    // The face by its own mark: in a release the runtime's child is only the parent of it.
+    const runs = join(dir, `lost-state-${how}`, "agent-bus/sessions/runs");
+    const mark = attached ? readdirSync(runs).flatMap(r => readdirSync(join(runs, r))).find(f => /^face-\d+$/.test(f)) : undefined;
+    if (mark) process.kill(Number(mark.slice(5)), how);
+    const hint = `resume this session with \`ab-claude --resume ${argv?.[argv.indexOf("--session-id") + 1]}\` in ${cwd}`;
+    const last = how === "SIGKILL" ? "the agent-bus MCP server is still down; type /mcp and reconnect agent-bus, or " : "NO BUS: the agent-bus MCP server of this session is not running";
+    const told = attached && await until(() => output.includes(last) && output.includes(hint) && output.includes("🔇"), 35_000);
+    const early = output.includes("the agent-bus MCP server of this session stopped;") && output.includes("to restore it, type /mcp");
+    proc.kill("SIGTERM");
+    await proc.exited;
+    proc.terminal?.close();
+    if (!told) console.log(`lost face (${how}): attached ${attached}\n${output.slice(-1500)}`);
+    return { told, early };
+  };
+  const [died, left] = await Promise.all([watch("SIGKILL"), watch("SIGTERM")]);
+  return () => {
+    check("claude says at once that its bus face died, and how to reconnect it", died.early);
+    check("claude marks the tab and says how to resume when a dead face stays down", died.told);
+    check("claude raises NO BUS with the way to resume when its face goes without a trace", left.told && !left.early);
+  };
+}
+let faces: Promise<() => void> | undefined;
 try {
   for (const runtime of (["claude", "codex", "opencode"] as const).filter(r => !process.env.TEST_RUNTIME_ONLY || r === process.env.TEST_RUNTIME_ONLY)) {
     const cwd = join(dir, `${runtime} path with spaces`);
@@ -127,10 +188,11 @@ try {
       AGENT_BUS_OWNER_TOKEN: "must-not-reach-the-runtime",
       TEST_OWNER_TOKEN_SHA: process.env.AGENT_BUS_TOKEN ? new Bun.CryptoHasher("sha256").update(process.env.AGENT_BUS_TOKEN).digest("hex") : "" };
     const launcher = resolve(process.env.LAUNCHER_BUILD || import.meta.dir, `ab-${runtime}`);
+    if (runtime === "claude" && !process.env.TEST_RESTART_ONLY && !process.env.TEST_COLLISIONS_ONLY) faces = lostFaces(launcher, cwd, env);
     await restartChecks(launcher, cwd, env, check);
     if (process.env.TEST_RESTART_ONLY) continue;
     if (process.env.TEST_COLLISIONS_ONLY) {
-      if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); }
+      if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); await twoLaunchers(launcher, cwd, env); }
       break;
     }
     const state = join(env.XDG_STATE_HOME, "agent-bus/sessions");
@@ -408,8 +470,8 @@ try {
     held[0]!.proc.kill("SIGTERM");
     check(`${runtime} propagates termination`, await held[0]!.proc.exited === 143);
     check(`${runtime} termination leaves its sibling running`, held[1]!.proc.exitCode === null);
-    held[1]!.proc.kill("SIGTERM");
-    await held[1]!.proc.exited;
+    held[1]!.proc.kill("SIGHUP");
+    check(`${runtime} ends with 129 when its terminal goes away`, await held[1]!.proc.exited === 129);
     for (const h of held) {
       await settled(h.output);
       h.proc.terminal?.close();
@@ -424,9 +486,10 @@ try {
       // Reclaim only fixture-recorded children even when testing a broken cleanup.
       for (const pid of pids) try { process.kill(pid, "SIGKILL"); } catch {}
     }
-    if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); }
+    if (runtime === "claude") { await collisions(launcher, cwd, env); await explicitReservation(launcher, cwd, env); await twoLaunchers(launcher, cwd, env); }
 
   }
+  (await faces)?.();
 } finally {
   stop.abort(); await serve;
   for (const p of processes) if (p.exitCode === null) { p.kill(); await p.exited; }

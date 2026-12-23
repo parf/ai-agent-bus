@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { launcherCommand } from "./launcher-under-test.ts";
 
 // J13: without a bus, a restart after the first session's transcript exists
 // continues that conversation instead of starting a new one.
@@ -41,7 +42,7 @@ process.exit(0);
     const env: Record<string, string> = { ...process.env as Record<string, string>, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "",
       AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, XDG_STATE_HOME: join(dir, "state"),
       TEST_CALLS: calls, TEST_PROJECT: project, PATH: `${bin}:${process.env.PATH}` };
-    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--restart=1"], { cwd, env, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(launcherCommand("claude", "--restart=1"), { cwd, env, stdout: "pipe", stderr: "pipe" });
     const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000); // success returns; a hang fails below
     const code = await proc.exited;
     if (code !== 0) console.log(await new Response(proc.stderr).text());

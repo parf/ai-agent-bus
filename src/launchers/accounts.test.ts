@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { launcherCommand } from "./launcher-under-test.ts";
 
 // ab-claude -2 to -5 run Claude under a sibling configuration home, and the flag never reaches Claude. Other runtimes
 // refuse a Claude account flag. Every runtime is the fake, so a refusal that fails never starts a real one. No bus: the launcher takes the plain runtime path, as in no-bus-restart.test.ts.
@@ -45,7 +46,7 @@ appendFileSync(process.env.TEST_CALLS, JSON.stringify({ home: process.env.CLAUDE
   // The quiet defaults are the launcher's to add: none comes from the shell running the tests.
   for (const k of ["CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "DISABLE_COST_WARNINGS", "CLAUDE_CODE_AUTO_CONNECT_IDE", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "CLAUDE_CODE_ENABLE_CFC"]) delete env[k];
   try {
-    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(flag ? [flag] : [])], { cwd, env, stdout: "pipe", stderr: "pipe" });
+    const proc = Bun.spawn(launcherCommand(runtime, ...(flag ? [flag] : [])), { cwd, env, stdout: "pipe", stderr: "pipe" });
     const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
     const code = await proc.exited;
     clearTimeout(timer);

@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Bindings, claudeSessions, claudeStart } from "./sessions.ts";
+import { launcherCommand } from "./launcher-under-test.ts";
+import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
 import { ASK_AI_LABEL, askAISession } from "../mcp/session-marks.ts";
 
 // J34: two names share one directory and B wrote last. Restarting A must reopen
@@ -92,3 +94,60 @@ test("a session mark says whether Ask AI opened the session, and a corrupt one r
     expect(() => bindings.saved({ id: "bad" })).toThrow(`invalid session binding ${bindings.file("bad")}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// A start the launcher cannot bind to one session is refused in words, before Claude runs or a name is taken.
+test("ab-claude refuses a start it cannot bind to one session, and leaves nothing behind", async () => {
+  const root = resolve(import.meta.dir, "../../tmp");
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(join(root, "launcher-refusals-"));
+  const registered: string[] = [];
+  const bus = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    switch (new URL(req.url).pathname) {
+      case "/identity": return Response.json({ protocol: CLIENT_PROTOCOL, protocol_min: CLIENT_PROTOCOL });
+      case "/status": return Response.json({ you: "owner@test", realm: "test" });
+      case "/ls": return Response.json([]);
+      case "/register": { const r: any = await req.json(); registered.push(r.name); return Response.json(r); }
+    }
+    return Response.json({ error: "not in this bus" }, { status: 404 });
+  } });
+  const cwd = join(dir, "work"), home = join(dir, "claude"), state = join(dir, "state"), calls = join(dir, "calls"), fake = join(dir, "claude-fake");
+  const twins = ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"], open = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const projects = join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(cwd);
+  mkdirSync(projects, { recursive: true });
+  for (const id of twins) writeFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "custom-title", customTitle: "twin" }) + "\n");
+  writeFileSync(join(projects, `${open}.jsonl`), "{}\n");
+  writeFileSync(fake, `#!/bin/sh\necho "$@" >>'${calls}'\n`, { mode: 0o700 });
+  const sessions = join(state, "agent-bus/sessions");
+  const other = new Bindings(sessions, "claude"); // another launcher, live as long as this test
+  expect(other.lock(`claude:${open}`)).toBe(true);
+  const locks = () => readdirSync(sessions).filter(f => f.includes(".lock"));
+  const held = locks();
+  const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_"))) as Record<string, string>;
+  const env = { ...base, HOME: dir, XDG_STATE_HOME: state, CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, AB_TAB_TITLE: "", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller" };
+  const bind = "this session mode cannot be bound by the launcher", together = "--fresh starts a new session; it cannot be combined with a resume selector";
+  const cases: [string[], string][] = [
+    [["--fresh", "--resume", twins[0]!], together], [["--fresh", "-c"], together], [["--fresh", "--session-id", twins[0]!], together],
+    [["--resume"], "give a session ID or name to resume"], [["-r", "--verbose"], "give a session ID or name to resume"],
+    [["--resume", "nobody"], "session selector must match exactly one session in this directory"],
+    [["--resume", "twin"], "session selector must match exactly one session in this directory"],
+    [["--resume", open], "session is already launched"], [["--session-id", open], "session already has a launcher"],
+    [["--session-id", "not-an-id"], "invalid session ID"],
+    ...["--fork-session", "--from-pr", "--cloud", "--remote-control", "--background", "--bg"].map((a): [string[], string] => [[a], bind]),
+    [["--dangerously-load-development-channels", "x"], "development channels are not supported"],
+  ];
+  try {
+    const results = await Promise.all(cases.map(async ([args, text]) => {
+      const proc = Bun.spawn(launcherCommand("claude", ...args), { cwd, env, stdout: "ignore", stderr: "pipe" });
+      const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
+      const said = await new Response(proc.stderr).text();
+      const code = await proc.exited;
+      clearTimeout(timer);
+      return { args, code, told: said.includes(text) ? text : said };
+    }));
+    expect(results).toEqual(cases.map(([args, text]) => ({ args, code: 1, told: text })));
+    expect(existsSync(calls) ? readFileSync(calls, "utf8") : "").toBe("");
+    expect(registered).toEqual([]);
+    expect(locks()).toEqual(held);
+  } finally { other.close(); bus.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 30_000);

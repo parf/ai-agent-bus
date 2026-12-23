@@ -115,7 +115,7 @@ test("an Ask AI start with a runtime name in <RUNTIME>_BIN never runs the one on
     const bin = join(dir, "bin"), calls = join(dir, "calls");
     mkdirSync(bin);
     writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o700 });
-    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], {
+    const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
       cwd: dir, stdout: "pipe", stderr: "pipe",
       env: { ...process.env, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
         AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), CLAUDE_BIN: "claude", HOME: dir, CLAUDE_CONFIG_DIR: "",
@@ -137,7 +137,7 @@ test("an Ask AI start without a bus fails instead of starting a plain session", 
     // No bus: an `id` that names no account hides this host's own socket.
     writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
     writeFileSync(join(dir, "claude"), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o700 });
-    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], {
+    const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
       cwd: dir, stdout: "pipe", stderr: "pipe",
       env: { ...process.env, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
         AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), CLAUDE_BIN: join(dir, "claude"), HOME: dir, CLAUDE_CONFIG_DIR: "",
@@ -240,7 +240,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
   if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
   Object.assign(env, more);
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session, ...extra], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(launcherCommand("claude", "--session-id", session, ...extra), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
     // A hung handshake leaves the launcher, the stand-in and its channel: reap them all.
@@ -366,6 +366,7 @@ import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-nativ
 import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
 import { CODEX_UNBOUND, askAIBound, askAIClientCommand, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
+import { launcherCommand } from "./launcher-under-test.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
 const question = "Q".repeat(26);
@@ -720,7 +721,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
   if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
   else writeFileSync(join(dir, "done"), "");
-  const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), runtime, ...(opts.args ?? [])], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(launcherCommand(runtime, ...(opts.args ?? [])), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const finish = async () => {
     writeFileSync(join(dir, "done"), "");
     const code = await within(proc.exited, 15_000);
@@ -1337,7 +1338,7 @@ async function refusedStart(env: Record<string, string>, records: [string, Recor
   for (const [name, record] of records) bus.records.set(name, record);
   try {
     const base: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE")) as Record<string, string>;
-    const proc = Bun.spawn([process.execPath, join(import.meta.dir, "launcher.ts"), "claude", "--session-id", session], {
+    const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
       cwd: dir, stdout: "pipe", stderr: "pipe",
       env: { ...base, HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: "/bin/false", AGENT_BUS_ADDR: bus.addr, AGENT_BUS_TOKEN: callerToken,
         AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), ASK_AI_CLI: "/srv/ab/src/agent-bus", ...env },
