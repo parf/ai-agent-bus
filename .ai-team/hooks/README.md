@@ -8,18 +8,26 @@ It works only in a role whose settings name it.
 
 | A recursive `rm` on | |
 |---|---|
-| a relative path, `~` or a bare pattern | refused |
-| a target with a variable, `$(...)` or backticks in it | refused: its value can't be seen |
-| the repository's `tmp/`, the repository, or a folder that holds it | refused |
+| a relative path or a bare pattern | refused |
+| a target with a variable other than `$HOME`, `$(...)` or backticks in it | refused: its value can't be seen |
+| your own `tmp/ab-<role>-…` in the repository, by full path | allowed |
+| anything else in the repository: `.git`, `src/`, `tmp/` itself, another role's folder | refused |
+| a folder that holds the repository, up to `/` | refused |
 | a pattern that can match one of those | refused |
-| another role's folder in `tmp/`, or one with no role's name | refused |
-| your own `tmp/ab-<role>-…`, by full path | allowed |
+| a home directory itself, or `*` in it | refused |
+| `ab-dvp-notes` or `ab-dvp-rollback` in `~/.local/state/`, anything below them, or a folder that holds them | refused; `rm` of one file there is allowed |
 | the session's scratchpad or any other full path | allowed |
 
-Your role comes from the folder the session started in, `.ai-team/<role>/`. When that is unknown, no folder in `tmp/` is allowed.
+Your role comes from the folder the session started in, `.ai-team/<role>/`. When that is unknown, nothing in the repository is allowed.
 In Codex it is the folder the command runs in, so run the removal from your start folder.
 
-It also reads `bash -c`, `eval`, `sudo`, `xargs`, `find -exec` and `$(...)`. It does not see an `rm` inside a script file, `find -delete`, `git clean`, or a deletion by another program.
+Three habits it will stop most often:
+
+- **A variable:** `rm -rf "$W"` after `W=$(mktemp -d)` is refused, wherever the folder is. Print the path, then write it out in full. A scratch folder outside the repository is fine that way.
+- **A folder without your role's full name:** yours must be named `tmp/ab-<role>-…`. `tmp/w2a-T134` does not count as `ab-w2a`'s.
+- **`git clean` with `-d` or `-x`, and `find … -delete`:** they are judged like a recursive `rm` of the folder they start in, so give it as a full path: `git -C <full path> clean -fd`, `find <full path> … -delete`.
+
+It also reads `bash -c`, `eval`, `sudo`, `xargs`, `find -exec`, `$(...)`, and text piped into a shell. It does not see an `rm` inside a script file, in `ssh`, `su -c` or `watch`, or a deletion by another program. A command over 256 KiB is refused.
 It does not look inside your own folder either: `.ai-team/clean.sh` is the one that refuses a worktree with another checkout in it.
 
 ## Turn it on for a role
@@ -44,7 +52,7 @@ For Codex, use the matcher `Bash`, leave out `args` and write the full path of `
 
 ## When the hook itself fails
 
-Tried with Claude Code 2.1.357 and Codex 0.180.0. The hook crashed, was missing, or hung past its `timeout`; for Claude it was also killed:
+Tried with Claude Code 2.1.357 and Codex 0.180.0. The guard blocks by itself when it can't read its input. The table is for a hook that can't do even that: it crashed, was missing, or hung past its `timeout`; for Claude it was also killed:
 
 | Setting | Then the command |
 |---|---|

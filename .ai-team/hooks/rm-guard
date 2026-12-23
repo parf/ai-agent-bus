@@ -2,24 +2,31 @@
 """PreToolUse hook for team roles, Claude Code and Codex: refuse a recursive rm that can miss its folder.
 
 It reads the call as JSON on stdin. Exit 2 with one line on stderr blocks the call; exit 0 says nothing.
-It never rewrites or approves a command. It stops slips and is no boundary: an rm inside a script file,
-another program's delete and `git clean` pass unseen. Setup and the off switch: README.md beside this file.
+It never rewrites or approves a command, and blocks when it fails itself. It stops slips and is no boundary:
+an rm inside a script file or another program's delete passes unseen. Setup and the off switch: README.md here.
 """
 import fnmatch
 import json
 import os
 import re
+import shlex
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
+SHARED = os.path.join(ROOT, 'tmp')
+HOME = os.path.expanduser('~')
+# Team notes and rollback copies: kept whole, with everything below them.
+KEPT = [os.path.join(HOME, '.local/state', name) for name in ('ab-dvp-rollback', 'ab-dvp-notes')]
 OFF = os.path.join(HERE, 'off.local')
+LONGEST = 256 * 1024
 HINT = 'Use .ai-team/clean.sh <full path> for a worktree, or write the full path of your own directory.'
 SHELLS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'}
 # Programs that run the command named later on their line.
 CARRIERS = {'sudo', 'doas', 'env', 'nice', 'ionice', 'nohup', 'timeout', 'command', 'builtin', 'exec', 'time', 'stdbuf',
-            'setsid', 'xargs', 'find', 'parallel', 'busybox', 'flock', 'chronic', 'systemd-run'}
-KEYWORDS = {'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', '}', 'time', 'coproc'}
+            'setsid', 'xargs', 'parallel', 'busybox', 'flock', 'chronic', 'systemd-run'}
+KEYWORDS = {'if', 'then', 'elif', 'else', 'while', 'until', 'do', '!', '{', '}', 'coproc'}
+DOLLAR_QUOTED = re.compile(r"'((?:[^'\\]|\\.)*)'", re.S)
 
 
 class Refused(Exception):
@@ -32,8 +39,8 @@ class Unreadable(Exception):
 
 class Word:
     """One shell word: its text without quotes, and whether the shell would still change it."""
-    def __init__(self):
-        self.text, self.variable, self.glob_at, self.quoted = '', False, None, False
+    def __init__(self, text=''):
+        self.text, self.variable, self.glob_at, self.quoted, self.ran = text, False, None, False, []
 
     def add(self, text, quoted):
         if not quoted and self.glob_at is None:
@@ -44,19 +51,38 @@ class Word:
         self.quoted |= quoted
 
 
+class Command(list):
+    """The words of one simple command, the text fed to it, and whether it writes into the next one."""
+    def __init__(self):
+        super().__init__()
+        self.fed, self.sourced, self.piped = [], [], False
+
+
 class Lexer:
-    """Split shell text into simple commands, each a list of words; `inner` holds the text of substitutions."""
+    """Split shell text into simple commands; `inner` holds the text of substitutions."""
     def __init__(self, text):
         self.s, self.i = text, 0
-        self.commands, self.inner = [], []
+        self.commands, self.inner, self.nested = [], [], 0
+        # A command that sets HOME makes its own value unknown.
+        self.home = HOME if HOME.startswith('/') and not re.search(r'\bHOME=', text) else None
+
+    def keep(self, text):
+        """Text of a substitution. Inside another one it is met again when that one is read."""
+        if not self.nested:
+            self.inner.append(text)
 
     def until(self, close):
         """The text up to the matching close, from just after its opening."""
         start, depth, opening = self.i, 1, {')': '(', '}': '{'}[close]
+        self.nested += 1
         while self.i < len(self.s):
             c = self.s[self.i]
             if c == '\\':
                 self.i += 1
+            elif c == '$' and self.s.startswith("'", self.i + 1):
+                self.i += 1
+                self.dollar_quoted(Word())
+                continue
             elif c == "'":
                 self.i = self.s.find("'", self.i + 1)
                 if self.i < 0:
@@ -71,37 +97,60 @@ class Lexer:
                 depth -= 1
                 if not depth:
                     self.i += 1
+                    self.nested -= 1
                     return self.s[start:self.i - 1]
             self.i += 1
         raise Unreadable
 
-    def backtick(self):
+    def backtick(self, word):
         end = self.i
         while end < len(self.s) and self.s[end] != '`':
             end += 2 if self.s[end] == '\\' else 1
         if end >= len(self.s):
             raise Unreadable
-        self.inner.append(self.s[self.i:end].replace('\\`', '`'))
+        text = self.s[self.i:end].replace('\\`', '`')
+        self.keep(text)
+        word.ran.append(text)
+        word.variable = True
         self.i = end + 1
+
+    def dollar_quoted(self, word):
+        """A $'...' string, from its quote."""
+        found = DOLLAR_QUOTED.match(self.s, self.i)
+        if not found:
+            raise Unreadable
+        self.i = found.end()
+        text = re.sub(r"\\(['\"\\])", r'\1', found.group(1))
+        word.add(text, True)
+        # Any other escape stands for a character that is not worked out here.
+        word.variable |= bool(re.search(r"\\[^'\"\\]", found.group(1)))
 
     def dollar(self, word):
         """After a $: an expansion, or the character itself."""
-        rest = self.s[self.i:]
-        if rest.startswith('(('):
+        if self.s.startswith('((', self.i):
             self.i += 1
             self.until(')')
-        elif rest.startswith('('):
+        elif self.s.startswith('(', self.i):
             self.i += 1
-            self.inner.append(self.until(')'))
-        elif rest.startswith('{'):
+            text = self.until(')')
+            self.keep(text)
+            word.ran.append(text)
+        elif self.s.startswith('{', self.i):
             self.i += 1
-            self.inner.append(self.until('}'))
+            text = self.until('}')
+            if text == 'HOME' and self.home:
+                word.add(self.home, True)
+                return
+            self.keep(text)
         else:
-            name = re.match(r'[A-Za-z_]\w*|[0-9@*#?$!-]', rest)
+            name = re.compile(r'[A-Za-z_]\w*|[0-9@*#?$!-]').match(self.s, self.i)
             if not name:
                 word.add('$', True)
                 return
-            self.i += name.end()
+            self.i = name.end()
+            if name.group(0) == 'HOME' and self.home:
+                word.add(self.home, True)
+                return
         word.variable = True
 
     def double(self, word):
@@ -121,62 +170,72 @@ class Lexer:
             elif c == '$':
                 self.dollar(word)
             elif c == '`':
-                word.variable = True
-                self.backtick()
+                self.backtick(word)
             else:
                 word.add(c, True)
         raise Unreadable
 
     def run(self):
-        words, word, skip, heredocs = [], None, False, []
+        words, word, skip, heredocs = Command(), None, False, []
+        operators = re.compile(r'[<>&|]*-?')
 
         def end_word():
             nonlocal word, skip
             if word is None:
                 return
-            if skip == 'heredoc':
-                heredocs.append((word.text, words))
+            if skip in ('<<', '<<-'):
+                heredocs.append((word.text, skip == '<<-', words))
+            elif skip == '<<<':
+                words.fed.append(word.text)
             elif not skip:
                 words.append(word)
             word, skip = None, False
 
-        def end_command():
+        def end_command(piped=False):
             nonlocal words
             end_word()
+            words.piped = piped
             if words:
                 self.commands.append(words)
-            words = []
+            words = Command()
 
         while self.i < len(self.s):
             c = self.s[self.i]
             self.i += 1
             if c == '\n':
                 end_command()
-                for mark, owner in heredocs:
-                    body, tail = self.heredoc(mark)
-                    if owner and os.path.basename(owner[0].text) in SHELLS:
-                        self.inner.append(body)
-                    self.i = tail
+                for mark, dashed, owner in heredocs:
+                    owner.fed.append(self.heredoc(mark, dashed))
                 heredocs = []
-            elif c in ' \t\r':
+            elif c in ' \t':
                 end_word()
             elif c == '#' and word is None:
                 end = self.s.find('\n', self.i)
                 self.i = len(self.s) if end < 0 else end
-            elif c in ';|()' or (c == '&' and self.s[self.i:self.i + 1] != '>'):
+            elif c == '|':
+                both = self.s.startswith('|', self.i)
+                self.i += both or self.s.startswith('&', self.i)
+                end_command(piped=not both)
+            elif c in ';()' or (c == '&' and not self.s.startswith('>', self.i)):
                 end_command()
             elif c in '<>&':
                 if word is not None and word.text.isdigit() and not word.quoted:
                     word = None
                 end_word()
-                if c in '<>' and self.s[self.i:self.i + 1] == '(':
+                if c in '<>' and self.s.startswith('(', self.i):
                     self.i += 1
-                    self.inner.append(self.until(')'))
+                    text = self.until(')')
+                    self.keep(text)
+                    words.sourced.append(text)
+                    word = Word()
+                    word.variable = True
                     continue
-                more = re.match(r'[<>&|]*-?', self.s[self.i:]).group(0)
-                self.i += len(more)
-                operator = c + more
-                skip = 'heredoc' if operator in ('<<', '<<-') else 'target'
+                more = operators.match(self.s, self.i)
+                self.i = more.end()
+                skip = c + more.group(0)
+            elif c == '~' and word is None and self.home and re.compile(r'[/\s;|&()<>]|$').match(self.s, self.i):
+                word = Word()
+                word.add(self.home, True)
             else:
                 word = word or Word()
                 if c == '\\':
@@ -192,10 +251,11 @@ class Lexer:
                 elif c == '"':
                     self.double(word)
                 elif c == '`':
-                    word.variable = True
-                    self.backtick()
-                elif c == '$' and self.s[self.i:self.i + 1] in ("'", '"'):
-                    pass  # $'..' and $".." read as the plain quotes that follow
+                    self.backtick(word)
+                elif c == '$' and self.s.startswith("'", self.i):
+                    self.dollar_quoted(word)
+                elif c == '$' and self.s.startswith('"', self.i):
+                    pass  # $"..." reads as the plain quotes that follow
                 elif c == '$':
                     self.dollar(word)
                 else:
@@ -203,15 +263,18 @@ class Lexer:
         end_command()
         return self
 
-    def heredoc(self, mark):
-        at = self.i
+    def heredoc(self, mark, dashed):
+        start = at = self.i
         while at < len(self.s):
             end = self.s.find('\n', at)
             end = len(self.s) if end < 0 else end
-            if self.s[at:end].lstrip('\t') == mark:
-                return self.s[self.i:at], min(end + 1, len(self.s))
+            line = self.s[at:end]
+            if (line.lstrip('\t') if dashed else line) == mark:
+                self.i = min(end + 1, len(self.s))
+                return self.s[start:at]
             at = end + 1
-        return self.s[self.i:], len(self.s)
+        self.i = len(self.s)
+        return self.s[start:]
 
 
 def role_of(folders):
@@ -229,8 +292,20 @@ def role_of(folders):
     return None
 
 
+def is_home(path):
+    return path == os.path.realpath(HOME) or bool(re.fullmatch(r'/root|/home(/[^/]+)?', path))
+
+
+def takes(folder, path, pattern):
+    """Whether path, or this pattern inside it, takes in the folder somewhere below."""
+    above = path.rstrip('/') + '/'
+    if not (folder + '/').startswith(above):
+        return False
+    return pattern is None or '{' in pattern or fnmatch.fnmatchcase(folder[len(above):].split('/')[0], pattern)
+
+
 def target(word, role):
-    """Refuse a recursive rm of this word, or return."""
+    """Refuse a recursive delete of this word, or return."""
     name = word.text
     if word.variable:
         raise Refused(f'recursive rm on a variable or substitution ({name or "$..."}), whose value cannot be seen')
@@ -241,25 +316,30 @@ def target(word, role):
         # Everything before the part that holds the pattern, and that part.
         fixed = name[:word.glob_at].rpartition('/')[0] or '/'
         pattern = name[len(fixed.rstrip('/')) + 1:].split('/')[0]
-    shared = os.path.join(ROOT, 'tmp')
     for path in (os.path.realpath(fixed), os.path.normpath('/' + fixed.lstrip('/'))):
-        if path == shared:
+        if path == SHARED:
             raise Refused(f'recursive rm on the shared tmp/ itself ({name})')
-        if path.startswith(shared + '/'):
-            folder = path[len(shared) + 1:].split('/')[0]
-            if not role or not folder.startswith(role + '-'):
-                raise Refused(f'recursive rm on {name}, which is not in ' + (f'your own tmp/{role}-*' if role else 'a tmp/ folder known to be yours; run it from your own .ai-team/ folder'))
-        above = path.rstrip('/') + '/'
-        if (shared + '/').startswith(above):
-            if pattern is None:
-                raise Refused(f'recursive rm on the repository root or a folder that holds it ({name})')
-            # A pattern there is refused when it can match the way down to tmp/.
-            if '{' in pattern or fnmatch.fnmatchcase(shared[len(above):].split('/')[0], pattern):
-                raise Refused(f'recursive rm on a pattern that takes in the repository or its tmp/ ({name})')
+        if path == ROOT and pattern is None:
+            raise Refused(f'recursive rm on the repository root ({name})')
+        if (path + '/').startswith(ROOT + '/'):
+            folder = path[len(SHARED) + 1:].split('/')[0] if path.startswith(SHARED + '/') else ''
+            if not role:
+                raise Refused(f'recursive rm on {name}, which is not in a tmp/ folder known to be yours; run it from your own .ai-team/ folder')
+            if not folder.startswith(role + '-'):
+                raise Refused(f'recursive rm on {name}, which is in the repository and not in your own tmp/{role}-*')
+        elif takes(ROOT, path, pattern):
+            raise Refused(f'recursive rm on a folder that holds the repository ({name})')
+        # A pattern right inside a home counts when it takes any name, as * does.
+        if is_home(path) and (pattern is None or path == '/home' or fnmatch.fnmatchcase('any-name', pattern)):
+            raise Refused(f'recursive rm on a home directory ({name})')
+        for kept in KEPT:
+            for folder in {kept, os.path.realpath(kept)}:
+                if (path + '/').startswith(folder + '/') or takes(folder, path, pattern):
+                    raise Refused(f'recursive rm on {name}, which takes from {folder}; the team keeps that')
 
 
-def remove(words, fed, role):
-    """words follow the name rm; fed means more targets arrive from elsewhere."""
+def remove(words, role, fed=False, found=()):
+    """words follow the name rm; fed: more targets arrive from elsewhere; found: where find starts, for its {}."""
     recursive, targets, plain = False, [], False
     for word in words:
         text = word.text
@@ -274,35 +354,103 @@ def remove(words, fed, role):
     if not recursive:
         return
     for word in targets:
-        target(word, role)
+        for place in (found if found and word.text.startswith('{}') else [word]):
+            target(place, role)
     if fed:
         raise Refused('recursive rm on targets that come from another command')
 
 
-def command(words, role):
-    while words and (words[0].text in KEYWORDS or re.match(r'[A-Za-z_]\w*\+?=', words[0].text)):
+def find(words, role):
+    """words follow the name find: its start paths, then what it does with each match."""
+    while words and re.fullmatch(r'-[HLP]+|-O\d', words[0].text):
         words = words[1:]
+    starts = []
+    for word in words:
+        if word.text.startswith(('-', '(', '!')):
+            break
+        starts.append(word)
+    starts = starts or [Word('.')]
+    for at, word in enumerate(words):
+        if word.text == '-delete':
+            for start in starts:
+                target(start, role)
+        elif word.text in ('-exec', '-execdir', '-ok', '-okdir'):
+            run = Command()
+            for part in words[at + 1:]:
+                if part.text in (';', '+'):
+                    break
+                run.append(part)
+            command(run, role, found=starts)
+
+
+def git(words, role):
+    """words follow the name git. Only clean deletes folders, in the repository that -C names."""
+    base = Word('.')
+    while words and words[0].text.startswith('-'):
+        if words[0].text == '-C' and len(words) > 1:
+            base = words[1]
+        words = words[2 if words[0].text in ('-C', '-c') else 1:]
+    if not words or words[0].text != 'clean':
+        return
+    flags = [w.text for w in words[1:]]
+    short = ''.join(f for f in flags if re.fullmatch(r'-[a-zA-Z]+', f))
+    if 'n' in short or '--dry-run' in flags:
+        return
+    if set('dxX') & set(short):
+        target(base, role)
+
+
+def shell_text(words):
+    """The command string of a shell called with -c, or None."""
+    for at, word in enumerate(words):
+        if re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', word.text):
+            return next((w.text for w in words[at + 1:] if not w.text.startswith('-')), None)
+    return None
+
+
+def bare(words):
+    """The words without shell keywords and assignments in front."""
+    at = 0
+    while at < len(words) and (words[at].text in KEYWORDS or re.match(r'[A-Za-z_]\w*\+?=', words[at].text)):
+        at += 1
+    return words[at:]
+
+
+def command(words, role, found=()):
+    words = bare(words)
     if not words:
         return
     name = os.path.basename(words[0].text)
-    if name == 'rm':
-        remove(words[1:], False, role)
+    if name == 'rm' or any(re.search(r'\brm\b', text) for text in words[0].ran):
+        remove(words[1:], role, found=found)
     elif name == 'eval':
         check(' '.join(w.text for w in words[1:]), role)
+    elif name == 'find':
+        find(words[1:], role)
+    elif name == 'git':
+        git(words[1:], role)
     elif name in SHELLS:
-        for at, word in enumerate(words[1:-1], 1):
-            if re.fullmatch(r'-[a-z]*c', word.text):
-                check(words[at + 1].text, role)
-                break
+        text = shell_text(words[1:])
+        if text is not None:
+            check(text, role)
     elif name in CARRIERS:
         for at, word in enumerate(words[1:], 1):
             carried = os.path.basename(word.text)
             if carried == 'rm' and name in ('xargs', 'parallel'):
-                return remove(words[at + 1:], True, role)
-            if carried == 'rm' and name == 'find':
-                return remove([w for w in words[at + 1:] if w.text not in (';', '+')], False, role)
-            if carried == 'rm' or carried in SHELLS or carried in CARRIERS:
-                return command(words[at:], role)
+                return remove(words[at + 1:], role, fed=True)
+            if carried in ('rm', 'find', 'git') or carried in SHELLS or carried in CARRIERS:
+                return command(words[at:], role, found)
+
+
+def reads_commands(words):
+    """Whether this command runs the text it is given: a shell, or source."""
+    names = [os.path.basename(w.text) for w in bare(words)]
+    return bool(names) and (names[0] in SHELLS or names[0] in ('source', '.') or names[0] in CARRIERS and any(n in SHELLS for n in names))
+
+
+def written(words):
+    """What a command such as echo or cat may write: its words, and the text fed to it."""
+    return [' '.join(w.text for w in words[1:])] + words.fed
 
 
 def check(text, role):
@@ -310,11 +458,27 @@ def check(text, role):
     try:
         lexer.run()
     except Unreadable:
-        if re.search(r'\brm\b[^\n;|&]*\s(-[a-zA-Z]*[rR]|--r)', text):
+        if re.search(r'\brm\b[^\n;|&]{0,400}?\s(-[a-zA-Z]*[rR]|--r)', text):
             raise Refused('a recursive rm in a command that cannot be read') from None
         return
+    upstream = []
     for words in lexer.commands:
         command(words, role)
+        if reads_commands(words):
+            for given in words.fed + upstream:
+                check(given, role)
+            upstream = []  # judged now; what follows reads this command's output
+            for source in words.sourced:
+                try:
+                    for inside in Lexer(source).run().commands:
+                        for given in written(inside):
+                            check(given, role)
+                except Unreadable:
+                    pass  # the same text is met below, with the other substitutions
+        if words.piped:
+            upstream += written(words)
+        else:
+            upstream = []
     for inner in lexer.inner:
         check(inner, role)
 
@@ -322,15 +486,23 @@ def check(text, role):
 def main():
     if os.path.exists(OFF):
         return 0
-    call = json.load(sys.stdin)
-    text = (call.get('tool_input') or {}).get('command')
-    if not isinstance(text, str):
-        return 0
     try:
+        call = json.loads(sys.stdin.buffer.read().decode())
+        text = call.get('tool_input', {}).get('command')
+        if isinstance(text, list):
+            text = shlex.join(text)
+        if text is None:
+            return 0
+        if len(text) > LONGEST:
+            raise Refused(f'a command over {LONGEST // 1024} KiB, too long to check; put the text in a file')
         # Claude names the folder the session started in; its cwd follows every cd.
         check(text, role_of([os.environ.get('CLAUDE_PROJECT_DIR'), call.get('cwd')]))
     except Refused as why:
         print(f'rm-guard: refused: {why}. {HINT}', file=sys.stderr)
+        return 2
+    except Exception as error:
+        print(f'rm-guard: refused: the guard itself failed ({type(error).__name__}), so nothing was checked. '
+              'The off switch is in .ai-team/hooks/README.md.', file=sys.stderr)
         return 2
     return 0
 
