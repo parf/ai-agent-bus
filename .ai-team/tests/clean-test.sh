@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exercise clean.sh in throwaway repositories under tmp/, never on the real one.
 # Run: bash .ai-team/tests/clean-test.sh [clean.sh]
-#      bash .ai-team/tests/clean-test.sh --mutants   (each mutant must fail its named case; fields split at @, \n is a line break)
+#      bash .ai-team/tests/clean-test.sh --mutants [case]   (each mutant must fail its named case; fields split at @, \n is a line break)
 set -uo pipefail
 self=$(readlink -f "$0")
 tree=$(cd "$(dirname "$self")/../.." && pwd)
@@ -13,7 +13,7 @@ trap 'rm -rf "$d"' EXIT
 if [[ ${1:-} == --mutants ]]; then
   bad=0
   while IFS=@ read -r want from to; do
-    [[ -n $want ]] || continue
+    [[ -n $want && $want == ${2:-*} ]] || continue
     FROM=$from TO=$to python3 -c 'import os,sys
 s=open(sys.argv[1]).read(); a=os.environ["FROM"].replace("\\n","\n")
 sys.exit("mutant applies %d times: %s" % (s.count(a), a)) if s.count(a) != 1 else open(sys.argv[2],"w").write(s.replace(a,os.environ["TO"]))' "$script" "$d/mutant.sh" || { bad=1; continue; }
@@ -54,8 +54,18 @@ ignored@[[ -z $ignored ]] || ((discard_ignored))@true
 ignored@((discard_ignored)) ||@((discard_ignored || discard || unmerged)) ||
 flags-apart@[[ -z $changed ]] || ((discard))@[[ -z $changed ]] || ((discard || discard_ignored))
 discard-ignored@--discard-ignored) discard_ignored=1@--discard-ignored) discard_ignored=0
-ignored-odd-name@if [[ -L $path/$file ]]@if [[ -n $links || -L $path/$file ]]
-node-modules@if [[ -L $path/$file ]]@if false
+ignored-odd-name@elif [[ -L $path/$file &&@elif [[ ( -n $links || -L $path/$file ) &&
+node-modules@elif [[ -L $path/$file &&@elif [[ -z $path &&
+python-cache@if python_cache "$path/$file"@if false
+cache-with-note@! \( -type f -name '*.pyc' \) -print@-name none -print
+cache-with-link@! \( -type f -name@! \( -name
+cache-is-link@&& ${file##*/} != __pycache__ ]]@]]
+cache-is-link@[[ ! -L $file ]] || return 1@true
+pyc-is-link@[[ ! -L $file ]] || return 1@true
+pyc-is-link@ && $file != *.pyc@
+cache-is-file@[[ -d $file && -z $other ]]@[[ -z $other ]]
+pyc-is-folder@*.pyc) [[ -f $file ]]@*.pyc) true
+cache-with-repo@[[ -z $found ]]@true
 status-fails@--ignored) || refuse@--ignored) || true || refuse
 uncommitted@[[ -z $changed ]] || ((discard)) || refuse@[[ -z $changed ]] || refuse=1 || refuse
 untracked@--untracked-files=all@--untracked-files=no
@@ -88,7 +98,7 @@ begin() {
   git init -q -b main "$repo"
   cp "$script" "$repo/.ai-team/clean.sh"
   printf 'w2b x Worker\nw2b2 x Worker\nw2a x Worker\n' >"$repo/.ai-team/roster"
-  printf 'tmp/\nnode_modules\n' >"$repo/.gitignore"
+  printf 'tmp/\nnode_modules\n__pycache__\n*.pyc\n' >"$repo/.gitignore"
   g add . && g commit -qm base
   own=$repo/tmp/ab-w2b-one other=$repo/tmp/ab-w2a-one stale=$repo/tmp/ab-w2a-stale
   g worktree add -q -b ab-w2b/one "$own"
@@ -160,6 +170,13 @@ begin ignored; mkdir "$own/tmp"; echo x >"$own/tmp/notes"; refused "--discard-ig
 begin ignored-odd-name; mkdir "$own/tmp"; echo x >"$own/tmp/a"; ln -s tmp "$own/node_modules"; refused "--discard-ignored loses them" "$own" --remove
 begin ignored-in-untracked; mkdir "$own/new"; echo x >"$own/new/file"; mkdir "$own/new/tmp"; echo x >"$own/new/tmp/notes"
 refused "--discard-ignored loses them" "$own" --remove --discard-uncommitted
+begin cache-with-note; mkdir "$own/__pycache__"; echo x >"$own/__pycache__/a.pyc"; echo x >"$own/__pycache__/notes"; refused "--discard-ignored loses them" "$own" --remove
+begin cache-with-link; mkdir "$own/__pycache__"; ln -s "$other/.gitignore" "$own/__pycache__/a.pyc"; refused "--discard-ignored loses them" "$own" --remove
+begin cache-is-link; ln -s "$other" "$own/__pycache__"; refused "--discard-ignored loses them" "$own" --remove
+begin cache-is-file; echo x >"$own/__pycache__"; refused "--discard-ignored loses them" "$own" --remove
+begin pyc-is-link; ln -s "$other/.gitignore" "$own/a.pyc"; refused "--discard-ignored loses them" "$own" --remove
+begin pyc-is-folder; mkdir "$own/a.pyc"; echo x >"$own/a.pyc/notes"; refused "--discard-ignored loses them" "$own" --remove
+begin cache-with-repo; git init -q "$own/__pycache__"; refused "holds another git checkout, $own/__pycache__" "$own" --remove --discard-ignored
 begin status-fails; shim ' --ignored ' 'exit 128'; refused "cannot read the ignored files" "$own" --remove; extra=()
 begin search-fails; mkdir -p "$own/tmp/closed"; chmod 0 "$own/tmp/closed"; refused "cannot search" "$own" --remove --discard-ignored; chmod 700 "$own/tmp/closed"
 # The commit line is printed between the two searches: something appears inside just then.
@@ -196,6 +213,8 @@ begin accept-unmerged; commit "$own" work; removed "$own" "$own" --remove --unme
 begin node-modules; mkdir "$repo/node_modules"; echo keep >"$repo/node_modules/kept"; ln -s "$repo/node_modules" "$own/node_modules"; removed "$own" "$own" --remove
 [[ $out == *"ignored links, whose targets stay: 1"*node_modules* ]] || bad "the ignored link was not shown: $out"
 [[ -f $repo/node_modules/kept ]] || bad "what the link points to went away"
+begin python-cache; mkdir "$own/__pycache__"; echo x >"$own/__pycache__/a.pyc"; echo x >"$own/b.pyc"; removed "$own" "$own" --remove
+[[ $out == *"ignored files, lost on removal: none"*"Python caches, lost on removal: 2"*"  __pycache__/"*"  b.pyc"* ]] || bad "the caches were not shown apart: $out"
 begin git-env; git init -q "$d/$count/elsewhere"; extra=(GIT_DIR="$d/$count/elsewhere/.git"); removed "$own" "$own" --remove; extra=()
 
 ((fail)) || echo "clean-test: $count cases passed"

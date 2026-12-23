@@ -18,7 +18,8 @@ ab-<role>/*, or on no branch.
 
 No option lifts the other refusals. One of them: another worktree or git checkout
 inside this one, because removing this folder would delete it too. Ignored links are
-only listed; what they point to stays.
+only listed; what they point to stays. Python's caches are only listed too: a *.pyc file,
+or a __pycache__ folder with nothing else in it.
 
 The checks overlap on purpose: where one misses, a later one or git itself may still refuse.
 The search for checkouts inside runs again just before the removal. What another program
@@ -108,12 +109,24 @@ no_checkout_inside
 
 changed=$(git -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none) || refuse "cannot read git status in $path"
 listed=$(git -C "$path" status --porcelain --untracked-files=normal --ignored) || refuse "cannot read the ignored files in $path"
-ignored="" links=""
+# Python's own cache: a plain *.pyc file, or a __pycache__ folder that holds nothing else.
+python_cache() {
+  local file=${1%/} other
+  [[ ! -L $file ]] || return 1
+  case ${file##*/} in
+    *.pyc) [[ -f $file ]] ;;
+    __pycache__) other=$(find "$file" -mindepth 1 ! \( -type f -name '*.pyc' \) -print -quit) && [[ -d $file && -z $other ]] ;;
+    *) return 1 ;;
+  esac
+}
+ignored="" links="" caches=""
 while IFS= read -r file; do
   [[ $file == '!! '* ]] || continue
   file=${file#'!! '}
   # A name git had to quote is not found here, so it counts as a file.
-  if [[ -L $path/$file ]]; then links+=${links:+$'\n'}$file; else ignored+=${ignored:+$'\n'}$file; fi
+  if python_cache "$path/$file"; then caches+=${caches:+$'\n'}$file
+  elif [[ -L $path/$file && $file != *.pyc && ${file##*/} != __pycache__ ]]; then links+=${links:+$'\n'}$file
+  else ignored+=${ignored:+$'\n'}$file; fi
 done <<<"$listed"
 missing=$(git -C "$main" cherry -v refs/heads/main "$head") || refuse "cannot compare $head with main"
 missing=$(sed -n 's/^+ //p' <<<"$missing")
@@ -133,6 +146,7 @@ echo "commit: $(git -C "$main" log -1 --format='%h %s' "$head")"
 show "changed or untracked files, lost on removal" "$changed"
 show "ignored files, lost on removal" "$ignored"
 show "ignored links, whose targets stay" "$links"
+show "Python caches, lost on removal" "$caches"
 show "commits not on main" "$missing"
 
 [[ -z $changed ]] || ((discard)) || refuse "it has changed or untracked files; --discard-uncommitted loses them"
