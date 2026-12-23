@@ -118,11 +118,20 @@ test("the methods read the server and name what they cannot do", async () => {
   expect(await call("post #standup is at ten")).toBe("error: the account is not in #standup (404)");
   expect(await call("post @nobody hi")).toBe("error: unknown alias @nobody");
   const gone = fake.say("team1234", "bob", "gone"); fake.remove("team1234", gone.id);
+  // A page with messages the server hides is short, and is not the last one.
+  fake.room("long1234", ["ann", "agentbus"]).activity = 0;
+  for (let i = 0; i < 150; i++) fake.say("long1234", "ann", `n${i}`, { at: 1000 + i, hidden: i % 50 === 7 });
+  expect((await call("read #long1234 200")).split("\n").map(l => l.split(": ")[1])).toEqual(Array.from({ length: 150 }, (_, i) => `n${i}`).filter((_, i) => i % 50 !== 7));
   expect(JSON.parse(await call(`{"method":"post","text":"x","reply_to":${gone.id}}`))).toEqual({ ok: false, error: `message ${gone.id} in #team is gone or takes no reply` });
   expect(await call(`post ${"x".repeat(32_000)}`)).toBe("error: the message is too long for this server (413)");
   expect(JSON.parse(await call('{"method":"post","txt":"x"}'))).toMatchObject({ ok: false, error: 'post takes no "txt"' });
   expect(await call("sub add #team #q from=ann")).toStartWith("error: from= is not supported by this agent\n\nPut your AI");
   expect(await call("dance")).toStartWith("Put your AI");
+  // The answer breaks off: the message may be there, so it is neither sent again nor called lost.
+  const posts = () => fake.asked(/chat/, "POST").length, before = posts();
+  fake.rules = [{ method: "POST", path: /chat/, times: 1, answer: () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"ocs":')); setTimeout(() => c.error(), 50); } }), { status: 201 }) }];
+  expect(await call("post is it there?")).toBe("error: the server did not answer (ECONNRESET); the message may have been posted, check with read");
+  expect(posts() - before).toBe(1);
   fake.rules = [{ method: "POST", path: /chat/, times: 1, answer: async () => { await Bun.sleep(3000); return ocs(500, null); } }];
   const late = await owner.call(self, "post slow", { timeout: 1500 });
   expect(late.kind).not.toBe("answer");

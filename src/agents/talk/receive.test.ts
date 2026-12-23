@@ -138,6 +138,28 @@ test("a new conversation is heard from its first message even when many came at 
   expect(r.texts()).toEqual(Array.from({ length: 230 }, (_, i) => `n${i}`));
 });
 
+test("messages the server hides make a page short, and nothing behind them is missed", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const kept = await (await agent().start()).end();
+  const all = Array.from({ length: 230 }, (_, i) => `n${i}`);
+  // … after a stop, and in a conversation that is new to the account.
+  fake.room("new01234", ["ann"]);
+  for (let i = 0; i < 5; i++) fake.say("new01234", "ann", `history ${i}`, { at: fake.now() - 500 });
+  for (const token of ["team1234", "new01234"]) for (const text of all) { fake.say(token, "ann", text); if (text.endsWith("7")) fake.say(token, "ann", "expired", { hidden: true }); }
+  fake.rooms.get("new01234")!.members.push("agentbus");
+  const r = await agent(kept).start();
+  await until("all of them", () => r.heard.length >= 460);
+  await r.looks();
+  for (const token of ["team1234", "new01234"]) expect(r.heard.filter(h => h.room.token === token).map(h => h.m.text)).toEqual(all);
+  // A poll that brings nothing but a hidden message goes on after it.
+  r.need.add("team1234"); r.receiver.refresh();
+  await until("the poll", () => fake.held === 1);
+  const last = fake.say("team1234", "ann", "expired", { hidden: true });
+  await until("the next poll", () => fake.asked(/chat/).at(-1)!.params.lastKnownMessageId === String(last.id));
+});
+
 test("a message that enters the list a little after its own time is not missed", async () => {
   begin();
   fake.room("idle1234", ["agentbus", "ann"]).activity -= 1000;

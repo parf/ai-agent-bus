@@ -2,6 +2,8 @@
 // active ones are long-polled as well, at most `max_polls` at a time, and any other is read when the
 // list shows something new in it. Each conversation has one position: the id the server gave last
 // (X-Chat-Last-Given), never the conversation's last message, which leaves out system messages.
+// Messages the server hides, such as expired ones, count in a page and are not in it: a short page is
+// not the last one, only a 304 says that nothing more is there.
 //
 // A message is handled before its position moves, in order, by one reader per conversation. Positions
 // are one KV value, saved after each batch. It lives under "offset": the subscriptions refuse to work
@@ -253,7 +255,7 @@ export class Receiver {
         spot.last = found; delete spot.since; moved = true;
       }
       while (!this.deps.signal.aborted) {
-        const asked = Date.now();
+        const asked = Date.now(), from = spot.last;
         const a = await this.call({ method: "GET", path: chatPath(token), waitS: poll ? this.timing.pollS : 0,
           params: { lookIntoFuture: 1, lastKnownMessageId: spot.last, timeout: poll ? this.timing.pollS : 0, limit: pageSize, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });
         if (a.status !== 304 && (a.status !== 200 || !Array.isArray(a.data))) { this.gone(token, a); return; }
@@ -268,10 +270,11 @@ export class Receiver {
         // The server's own word for where to go on; it can be past the last row, never before it.
         if (a.given !== undefined && (idOrder(a.given, spot.last) ?? 0) > 0) { spot.last = a.given; moved = true; }
         if (moved) { this.save(); moved = false; }
-        if (poll ? !this.wanted.has(token) : rows.length < pageSize) { if (listed !== undefined) this.readTo.set(token, listed); return; }
+        const still = spot.last === from;
+        if (poll ? !this.wanted.has(token) : still) { if (listed !== undefined) this.readTo.set(token, listed); return; }
         if (this.down !== undefined) await this.isUp;
         // A server that does not hold a poll must not be asked without a pause.
-        else if (poll && rows.length === 0 && Date.now() - asked < 1000) await this.rest(1000);
+        else if (still && Date.now() - asked < 1000) await this.rest(1000);
       }
     } finally {
       if (moved) this.save(); // stopped inside a batch: what was handled is not handled again
@@ -290,7 +293,7 @@ export class Receiver {
       if (old) return String(old.id);
       if (rows.length > 0) first = rows.at(-1)!.id;
       // An id that is no message of the conversation is a position as well.
-      if (rows.length < pageSize || a.given === undefined || a.given === before) return String(first - 1);
+      if (a.status === 304 || a.given === undefined || a.given === before) return String(first - 1);
       before = a.given;
     }
   }

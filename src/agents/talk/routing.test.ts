@@ -103,6 +103,15 @@ test("where anyone may, a stranger reaches only that conversation's route or the
   expect(w.sent.at(-1)!.body).toBe("[ann (Talk)] a\n  b");
 });
 
+test("where anyone may, a stranger's Reply reaches the session, and the rest a matching subscription before the route", async () => {
+  const w = await world({ ...listed, chats: { team1234: { anyone: true, route: "#open" } } }, m => m.text.includes("error"));
+  await w.hear({ person: "bob", text: "error, yes", reply_to: "50" });
+  await w.hear({ person: "bob", text: "error now", mentioned: true });
+  await w.hear({ person: "bob", text: "status", mentioned: true });
+  expect(w.sent.map(s => [s.to, s.body])).toEqual([["#a", "[Talk user bob (Talk)] error, yes"], ["#open", "[Talk user bob (Talk)] status"]]);
+  expect(w.forwarded).toEqual(["error now"]);
+});
+
 test("a dropped conversation is silent for routes and subscriptions alike", async () => {
   const w = await world({ ...listed, chats: { team1234: { handler: "drop" } } }, () => true);
   await w.hear({ text: "go", reply_to: "50" }); await w.hear({ text: "go", mentioned: true }); await w.hear({ person: "bob", text: "go" });

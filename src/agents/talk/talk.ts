@@ -118,13 +118,14 @@ async function read(call: Extract<Call, { method: "read" }>, deadline: number): 
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
   const who = await login(cfg), found: TalkMessage[] = [], page = 100;
-  // The server counts its own notices (joined, reacted, …) as messages, so more pages may be needed.
+  // The server counts its own notices (joined, reacted, …) and hidden messages too, so more pages may be
+  // needed, and a short one is not the last.
   for (let pages = 0, before = "0"; pages < 5 && found.length < call.limit; pages++) {
     const a = await talk.call(who, { method: "GET", path: chatPath(place.token), params: { lookIntoFuture: 0, limit: page, lastKnownMessageId: before, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } }, deadline);
     if (a.status === 304) break;
     if (a.status !== 200 || !Array.isArray(a.data)) return fail(whyNot(a, place.named));
     for (const raw of a.data) { const m = readMessage(raw, ""); if (m && found.length < call.limit) found.push(m); }
-    if (a.data.length < page || a.given === undefined) break;
+    if (a.given === undefined || a.given === before) break;
     before = a.given;
   }
   found.reverse();

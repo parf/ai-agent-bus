@@ -7,7 +7,7 @@ export type FakeRoom = { token: string; type: number; name: string; members: str
 export type Seen = { method: string; path: string; params: Record<string, string>; user?: string };
 /** An answer in place of the server's own, for the requests it matches. */
 export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
-type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string };
+type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean };
 
 export const ocs = (status: number, data: unknown, headers: Record<string, string> = {}): Response =>
   Response.json({ ocs: { meta: { status: status < 400 ? "ok" : "failure", statuscode: status, message: "" }, data } }, { status, headers });
@@ -24,6 +24,8 @@ export class FakeTalk {
   mostHeld = 0;
   private ids = 100;
   private waiting = new Set<() => void>();
+  /** Messages the server counts and does not give, such as an expired one. */
+  private hidden = new Set<number>();
   private readonly server = Bun.serve({ hostname: "127.0.0.1", port: 0, idleTimeout: 120, fetch: r => this.answer(r) });
   readonly url = `http://127.0.0.1:${this.server.port}`;
 
@@ -61,6 +63,7 @@ export class FakeTalk {
       ...(parent ? { parent: (({ parent: _, ...rest }) => rest)(parent) } : {}),
     };
     room.messages.push(row);
+    if (o.hidden) this.hidden.add(id);
     // The list notices ordinary messages only.
     if (!o.system) room.activity = Math.max(room.activity, row.timestamp);
     for (const wake of [...this.waiting]) wake();
@@ -123,9 +126,10 @@ export class FakeTalk {
   private async chat(room: FakeRoom, p: Record<string, string>, signal: AbortSignal): Promise<Response> {
     const from = Number(p.lastKnownMessageId ?? 0), limit = Math.min(200, Math.max(1, Number(p.limit ?? 100))), future = p.lookIntoFuture === "1";
     const pick = () => (future ? room.messages.filter(m => m.id > from) : room.messages.filter(m => from === 0 || m.id < from).reverse()).slice(0, limit);
+    const waitS = Math.min(30, Number(p.timeout ?? 30));
     let rows = pick();
-    if (rows.length === 0 && future) {
-      const until = Date.now() + Math.min(30, Number(p.timeout ?? 30)) * 1000;
+    if (rows.length === 0 && future && waitS > 0) {
+      const until = Date.now() + waitS * 1000;
       this.held++; this.mostHeld = Math.max(this.mostHeld, this.held);
       while (rows.length === 0 && Date.now() < until && !signal.aborted) {
         await new Promise<void>(done => {
@@ -139,6 +143,7 @@ export class FakeTalk {
       this.held--;
     }
     if (rows.length === 0) return new Response(null, { status: 304 });
-    return ocs(200, rows, { "X-Chat-Last-Given": String(rows.at(-1)!.id), "X-Chat-Last-Common-Read": "0" });
+    // A page is `limit` messages less the hidden ones, so a short page is not the last one.
+    return ocs(200, rows.filter(m => !this.hidden.has(m.id)), { "X-Chat-Last-Given": String(rows.at(-1)!.id), "X-Chat-Last-Common-Read": "0" });
   }
 }
