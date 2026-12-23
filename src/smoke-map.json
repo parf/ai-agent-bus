@@ -852,7 +852,10 @@
           "bun",
           "test",
           "test/unit.test.ts",
-          "test/ask-ai.test.ts"
+          "test/ask-ai.test.ts",
+          "test/ask-ai-controls.test.ts",
+          "test/ask-ai-history.test.ts",
+          "test/ask-ai-jobs.test.ts"
         ],
         "cwd": "web"
       }
