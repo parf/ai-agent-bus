@@ -88,6 +88,24 @@ type world struct {
 	noBackend   bool // none is started in this test
 }
 
+// keeper ends the daemon and the backend of a test program that is killed, by go
+// test because a test hangs or by anybody else: no cleanup runs then, and a
+// backend with a message in hand would stay for an hour. It is told the daemon's
+// pid, and then that the test has ended both itself. When its input ends before
+// that, the test program is gone, and in 1 s no connector starts a backend any
+// more.
+//
+// Either pid may be a stranger's by then. ps cannot tell, since both programs
+// give themselves a title. So each is killed only while its own socket still
+// answers: curl ends with 7 when it does not, and with 127 there is no curl. A
+// backend that is leaving does not answer either, and is gone within 30 s.
+const keeper = `read -r daemon
+read -r _ && exit
+sleep 1
+lives() { curl -qs -m 1 --unix-socket "$1" http://x; case $? in 7 | 127) false; esac; }
+lives "$1" && kill -9 $daemon
+lives "$2" && kill -9 $(sed -n 's/.* started: release .*, pid //p' "$3")`
+
 func newWorld(t *testing.T) *world {
 	t.Parallel()
 	root, err := os.MkdirTemp("", "lca-") // a socket's path must be short
@@ -99,10 +117,18 @@ func newWorld(t *testing.T) *world {
 	daemon.Env = []string{"HOME=" + root}
 	var log bytes.Buffer
 	daemon.Stdout, daemon.Stderr = &log, &log
+	keep := exec.Command("sh", "-c", keeper, "keeper", w.addr, w.place.Socket(), w.place.Log())
+	keep.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // a ^C is not for it
+	tell, err := keep.StdinPipe()
+	check(t, err)
+	check(t, keep.Start())
 	check(t, daemon.Start())
+	fmt.Fprintln(tell, daemon.Process.Pid)
 	t.Cleanup(func() {
 		_ = daemon.Process.Signal(syscall.SIGTERM)
 		_ = daemon.Wait()
+		fmt.Fprintln(tell, "both have ended")
+		_ = keep.Wait()
 		if t.Failed() {
 			t.Logf("the daemon's log:\n%s", log.String())
 		}
@@ -211,7 +237,16 @@ func (w *world) end() {
 	if !alive(pid) || syscall.Kill(pid, syscall.SIGTERM) != nil {
 		w.t.Errorf("there is no backend to stop: pid %d", pid)
 	}
-	until(w.t, "the backend leaves", func() bool { return !alive(pid) })
+	// For a message in hand whose session is gone it waits 10 s, and it is gone
+	// after 30 s in any case.
+	late := time.AfterFunc(40*time.Second, func() {
+		w.t.Error("the backend does not leave")
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	})
+	for alive(pid) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	late.Stop()
 	before, _ := os.ReadFile(w.place.Log() + ".1") // a killed one's
 	log, _ := os.ReadFile(w.place.Log())
 	log = append(before, log...)
