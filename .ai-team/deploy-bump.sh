@@ -265,7 +265,8 @@ def plan():
     accept = os.environ.get('AV_ACCEPT_MISSED') == '1'
     for path in manifests():
         rel = str(path.parent.relative_to(AG))
-        data = json.loads(path.read_text())
+        text = path.read_text()
+        data = json.loads(text)
         have_v, have_r = 'version' in data, 'released' in data
         if not (have_v and have_r) and not seed:
             print(f'refuse\t{rel}\tlacks {"version" if not have_v else "released"}; --seed writes the first pair')
@@ -274,6 +275,8 @@ def plan():
             print(f'seed\t{rel}\t-\t1.0.0'); continue
         if not have_r:
             print(f'stamp\t{rel}\t{data["version"]}\t{data["version"]}'); continue
+        if not (VER.search(text) and REL.search(text)):
+            print(f'refuse\t{rel}\tagent.json does not start a line each with version and released, where the bump reads and writes them'); continue
         rp = str(path.relative_to(repo))
         # The pair moves together: the last bump is the newest commit that changed either line.
         last = last_bump(rp)

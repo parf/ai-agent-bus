@@ -48,6 +48,7 @@ AGENTS = [('a missed bump passed over', 'missed = bool(entered and', 'missed = b
      ('one that could be a renamed one refused as missed', 'if missed and was and not accept:', 'if missed and not accept:'),
      ('one that could be a renamed one counted again after its bump', 'release(rel, brought) if brought', 'release(rel, baseline) if brought'),
      ('one that could be a renamed one never missed', 'release(rel, brought) if brought else []', '[]'),
+     ('an agent.json on one line not named', 'if not (VER.search(text) and REL.search(text)):', 'if False:'),
      ('a new agent counted from its first commit', '        landing = tip\n', '        pass\n'),
      ('a hand bump after the landing counted again', "landing and last_bump(rp, f'{landing}..HEAD') or landing", 'landing'),
      ('a log that starts too late counts nothing', '        landing = tip\n    return last_bump(rp)', '        landing = tip\n    return landing'),

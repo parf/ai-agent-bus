@@ -190,6 +190,12 @@ mkrepo $base/v3; deploy 1.0.6; git rm -rq src/agents/b; git commit -qm "b goes";
 check "v3 one that could be a renamed one counts as changed, not as missed" "$(plan)" "bump f 2.0.0 2.0.1 < f is new "
 mkrepo $base/v3; deploy 1.0.6; git rm -rq src/agents/b; git commit -qm "b goes"; newer f; sed -i 's/"2.0.0"/"2.0.1"/; s/2026-07-07/2026-08-08/' src/agents/f/agent.json; git commit -qam "f is bumped"; deploy 1.0.7
 check "v3 unless it was bumped since it came" "$(plan)" ""
+# (l1) version and released are read and written on lines of their own; an agent.json that has them elsewhere is refused, moved or not
+for how in stays moves; do
+  mkrepo $base/l1; echo '{"description": "B", "version": "1.0.0", "released": "2026-01-01"}' >src/agents/b/agent.json; git commit -qam "one line"; deploy 1.0.7
+  touch_commit src/agents/b/x.py; [[ $how == stays ]] || moved e
+  check "l1 an agent.json on one line, whose folder $how" "$(plan)" "refuse $([[ $how == stays ]] && echo b || echo e) agent.json does not start a line each with version and released, where the bump reads and writes them "
+done
 # (r1) a commit that changes released without version refuses, except the first stamp that adds it
 mkrepo $base/r1; python3 - <<'P'
 import json
