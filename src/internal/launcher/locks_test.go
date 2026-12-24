@@ -491,6 +491,32 @@ func TestTheAnswerDecidesBesideAnError(t *testing.T) {
 	if ok, err := b.Settle("name", "offer"); !ok || err == nil || !b.Holds("name") {
 		t.Errorf("settled %v, %v; ours: %v", ok, err, b.Holds("name"))
 	}
+	if os.Geteuid() == 0 {
+		return // root may remove from any folder
+	}
+	// The offer's folder stays: nothing can be removed from the one it is in.
+	dir = t.TempDir()
+	a, b = openLocks(t, dir), openLocks(t, dir)
+	if ok, err := a.Lock("name"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, err := b.Lock("offer"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if pid, err := a.Pass("name", "offer"); pid == 0 || err != nil {
+		t.Fatal(pid, err)
+	}
+	within := filepath.Dir(lockDir(dir, "offer"))
+	if err := os.Chmod(within, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	ok, err := b.Settle("name", "offer")
+	if err := os.Chmod(within, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if !ok || err == nil || !b.Holds("name") {
+		t.Errorf("settled beside a folder that stays: %v, %v; ours: %v", ok, err, b.Holds("name"))
+	}
 }
 
 func TestOneLaunchersLocksServeSeveralGoroutines(t *testing.T) {

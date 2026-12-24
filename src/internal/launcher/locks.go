@@ -96,8 +96,9 @@ func (l *Locks) Holder(key string) (int, error) {
 // Pass gives a lock of ours to the living launcher that holds the lock offer,
 // and says its pid, or 0 when nobody waits there any more: then nothing has
 // changed. The pid decides, also beside an error: the lock is the other's then,
-// and only our own file could not be removed. The other's own owner file moves over before ours goes, so the lock is never
-// empty, and nobody has read the new name in it yet, so nobody can remove it.
+// and only our own file could not be removed. The other's own owner file moves
+// over before ours goes, so the lock is never empty, and nobody has read the new
+// name in it yet, so nobody can remove it.
 func (l *Locks) Pass(key, offer string) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -124,8 +125,8 @@ func (l *Locks) Pass(key, offer string) (int, error) {
 // Settle ends an offer of ours and says whether the lock was passed to it.
 // Whoever moves the offer's owner file first decides: removed here, it can never
 // be passed any more; gone already, it is in the lock, which is ours then. The
-// answer true decides, also beside an error: only the old launcher's file could
-// not be removed.
+// answer true decides, also beside an error: only the old launcher's file or the
+// offer's empty folder could not be removed.
 func (l *Locks) Settle(key, offer string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -142,8 +143,9 @@ func (l *Locks) Settle(key, offer string) (bool, error) {
 		return false, err
 	}
 	delete(l.held, waiting)
-	if err := removeEmpty(waiting); err != nil || !passed {
-		return false, err
+	left := removeEmpty(waiting)
+	if !passed {
+		return false, left
 	}
 	l.held[path] = own
 	// The old launcher removes its own; one that died in between left it to us.
@@ -153,7 +155,7 @@ func (l *Locks) Settle(key, offer string) (bool, error) {
 			err = errors.Join(err, remove(filepath.Join(path, f.Name())))
 		}
 	}
-	return true, err
+	return true, errors.Join(left, err)
 }
 
 // Unlock gives up a lock of ours, and leaves anybody else's alone.
