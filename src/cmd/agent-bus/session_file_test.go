@@ -229,17 +229,21 @@ func TestARefusalsCommandsWorkAsPrinted(t *testing.T) {
 			continue
 		}
 		noneSent(t, map[string]*seenTokens{"the session's bus": own, "the other bus": other})
-		printed := regexp.MustCompile(`env -u [^…]*…`).FindAllString(out, -1)
-		if len(printed) != 2 {
-			t.Errorf("%s: want two commands in the refusal, got %q:\n%s", c.why, printed, out)
-			continue
-		}
 		fill := strings.NewReplacer("<its token>", "other-token", "<bus>", otherBus.URL, "…", "status")
-		for i, want := range []struct {
+		for _, want := range []struct {
+			label   string
 			at, not *seenTokens
 			token   string
-		}{{own, other, ""}, {other, own, "other-token"}} {
-			command := fill.Replace(printed[i])
+		}{{"As your User", own, other, ""}, {"On another bus", other, own, "other-token"}} {
+			printed := regexp.MustCompile("(?m)^" + want.label + ": (.*…)$").FindStringSubmatch(out)
+			if printed == nil {
+				t.Errorf("%s: no command for %q in the refusal:\n%s", c.why, want.label, out)
+				continue
+			}
+			command := fill.Replace(printed[1])
+			if regexp.MustCompile(`env .*token`).MatchString(command) {
+				t.Errorf("%s: the token is an argument: %s", c.why, command)
+			}
 			if out, err := shell(command); err != nil {
 				t.Errorf("%s: %s: %v\n%s", c.why, command, err, out)
 			}

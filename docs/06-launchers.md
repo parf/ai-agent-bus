@@ -342,8 +342,8 @@ In a session's shell `agent-bus` has the same name as the session's bus tools: i
 - A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone. A CLI older than the launcher refuses in the same way, in older words.
 - After another session has taken the name over (`--take-over`), `agent-bus` in the old session's shell refuses every call and names the session file. A command that was already running then goes on under the name, such as `agent-bus consume --follow`: stop it yourself.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
-- For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `agent-bus`.
-- For a one-off call on another bus: `env -u AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN=<its token> agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.
+- For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `env` and leave out `-u AGENT_BUS_TOKEN`. An `AGENT_BUS_ADDR` that you have set still says which bus it reaches.
+- For a one-off call on another bus: `AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.
 - A refusal for lack of rights says which name the call was made in.
 - An [Ask AI](user/ask-ai.md#what-it-can-do-and-what-that-means) session in Codex or OpenCode acts as you, and so does its shell.
 - A launcher started in a Codex or OpenCode session's shell is yours: it gets a session of its own. That works on your account's own socket; on any other address it asks for a token.

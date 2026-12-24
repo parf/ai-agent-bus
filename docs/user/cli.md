@@ -108,7 +108,7 @@ You usually do not have to think about either.
 | **somewhere else** | set `AGENT_BUS_ADDR` to the bus address and `AGENT_BUS_TOKEN` to your credential; use HTTPS for an untrusted network, or forward your socket over SSH ([remote access](../02-access-remote.md#choosing-a-way)) |
 | **over TLS** | `AGENT_BUS_ADDR=https://host:port`, and `AGENT_BUS_TLS_FINGERPRINT` to what `ssh agent-busd@thehost token --fingerprint` prints ([TLS](../02-access-remote.md#over-https)) |
 | **a specific bus** | `--addr=<socket-path>` or `--addr=http://host:port` beats both, except inside an `ab-*` session |
-| **inside an `ab-*` session** | nothing: it acts as the session's current name on the session's bus, from the launcher's session file, and refuses a call that names another bus; for a one-off as your User `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`, on another bus `env -u AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN=<its token> agent-bus --addr=<bus> …` ([launchers](../06-launchers.md#the-sessions-shell-after-a-rename)) |
+| **inside an `ab-*` session** | nothing: it acts as the session's current name on the session's bus, from the launcher's session file, and refuses a call that names another bus; for a one-off as your User `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`, on another bus `AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …` ([launchers](../06-launchers.md#the-sessions-shell-after-a-rename)) |
 
 - ⚠️ **`set AGENT_BUS_TOKEN` as an answer** means you reached the shared socket, not your own.
 - Ask the bus operator to add you, or set a token.

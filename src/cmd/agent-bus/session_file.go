@@ -23,8 +23,9 @@ var sessionKeys = []string{"AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR"
 const withoutSession = "env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
 
 // actOutside ends every refusal of a session file. On another bus the token given there
-// takes the place of the one in the environment.
-const actOutside = "As your User: " + withoutSession + "\nOn another bus: env -u AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN=<its token> agent-bus --addr=<bus> …"
+// takes the place of the one in the environment; before env, not after it, it
+// is no program's argument, which others on the machine could read.
+const actOutside = "As your User: " + withoutSession + "\nOn another bus: AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …"
 
 // loadSessionFile: a launcher session's runtime carries AGENT_BUS_SESSION_FILE,
 // the private file the launcher rewrites on a rename, while the environment it
