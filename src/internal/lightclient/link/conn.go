@@ -194,7 +194,7 @@ func DecodeAttach(p Piece) (Attach, error) {
 		return Attach{}, fmt.Errorf("%w: malformed attach", ErrProtocol)
 	}
 	return Attach{w.Level, w.Name, NewSecret(w.Token), w.Addr, w.Fingerprint, w.Dir, w.BigfileDir, w.Runtime,
-		w.Attachment, w.SessionID, w.RuntimeID, w.Description, w.TabLabel, w.ControlAddr, NewSecret(w.Control), w.TakeOver, w.SwitchesAccount}, nil
+		w.Attachment, w.SessionID, w.RuntimeID, w.Description, w.TabLabel, w.ControlAddr, NewSecret(w.Control), NewSecret(w.ResetProof), w.TakeOver, w.SwitchesAccount}, nil
 }
 
 // frame writes one frame. The caller holds c.write.
@@ -243,7 +243,7 @@ func (c *Conn) control(t Type, v any) error {
 
 func (c *Conn) Attach(a Attach) error {
 	return c.control(TypeAttach, attachWire{a.Level, a.Name, a.Token.Reveal(), a.Addr, a.Fingerprint, a.Dir, a.BigfileDir,
-		a.Runtime, a.Attachment, a.SessionID, a.RuntimeID, a.Description, a.TabLabel, a.ControlAddr, a.Control.Reveal(), a.TakeOver, a.SwitchesAccount})
+		a.Runtime, a.Attachment, a.SessionID, a.RuntimeID, a.Description, a.TabLabel, a.ControlAddr, a.Control.Reveal(), a.ResetProof.Reveal(), a.TakeOver, a.SwitchesAccount})
 }
 func (c *Conn) Attached(a Attached) error { return c.control(TypeAttached, a) }
 func (c *Conn) Refused(r Refused) error   { return c.control(TypeRefused, r) }

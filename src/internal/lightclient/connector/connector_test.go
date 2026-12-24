@@ -352,3 +352,14 @@ func TestOnlyALauncherThatSaysSoSwitchesAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestTheResetProofIsTheSessionFilesOwnOrNone(t *testing.T) {
+	t.Setenv("AGENT_BUS_RESET_PROOF", "another launcher's")
+	file := filepath.Join(t.TempDir(), "bus-env.json")
+	for more, want := range map[string]string{"": "", `,"AGENT_BUS_RESET_PROOF":"own"`: "own"} {
+		check(t, os.WriteFile(file, []byte(`{"AGENT_BUS_NAME":"#a","AGENT_BUS_TOKEN":"fixture-credential"`+more+`}`), 0600))
+		if a, err := readSession(file, ""); err != nil || a.ResetProof.Reveal() != want {
+			t.Errorf("%s: %q, %v", more, a.ResetProof.Reveal(), err)
+		}
+	}
+}

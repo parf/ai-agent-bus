@@ -119,6 +119,7 @@ type Attach struct {
 	TabLabel    string
 	ControlAddr string // the launcher's control endpoint, for rename, label and reset
 	Control     Secret
+	ResetProof  Secret // tells the launcher which session asks for a reset; empty from an older launcher
 	// TakeOver replaces an attachment of the same name. Without it a second
 	// one is refused.
 	TakeOver bool
@@ -143,6 +144,7 @@ type attachWire struct {
 	TabLabel        string `json:"tab_label,omitempty"`
 	ControlAddr     string `json:"control_addr,omitempty"`
 	Control         string `json:"control_token,omitempty"`
+	ResetProof      string `json:"reset_proof,omitempty"`
 	TakeOver        bool   `json:"take_over,omitempty"`
 	SwitchesAccount bool   `json:"switches_account,omitempty"`
 }

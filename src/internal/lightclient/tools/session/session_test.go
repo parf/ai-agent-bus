@@ -81,7 +81,7 @@ func serve(t *testing.T, handle http.HandlerFunc) string {
 func open(t *testing.T, name, addr string, change func(*link.Attach)) *fake {
 	t.Helper()
 	a := link.Attach{Name: name, Addr: addr, Token: link.NewSecret("token of " + name), Runtime: "claude",
-		ControlAddr: addr, Control: link.NewSecret("control of " + name), SwitchesAccount: true}
+		ControlAddr: addr, Control: link.NewSecret("control of " + name), ResetProof: link.NewSecret("proof of " + name), SwitchesAccount: true}
 	if change != nil {
 		change(&a)
 	}
@@ -172,8 +172,8 @@ func (a *asked) tidy() {
 			}
 		}
 	}
-	if m["token"] == "token of #face@test" {
-		m["token"] = "t"
+	if m["proof"] == "proof of #face@test" {
+		m["proof"] = "proof"
 	}
 	if a.Auth == "Bearer control of #face@test" {
 		a.Auth = "Bearer control"
@@ -272,10 +272,10 @@ func TestEverySessionActsAsItselfOnly(t *testing.T) {
 		who := r.Header.Get("X-Agent-Bus-Token")
 		if control := r.Header.Get("Authorization"); control != "" {
 			who = control
-			var body struct{ Name, Token string }
+			var body struct{ Name, Proof string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if r.URL.Path == "/reset" && (body.Token != "token of "+body.Name || control != "Bearer control of "+body.Name) {
-				t.Errorf("a reset of %s with %q and %q", body.Name, body.Token, control)
+			if r.URL.Path == "/reset" && (body.Proof != "proof of "+body.Name || control != "Bearer control of "+body.Name) {
+				t.Errorf("a reset of %s with %q and %q", body.Name, body.Proof, control)
 			}
 		}
 		mu.Lock()
@@ -439,6 +439,10 @@ func TestWithoutALauncherNothingIsAskedOfOne(t *testing.T) {
 	s := open(t, "#a@h", other, func(a *link.Attach) { a.SwitchesAccount = false })
 	if said := s.text(t, "ab_reset", map[string]int{"account": 2}); !strings.HasPrefix(said, "!this launcher cannot move a session to another account") {
 		t.Errorf("account: %s", said)
+	}
+	s = open(t, "#a@h", other, func(a *link.Attach) { a.ResetProof = link.NewSecret("") })
+	if said := s.text(t, "ab_reset", nil); !strings.HasPrefix(said, "!this session was started by an older launcher") || !strings.HasSuffix(said, "Nothing was reset.") {
+		t.Errorf("without a reset proof: %s", said)
 	}
 }
 

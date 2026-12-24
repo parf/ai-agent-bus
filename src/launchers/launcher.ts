@@ -761,6 +761,8 @@ ${COPYRIGHT}`);
   // fork of this session, not the session itself (RD129).
   faceEnv.AGENT_BUS_SESSION_ID = session.id;
   if (takeOver) faceEnv.AGENT_BUS_TAKEOVER = "1";
+  // What ab_reset shows this launcher, and nobody else, to say which session asks. An Ask AI session is never reset.
+  if (!askAI) faceEnv.AGENT_BUS_RESET_PROOF = randomUUID();
   for (const key of ["AGENT_BUS_NAME", "AGENT_BUS_TOKEN", "AGENT_BUS_RUNTIME", "AGENT_BUS_DESCR", "AGENT_BUS_CWD", "AGENT_BUS_PUSH", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT", "AGENT_BUS_BIGFILE_DIR"] as const) {
     const v = env[key];
     if (v !== undefined) faceEnv[key] = v;
@@ -950,9 +952,9 @@ ${COPYRIGHT}`);
     const forkToken = await owner.token(claimed.name);
     // The fork's own credential, beside this launcher's: the parent's file and
     // so the parent's name are never rewritten for it. Never takeover: a fork
-    // that took its parent's name would be the collision again.
+    // that took its parent's name would be the collision again. Its reset proof is one that no launcher accepts.
     const { AGENT_BUS_TAKEOVER: _no, ...inherited } = faceEnv;
-    writeFileSync(join(runDir!, `fork-${forkId}.json.new`), JSON.stringify({ ...inherited, AGENT_BUS_NAME: claimed.name, AGENT_BUS_TOKEN: forkToken, AGENT_BUS_DESCR: claimed.description }), { mode: 0o600 });
+    writeFileSync(join(runDir!, `fork-${forkId}.json.new`), JSON.stringify({ ...inherited, AGENT_BUS_NAME: claimed.name, AGENT_BUS_TOKEN: forkToken, AGENT_BUS_RESET_PROOF: randomUUID(), AGENT_BUS_DESCR: claimed.description }), { mode: 0o600 });
     renameSync(join(runDir!, `fork-${forkId}.json.new`), join(runDir!, `fork-${forkId}.json`));
     forks.set(claimed.name, { id: `${session.id}+${forkId}`, file: join(runDir!, `fork-${forkId}.json`) });
     return claimed.name;
@@ -976,7 +978,7 @@ ${COPYRIGHT}`);
     return `bound ${name} (${valid.conversationId})`;
   })) : undefined, {
     arm: (caller, reason, account) => exclusive(async () => resetGate.arm(caller, reason, {
-      current: { name, token: faceEnv.AGENT_BUS_TOKEN ?? "" }, stopping,
+      current: { name, proof: faceEnv.AGENT_BUS_RESET_PROOF ?? "" }, stopping,
       refusal: lost ? `${takenOver()}; nothing was reset` : askAI ? "an Ask AI session is not reset; start Ask AI again"
         : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
         : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"

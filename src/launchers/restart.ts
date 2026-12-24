@@ -95,11 +95,12 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-export type ResetProof = { name: string; token: string };
+/** The session's bus name and the random proof its launcher made for it. The proof is no credential of the bus. */
+export type ResetProof = { name: string; proof: string };
 export type ResetState = { current: ResetProof; stopping: boolean; refusal?: string; generation?: number };
 
 // One reset at a time, in two steps (docs/06-launchers.md#reset). arm proves the
-// caller holds this session's own name and credential and binds the request to
+// caller holds this session's own name and reset proof and binds the request to
 // the running TUI; commit, sent once the face has written its reply, turns it
 // into a reset of that same TUI. An arm never committed expires and resets
 // nothing; a TUI that ends takes its own reset with it, never its successor's.
@@ -116,7 +117,7 @@ export class ResetGate {
   arm(caller: ResetProof, reason: string | undefined, s: ResetState, account?: number): string {
     if (s.stopping) throw new Error("the launcher is stopping");
     if (s.refusal) throw new Error(s.refusal);
-    if (!same(caller.name, s.current.name) || !same(caller.token, s.current.token)) throw new Error("only the session itself may reset it");
+    if (!same(caller.name, s.current.name) || !same(caller.proof, s.current.proof)) throw new Error("only the session itself may reset it");
     if (s.generation === undefined) throw new Error("no session is running to reset");
     if (this.busy) throw new Error("a reset is already under way");
     const id = randomUUID();

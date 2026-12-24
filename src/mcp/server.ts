@@ -69,6 +69,8 @@ function loadSessionEnv(): void {
   for (const key of ["AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT", "AGENT_BUS_BIGFILE_DIR", "AGENT_BUS_DESCR", "AGENT_BUS_CWD", "AGENT_BUS_RUNTIME", "AGENT_BUS_PUSH", "AGENT_BUS_CONTROL_ADDR", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_SESSION_ID", "AGENT_BUS_TAKEOVER", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_LOST"]) {
     if (typeof env[key] === "string") process.env[key] = env[key];
   }
+  // The file's own or none: what the environment has may be from another launcher around this one.
+  process.env.AGENT_BUS_RESET_PROOF = typeof env.AGENT_BUS_RESET_PROOF === "string" ? env.AGENT_BUS_RESET_PROOF : "";
 }
 if (!person) {
   const file = process.env.AGENT_BUS_SESSION_FILE;
@@ -754,6 +756,8 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         const token = process.env.AGENT_BUS_CONTROL_TOKEN;
         if (!process.env.AGENT_BUS_SESSION_FILE || !address || !token) return text("ab_reset needs an ab-* launcher; this session has none. Nothing was reset.", true);
         if (extra.requestId === undefined) return text("ab_reset needs a request id to answer before it resets. Nothing was reset.", true);
+        const proof = process.env.AGENT_BUS_RESET_PROOF;
+        if (!proof) return text("this session was started by an older launcher, which cannot check who asks for a reset. End the session and start it again; then ab_reset works. Nothing was reset.", true);
         const account = args.account;
         if (account !== undefined && (typeof account !== "number" || !Number.isInteger(account) || account < 1 || account > 5))
           return text("account must be an integer from 1 to 5. Nothing was reset.", true);
@@ -762,7 +766,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
           return text("this launcher cannot move a session to another account: only ab-claude does, from a launcher started on this release. Nothing was reset.", true);
         const response = await fetch(address + "/reset", {
           method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify({ name: bus.name, token: process.env.AGENT_BUS_TOKEN ?? "", reason: maybe(args, "reason"), ...(account !== undefined ? { account } : {}) }),
+          body: JSON.stringify({ name: bus.name, proof, reason: maybe(args, "reason"), ...(account !== undefined ? { account } : {}) }),
           signal: AbortSignal.timeout(10_000),
         }).catch((e) => new Response(String(e), { status: 502 }));
         const armed = await response.text();

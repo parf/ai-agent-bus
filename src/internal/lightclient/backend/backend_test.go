@@ -765,9 +765,9 @@ func TestATokenIsInNoErrorLogOrState(t *testing.T) {
 	bus.say = ""
 	bus.mu.Unlock()
 	s = connector(t, bus, "#a@h")
-	s.a.Control = link.NewSecret("control-secret")
+	s.a.Control, s.a.ResetProof = link.NewSecret("control-secret"), link.NewSecret("reset-secret")
 	s.attach(b.place).initialized()
-	for _, change := range []string{"k=x" + token("#a@h") + "x", token("#a@h") + "=v", "k=control-secret", "link/delivered=x"} {
+	for _, change := range []string{"k=x" + token("#a@h") + "x", token("#a@h") + "=v", "k=control-secret", "k=reset-secret", "link/delivered=x"} {
 		if got := s.ask("save", change); !strings.Contains(got, "session state") {
 			t.Errorf("saved %q: %s", change, got)
 		}

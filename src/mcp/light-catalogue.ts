@@ -253,7 +253,7 @@ export async function lightSessionExamples(): Promise<string> {
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(join(base, "light-")), file = join(dir, "bus-env.json"), out: unknown[] = [];
   const f = await face("", (addr) => {
-    writeFileSync(file, JSON.stringify({ AGENT_BUS_NAME: "#face@test", AGENT_BUS_TOKEN: "t", AGENT_BUS_ADDR: addr, AGENT_BUS_PUSH: "claude", AGENT_BUS_RUNTIME: "claude", AGENT_BUS_CWD: "/w", AGENT_BUS_CONTROL_ADDR: addr, AGENT_BUS_CONTROL_TOKEN: "control" }), { mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ AGENT_BUS_NAME: "#face@test", AGENT_BUS_TOKEN: "t", AGENT_BUS_ADDR: addr, AGENT_BUS_PUSH: "claude", AGENT_BUS_RUNTIME: "claude", AGENT_BUS_CWD: "/w", AGENT_BUS_CONTROL_ADDR: addr, AGENT_BUS_CONTROL_TOKEN: "control", AGENT_BUS_RESET_PROOF: "proof" }), { mode: 0o600 });
     return { AGENT_BUS_SESSION_FILE: file, AGENT_BUS_RESET_ACCOUNT: "1", AGENT_BUS_PUSH_FIRST_READ_MS: "0" };
   });
   try {

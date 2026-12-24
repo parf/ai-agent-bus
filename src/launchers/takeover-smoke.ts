@@ -88,7 +88,7 @@ export async function takeOvers(launcher: string, cwd: string, env: NodeJS.Proce
     const reset = await old.do("tool", "ab_reset"), renamed = await old.do("tool", "ab_rename", JSON.stringify({ name: "elsewhere" }));
     check("the old session's ab_reset and ab_rename are refused in words", reset.startsWith("error") && reset.includes("taken over") && renamed.startsWith("error") && renamed.includes("taken over") && await kept("after the reset"));
     const session = JSON.parse(readFileSync(join(w.runs().find(d => readFileSync(join(d, "launcher"), "utf8").startsWith(`${old.proc.pid} `))!, "bus-env.json"), "utf8"));
-    const direct = await Promise.all([["rename", { name: "elsewhere" }], ["fork", { id: crypto.randomUUID() }], ["reset", { name, token: session.AGENT_BUS_TOKEN }]].map(async ([path, body]) => {
+    const direct = await Promise.all([["rename", { name: "elsewhere" }], ["fork", { id: crypto.randomUUID() }], ["reset", { name, proof: session.AGENT_BUS_RESET_PROOF }]].map(async ([path, body]) => {
       const r = await fetch(`${session.AGENT_BUS_CONTROL_ADDR}/${path}`, { method: "POST", headers: { authorization: `Bearer ${session.AGENT_BUS_CONTROL_TOKEN}` }, body: JSON.stringify(body) });
       return !r.ok && (await r.text()).includes(taken(name));
     }));
@@ -198,6 +198,15 @@ export async function takeOvers(launcher: string, cwd: string, env: NodeJS.Proce
     const forkId = crypto.randomUUID();
     await old.do("fork", forkId);
     await until(async () => !!(await w.record(job))?.readers);
+    const dir = w.runs().find(d => readFileSync(join(d, "launcher"), "utf8").startsWith(`${old.proc.pid} `))!;
+    const [parent, fork] = ["bus-env.json", `fork-${forkId}.json`].map(f => JSON.parse(readFileSync(join(dir, f), "utf8")));
+    const reset = async (body: unknown) => {
+      const r = await fetch(`${parent.AGENT_BUS_CONTROL_ADDR}/reset`, { method: "POST", headers: { authorization: `Bearer ${parent.AGENT_BUS_CONTROL_TOKEN}` }, body: JSON.stringify(body) });
+      return `${r.status} ${await r.text()}`;
+    };
+    const no = "409 only the session itself may reset it";
+    check("a fork cannot reset its parent, not even under the parent's name", (await old.do("fork-tool", "ab_reset")).includes("only the session itself") && await reset({ name: job, proof: fork.AGENT_BUS_RESET_PROOF }) === no
+      && await reset({ name, proof: fork.AGENT_BUS_RESET_PROOF }) === no && await reset({ name, proof: parent.AGENT_BUS_TOKEN }) === no && await reset({ name, proof: "" }) === no);
     const next = w.start("next", ["--take-over"], { AGENT_BUS_NAME: job });
     check("a fork's own name can be taken over from it", await next.started() && await next.hears("to the fork's taker", job) && w.holders(job).join() === String(next.proc.pid));
     check("the fork's binding went with its name", w.saved(`${old.id()}+${forkId}`) === undefined);

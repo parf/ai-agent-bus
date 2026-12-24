@@ -248,7 +248,7 @@ if (args[0] === "serve") {
       event("reset-refused", await client.callTool({ name: "ab_reset", arguments: { account: Number(account) } }));
     if (process.env.TEST_RESET_RAW) {
       const raw = await fetch(busEnv.AGENT_BUS_CONTROL_ADDR + "/reset", { method: "POST", headers: { authorization: `Bearer ${busEnv.AGENT_BUS_CONTROL_TOKEN}` },
-        body: JSON.stringify({ name: busEnv.AGENT_BUS_NAME, token: busEnv.AGENT_BUS_TOKEN, account: 2 }) });
+        body: JSON.stringify({ name: busEnv.AGENT_BUS_NAME, proof: busEnv.AGENT_BUS_RESET_PROOF, account: 2 }) });
       event("reset-raw", { status: raw.status, text: await raw.text() });
     }
   }

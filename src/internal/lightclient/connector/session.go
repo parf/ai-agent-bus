@@ -43,7 +43,8 @@ func readSession(file, runtimeID string) (link.Attach, error) {
 		Runtime: env["AGENT_BUS_RUNTIME"], SessionID: env["AGENT_BUS_SESSION_ID"], RuntimeID: runtimeID,
 		Description: env["AGENT_BUS_DESCR"], TabLabel: env["AGENT_BUS_TAB_LABEL"],
 		ControlAddr: env["AGENT_BUS_CONTROL_ADDR"], Control: link.NewSecret(env["AGENT_BUS_CONTROL_TOKEN"]),
-		TakeOver: env["AGENT_BUS_TAKEOVER"] == "1", SwitchesAccount: env["AGENT_BUS_RESET_ACCOUNT"] == "1",
+		ResetProof: link.NewSecret(env["AGENT_BUS_RESET_PROOF"]),
+		TakeOver:   env["AGENT_BUS_TAKEOVER"] == "1", SwitchesAccount: env["AGENT_BUS_RESET_ACCOUNT"] == "1",
 	}
 	if env["AGENT_BUS_LOST"] == "1" {
 		return a, errLost

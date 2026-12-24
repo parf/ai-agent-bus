@@ -444,7 +444,8 @@ func (c *claude) writes(file, name string) {
 func (c *claude) env(name string) map[string]string {
 	env := map[string]string{"AGENT_BUS_NAME": name, "AGENT_BUS_TOKEN": c.w.secret[name], "AGENT_BUS_ADDR": c.w.addr,
 		"AGENT_BUS_RUNTIME": "claude", "AGENT_BUS_BIGFILE_DIR": c.files, "AGENT_BUS_TAB_LABEL": "the tab of " + c.name,
-		"AGENT_BUS_CONTROL_ADDR": c.launcher.URL, "AGENT_BUS_CONTROL_TOKEN": c.w.secret["the launcher of "+c.name]}
+		"AGENT_BUS_CONTROL_ADDR": c.launcher.URL, "AGENT_BUS_CONTROL_TOKEN": c.w.secret["the launcher of "+c.name],
+		"AGENT_BUS_RESET_PROOF": "the proof of " + c.name}
 	maps.Copy(env, c.more)
 	return env
 }
@@ -683,7 +684,7 @@ func TestARenameAndAResetAreOneSessionsOwn(t *testing.T) {
 
 	one.tool("reset", "ab_reset", map[string]any{"reason": "a new task"})
 	until(t, "the reset is committed", func() bool { return len(one.launcherWas()) == 3 })
-	if asked := one.launcherWas(); !strings.HasPrefix(asked[0], "/rename ") || !strings.HasPrefix(asked[1], "/reset ") || !strings.Contains(asked[2], "the-id") {
+	if asked := one.launcherWas(); !strings.HasPrefix(asked[0], "/rename ") || !strings.HasPrefix(asked[1], "/reset ") || !strings.Contains(asked[1], "the proof of ") || strings.Contains(asked[1], w.secret["#new@h"]) || !strings.Contains(asked[2], "the-id") {
 		t.Errorf("the launcher was asked %q", asked)
 	}
 	if asked := two.launcherWas(); len(asked) != 0 {

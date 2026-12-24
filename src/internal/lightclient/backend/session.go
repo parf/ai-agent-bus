@@ -757,7 +757,7 @@ func (s *Session) logf(format string, args ...any) {
 // clean takes the session's credentials, and the id that a message in hand
 // goes by, out of a text.
 func (s *Session) clean(text string) string {
-	for _, secret := range []link.Secret{s.attach.Token, s.attach.Control, link.NewSecret(s.attach.Attachment)} {
+	for _, secret := range []link.Secret{s.attach.Token, s.attach.Control, s.attach.ResetProof, link.NewSecret(s.attach.Attachment)} {
 		if v := secret.Reveal(); v != "" {
 			text = strings.ReplaceAll(text, v, secret.String())
 		}

@@ -78,7 +78,7 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
         } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 400 }); }
       }
       // The sixth: the session asks to start over. Arming proves the caller's
-      // own name and credential and answers an id; the commit, with that id
+      // own name and reset proof and answers an id; the commit, with that id
       // only, comes once the face has written its reply.
       if (req.method === "POST" && path === "/reset" && reset) {
         try {
@@ -89,13 +89,13 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
             await reset.commit(input.commit);
             return new Response(null, { status: 204 });
           }
-          if (typeof input.name !== "string" || typeof input.token !== "string") return new Response("reset needs the session's name and credential", { status: 400 });
+          if (typeof input.name !== "string" || typeof input.proof !== "string") return new Response("reset needs the session's name and reset proof, which a bus client of this release sends; end the session and start it again. A light session (AGENT_BUS_LIGHT=1) needs all light sessions of this user ended first, and then a minute's wait. Nothing was reset", { status: 400 });
           // Only known fields: a face that asks for something this launcher does not do is refused, never half-served.
-          const unknown = Object.keys(input).find(k => !["name", "token", "reason", "account"].includes(k));
+          const unknown = Object.keys(input).find(k => !["name", "proof", "reason", "account"].includes(k));
           if (unknown) return new Response(`this launcher does not take ${unknown} in a reset; nothing was reset`, { status: 400 });
           let account: number | undefined;
           try { account = resetAccount(input.account); } catch (e) { return new Response(`${e instanceof Error ? e.message : String(e)}; nothing was reset`, { status: 400 }); }
-          return new Response(await reset.arm({ name: input.name, token: input.token }, resetReason(input.reason), account));
+          return new Response(await reset.arm({ name: input.name, proof: input.proof }, resetReason(input.reason), account));
         } catch (e) { return new Response(e instanceof Error ? e.message : String(e), { status: 409 }); }
       }
       // The seventh: another launcher of this user, started with --take-over, asks for a name this one holds

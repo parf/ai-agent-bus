@@ -1388,6 +1388,26 @@ today("no face is started", "the Go light client's copy of the tools and instruc
   expect(await Bun.file(SESSION_EXAMPLES).text()).toBe(await lightSessionExamples());
 });
 
+both("ab_reset shows the launcher this session's own proof, never its bus credential", async () => {
+  for (const proof of ["own-proof", undefined]) {
+    const r = runs("#face@test"), ctl = control(() => new Response("11111111-1111-4111-8111-111111111111"));
+    // The environment names another launcher's proof: only the session file's counts. The light client's tests put the
+    // environment into that file; its own check is TestTheResetProofIsTheSessionFilesOwnOrNone.
+    const got = await face(() => new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "off", ...(LIGHT ? {} : { AGENT_BUS_RESET_PROOF: "another" }) }, () => ({
+      AGENT_BUS_SESSION_FILE: r.mine({ AGENT_BUS_PUSH: "off", AGENT_BUS_TOKEN: "bus-credential", AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl", ...(proof ? { AGENT_BUS_RESET_PROOF: proof } : {}) }) }));
+    const said = await got.call("ab_reset", {});
+    if (proof) {
+      expect(said.isError).toBe(false);
+      expect(ctl.asked[0]).toBe(`/reset Bearer ctl ${JSON.stringify({ name: "#face@test", proof })}`);
+    } else {
+      expect(said.isError).toBe(true);
+      expect(said.text).toContain("End the session and start it again");
+      expect(ctl.asked).toEqual([]);
+    }
+    expect(ctl.asked.join()).not.toContain("bus-credential");
+  }
+});
+
 // The first call after the start is among these: the bus is asked before anything else.
 both("a face calls a bus and a launcher on this machine directly, whatever proxy its environment names", async () => {
   const strays: string[] = [];

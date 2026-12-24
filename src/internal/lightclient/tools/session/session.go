@@ -431,7 +431,10 @@ func (t *tools) reset(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 		return mcp.Fail("ab_reset needs an ab-* launcher; this session has none. Nothing was reset."), nil
 	}
 	me := t.s.Attach()
-	arm := map[string]any{"name": t.d.Name(), "token": me.Token.Reveal()}
+	if me.ResetProof.Reveal() == "" {
+		return mcp.Fail("this session was started by an older launcher, which cannot check who asks for a reset. End the session and start it again; then ab_reset works. Nothing was reset."), nil
+	}
+	arm := map[string]any{"name": t.d.Name(), "proof": me.ResetProof.Reveal()}
 	where := "on the same account"
 	if raw := a.Raw("account"); raw != nil {
 		var n float64

@@ -132,7 +132,7 @@ func (w *whole) inbox(name string) (readers, queued int) {
 // session writes the file a launcher keeps, whole.
 func (w *whole) session(name, control string) {
 	data, _ := json.Marshal(map[string]string{"AGENT_BUS_NAME": name, "AGENT_BUS_TOKEN": w.tokens[name], "AGENT_BUS_ADDR": w.addr, "AGENT_BUS_RUNTIME": "claude",
-		"AGENT_BUS_CONTROL_ADDR": control, "AGENT_BUS_CONTROL_TOKEN": "control", "AGENT_BUS_RESET_ACCOUNT": "1"})
+		"AGENT_BUS_CONTROL_ADDR": control, "AGENT_BUS_CONTROL_TOKEN": "control", "AGENT_BUS_RESET_PROOF": "proof", "AGENT_BUS_RESET_ACCOUNT": "1"})
 	check(w.t, os.WriteFile(w.file+".new", data, 0600))
 	check(w.t, os.Rename(w.file+".new", w.file))
 }

@@ -311,8 +311,8 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(plain.env.AGENT_BUS_MCP_ENTRY).toEndWith("/mcp/server.ts");
     expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
     expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
-    // A plain ab-claude may move its session to another account on a reset; an Ask AI start may not (above).
-    expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual(["AGENT_BUS_RESET_ACCOUNT"]);
+    // A plain ab-claude may reset its session, also to another account; an Ask AI start may not (above).
+    expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k)).sort()).toEqual(["AGENT_BUS_RESET_ACCOUNT", "AGENT_BUS_RESET_PROOF"]);
     expect(plain.env.AGENT_BUS_RESET_ACCOUNT).toBe("1");
     expect(bus.records.get(plain.env.AGENT_BUS_NAME!)?.allow).toContain("@owner");
   } finally {

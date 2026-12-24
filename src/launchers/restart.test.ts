@@ -39,13 +39,13 @@ test("smoke event rows leave a torn last append for the next read and keep every
  expect(rowsOf("")).toEqual([]);
 });
 
-const me = { name: "#claude/w6@node", token: "secret-token" };
+const me = { name: "#claude/w6@node", proof: "secret-proof" };
 const live = (over: Partial<Parameters<ResetGate["arm"]>[2]> = {}) => ({ current: me, stopping: false, generation: 3, ...over });
 test("a reset is armed only by the session's own name and credential, while its TUI runs", () => {
  const gate = new ResetGate(() => 0);
- expect(() => gate.arm({ ...me, token: "fork-token" }, undefined, live())).toThrow("only the session itself");
+ expect(() => gate.arm({ ...me, proof: "fork-proof" }, undefined, live())).toThrow("only the session itself");
  expect(() => gate.arm({ ...me, name: "#claude/w6.job@node" }, undefined, live())).toThrow("only the session itself");
- expect(() => gate.arm({ name: "", token: "" }, undefined, live({ current: { name: "", token: "" }, refusal: "no credential" }))).toThrow("no credential");
+ expect(() => gate.arm({ name: "", proof: "" }, undefined, live({ current: { name: "", proof: "" }, refusal: "no credential" }))).toThrow("no credential");
  expect(() => gate.arm(me, undefined, live({ stopping: true }))).toThrow("stopping");
  expect(() => gate.arm(me, undefined, live({ refusal: "an Ask AI session is not reset" }))).toThrow("Ask AI");
  expect(() => gate.arm(me, undefined, live({ generation: undefined }))).toThrow("no session is running");
@@ -133,10 +133,10 @@ test("a reset reason is one bounded line without control or direction characters
  expect([...resetReason("é".repeat(500))!].length).toBe(RESET_REASON_MAX);
  expect(() => resetReason(7)).toThrow("string");
 });
-test("the control endpoint arms and commits a reset only with its token and exact shapes", async () => {
+test("the control endpoint arms and commits a reset only with its control token and exact shapes", async () => {
  const calls: unknown[] = [];
  const control = serveControl(async () => "", undefined, undefined, undefined, undefined, {
-  arm: async (caller, reason, account) => { calls.push({ caller, reason, ...(account !== undefined ? { account } : {}) }); if (caller.token !== me.token) throw new Error("only the session itself may reset it"); return "11111111-1111-4111-8111-111111111111"; },
+  arm: async (caller, reason, account) => { calls.push({ caller, reason, ...(account !== undefined ? { account } : {}) }); if (caller.proof !== me.proof) throw new Error("only the session itself may reset it"); return "11111111-1111-4111-8111-111111111111"; },
   commit: async (id) => { calls.push({ commit: id }); },
  });
  const post = (body: unknown, auth = true) => fetch(control.env.AGENT_BUS_CONTROL_ADDR + "/reset", { method: "POST",
@@ -144,11 +144,16 @@ test("the control endpoint arms and commits a reset only with its token and exac
  try {
   expect((await post({ ...me }, false)).status).toBe(401);
   expect((await post([1])).status).toBe(400);
-  expect((await post({ name: me.name })).status).toBe(400);
+  // A face from before the reset proof is told what to do, and its body arms nothing.
+  for (const body of [{ name: me.name }, { name: me.name, token: "a-credential" }, { name: me.name, proof: 1 }]) {
+   const old = await post(body), said = await old.text();
+   expect([old.status, said.includes("end the session and start it again. A light session (AGENT_BUS_LIGHT=1) needs all light sessions of this user ended first, and then a minute's wait"), said.includes("a-credential")]).toEqual([400, true, false]);
+  }
+  expect((await post({ ...me, token: "a-credential" })).status).toBe(400);
   expect((await post({ commit: "not-an-id" })).status).toBe(400);
   expect((await post({ commit: "11111111-1111-4111-8111-111111111111", name: me.name })).status).toBe(400);
   expect(calls).toEqual([]);
-  const refused = await post({ name: me.name, token: "other" });
+  const refused = await post({ name: me.name, proof: "other" });
   expect([refused.status, await refused.text()]).toEqual([409, "only the session itself may reset it"]);
   const armed = await post({ ...me, reason: "new task\x1b[2J" });
   expect([armed.status, await armed.text()]).toEqual([200, "11111111-1111-4111-8111-111111111111"]);
