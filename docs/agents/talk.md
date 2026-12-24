@@ -255,7 +255,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 ### Limits and errors
 
 - A post is sent once. When the server's answer is lost, the caller is told that the message may have been posted.
-- **A refused login is tried twice, a minute apart, and then not again** until you change the Secret or `server`, or restart the agent. Nextcloud counts refused logins for your whole address, so more tries could shut out everybody behind it. Until then every call that needs the server says at once when the login was refused. When you revoke a login that worked, the requests already under way are refused as well: those of the conversations watched live (at most `max_polls`), a look at the list, and the calls of that moment.
+- **A refused login is tried twice, a minute apart, and then not again** until you change the Secret or `server`, however often the agent restarts. Nextcloud counts refused logins for your whole address, so more tries could shut out everybody behind it. Until then every call that needs the server says at once when the login was refused. When you revoke a login that worked, the requests already under way are refused as well: those of the conversations watched live (at most `max_polls`), a look at the list, and the calls of that moment.
 - The login goes only to `server`: a redirect is refused, and the server's certificate must be one that the runner's host trusts.
 - The server limits the length of a text, usually to 32,000 characters. A session's long answer is split into at most eight messages.
 - A message that cannot be delivered is tried three times, then logged and skipped. One the bus may have delivered is not sent again.
@@ -281,7 +281,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | Where | When | What to do |
 |---|---|---|
 | page | A Secret key or `server` is missing, or the Configuration is malformed at start, so it does not run | Fix what the journal names, then reload the runner |
-| page | “stopped: the server refused the login (401)”: it was refused twice, so nothing arrives and nothing can be read or posted. A notice says when the server accepts the login again, unless the agent was restarted meanwhile | Check `TALK_USER`, create a new app password and store both; the agent takes them within ten seconds |
+| page | “stopped: the server refused the login (401)”: it was refused twice, so nothing arrives and nothing can be read or posted. Each restart writes it again, until a notice says that the server accepts the login | Check `TALK_USER`, create a new app password and store both; the agent takes them within ten seconds |
 | journal | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
 | journal | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
 | journal | The Configuration names a conversation that the account is not in | Correct the name, or add the account there |
@@ -296,7 +296,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 | If you see this | Do this |
 |---|---|
-| “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both. To try the same login again, restart the agent: `agent-bus call '#runner@node.example' 'restart talk/office'` |
+| “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both. If the login was right all along, [try it again](#try-the-same-login-again) |
 | “write a conversation with #, as channels shows it” | Change the Configuration as the line says: it has each one the way it must be written |
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
 | “the server's Talk 15 is too old” | Update Nextcloud: receiving needs Talk 16 or later |
@@ -310,3 +310,13 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | “somebody else changed the message you replied to” | A moderator edited the session's message: check what it asked, then write with the session's tag |
 | “route expired or evicted; use #tag” | Start a new message with the session's tag |
 | Messages arrive some seconds late | See [how messages arrive](#how-messages-arrive) |
+
+### Try the same login again
+
+- A refused login is tried again when its Secret has changed, and a comment line is a change. This adds one and shows nothing of the Secret:
+
+```sh
+OLD=$(agent-bus secret '#talk/office@node.example') &&
+  printf '%s\n# tried again: %s\n' "$OLD" "$(date)" | agent-bus secret '#talk/office@node.example' -
+unset OLD
+```

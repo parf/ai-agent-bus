@@ -27,7 +27,7 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 - A placeholder is filled once, from the message's own parameters.
 - The server shows a post to people before it answers the agent, so a Reply waits for the posts under way before it is routed.
 - Messages the server hides count in a page and are not in it: only a 304 says that nothing more is there.
-- A login makes at most two refused requests, however many callers there are: one request alone tries it, and once more after a minute. A login that ends in use can add those already under way. What the server said belongs to the login's object, so `login()` returns the same one until it changes.
+- A Secret gets at most two refused logins on one server, however many callers and restarts there are: one request alone tries it, and once more after a minute. A login that ends in use can add those already under way. What the server said belongs to the login's object, so `login()` returns the same one until the Secret's SHA-256 or the server changes.
 - A conversation is `#` and its token in everything a person or a session writes or reads. Only inside the agent the token is bare.
 - A stranger's notice is limited per conversation, never per person: a guest has a new id on every visit.
 - The login, an address and a stack are in no answer and no log line. The login goes to `server` alone; a redirect is an answer.
@@ -36,6 +36,7 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 ## Positions
 
 - One KV value, `offset`, holds the server, the account, the time of the last list and each conversation's position. The subscription port refuses to work beside a key it does not know.
+- The same value holds the refusal that stands for the login (`refused`) and whether the agent's page has an alert that no notice followed (`alert`). It is read before the first request; before the first list there is nothing else in it.
 - A position is the id the server gave last, which can be a system message, never the conversation's last ordinary one.
 - At most `storedAtMost` positions are stored, because past the store's limit for one value every save would fail. One that is left out goes on after a restart from the last list, which loses nothing where all was read by then. So `kept` takes the unread conversations first, then those in use, whose polls run ahead of the list, then the most recently active.
 - The list shows changes by the second, so each look goes back 30 seconds. A conversation that hides its last message is read when its time changes.

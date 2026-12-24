@@ -6,6 +6,7 @@
 // restart, and a call never mixes two of them. Each call has one deadline, its caller's. Every method
 // answers a result, and one boundary turns it into text or JSON: nothing of the login, of an address or
 // of a stack leaves the agent.
+import { createHash } from "node:crypto";
 import { Bus, type Message } from "../../clients/typescript/src/index.js";
 import { loopbackDirect } from "../shared/loopback.ts";
 import { parseEnvFile } from "../shared/envfile.js";
@@ -33,7 +34,7 @@ if (!name) {
 }
 const bus = Bus.connect({ expectName: name });
 const stop = new AbortController();
-const talk = new Talk(stop.signal);
+const talk = new Talk(stop.signal, () => receiver.save());
 
 /** What the agent needs is not there: `unconfigured` when a person has to set it, else the bus failed. */
 class NotReady extends Error {
@@ -62,14 +63,15 @@ function login(config?: Config): Promise<Login> {
 }
 /** Never from the process environment: that is the runner's. */
 async function readLogin(config?: Config): Promise<Login> {
-  let env: Record<string, string>;
-  try { env = parseEnvFile("the bus secret", (await bus.record(name).secret()).reveal()); }
+  let env: Record<string, string>, bytes: Uint8Array;
+  try { env = parseEnvFile("the bus secret", bytes = (await bus.record(name).secret()).reveal()); }
   catch (e) { const f = secretFault(e); throw new NotReady(f.message, f.kind !== "bus"); }
   const user = env.TALK_USER, password = env.TALK_APP_PASSWORD;
   if (!user || !password) throw new NotReady(`${user ? "TALK_APP_PASSWORD" : "TALK_USER"} is not set in the Secret`, true);
   const { server } = config ?? await configuration();
   if (!server) throw new NotReady("server is not set in the Configuration", true);
-  const now = { server, user, password };
+  // The sum that the record shows as secret_sha.
+  const now = { server, user, password, secret_sha: createHash("sha256").update(bytes).digest("hex") };
   return known && sameLogin(known, now) ? known : (known = now);
 }
 
@@ -331,7 +333,7 @@ const receiver = new Receiver({
   happened,
   needed: inUse,
   maxPolls: () => lastConfig?.max_polls ?? defaultPolls,
-  load: () => stored("offset"), save: value => store("offset", value),
+  load: () => stored("offset"), save: value => store("offset", value), login: talk,
 });
 
 await bus.register({ name, kind: "agent", descr: manifest.description }, { createOnly: false });

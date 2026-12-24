@@ -9,6 +9,7 @@ import { FakeTalk, ocs } from "./fake-talk.ts";
 // The whole agent against a real daemon and the fake Nextcloud.
 const password = "app-password-sentinel", self = `#talk/office-${process.pid}@t`;
 let fx: Fixture, fake: FakeTalk, token: string, owner: Bus, alpha: Bus, alphaName: string, agent: Subprocess | undefined, runs = 0;
+let clock: string, ahead: string; // an agent that preloads `clock` is a minute ahead for as long as there is the file `ahead`
 let log = "";
 const everything: string[] = []; // what any caller or chat was told, to look for the login in it
 const until = async (what: string, good: () => boolean | Promise<boolean>, ms = 9000) => {
@@ -23,11 +24,20 @@ function launch(env: Record<string, string> = {}, ...options: string[]): Subproc
   log = join(fx.dir, `talk-${++runs}.log`);
   return spawn(["bun", ...options, "talk.ts"], { cwd: import.meta.dir, env: { ...process.env, AGENT_BUS_ADDR: fx.socket, AGENT_BUS_TOKEN: token, AGENT_BUS_NAME: self, ...env } as Record<string, string>, stdout: Bun.file(log), stderr: Bun.file(log) });
 }
-async function up(...options: string[]): Promise<void> {
+const record = () => fx.call(fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(self)}`);
+async function begin(...options: string[]): Promise<void> {
   agent = launch({}, ...options);
-  await until("the reader", async () => Number((await fx.call(fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(self)}`)).readers) > 0);
-  await until("the first list", async () => (await ask("status")) === "ok");
+  await until("the reader", async () => Number((await record()).readers) > 0);
 }
+async function up(...options: string[]): Promise<void> { await begin(...options); await until("the first list", async () => (await ask("status")) === "ok"); }
+const end = async (how: "SIGTERM" | "SIGKILL" = "SIGTERM"): Promise<void> => { agent!.kill(how); await agent!.exited; };
+/** What the agent has stored under that key, as text. */
+async function kept(key: string): Promise<string> {
+  try { const { value } = await owner.record(self).kv.get("string", key); return typeof value === "string" ? value : new TextDecoder().decode(value as Uint8Array); }
+  catch (e) { if ((e as { status?: number }).status === 404) return "null"; throw e; }
+}
+/** What was written on the agent's own page, the newest first; the bus counts entries with the same text in one. */
+const page = async (level: string): Promise<string[]> => (JSON.parse(await call(JSON.stringify({ method: "read", log: self }), owner, "#bus")).rings?.[level] ?? []).flatMap((e: any) => Array(e.count).fill(e.text));
 async function ask(what: string): Promise<string> {
   const r = await owner.call(self, "", { ask: what, timeout: 5000 } as any);
   return r.kind === "answer" ? r.message.body : r.kind;
@@ -55,6 +65,8 @@ beforeAll(async () => {
   owner = Bus.connect({ addr: fx.socket, token: fx.ownerToken });
   fake = new FakeTalk();
   fake.account("agentbus", "AgentBus", password); fake.account("ann", "Ann Lee"); fake.account("bob", "Bob");
+  clock = join(fx.dir, "clock.ts"); ahead = join(fx.dir, "ahead");
+  await Bun.write(clock, `import { existsSync } from "node:fs"; const now = Date.now; Date.now = () => now() + (existsSync(${JSON.stringify(ahead)}) ? 61_000 : 0);`);
   fake.room("team1234", ["ann", "agentbus", "bob"], 2, "Dev & Ops"); fake.room("dmbob123", ["bob", "agentbus"], 1); fake.room("changes1", ["agentbus"], 4, "Talk updates");
 }, 60_000);
 afterAll(async () => { agent?.kill("SIGKILL"); await agent?.exited; await owner?.close(); await alpha?.close(); fake?.stop(); await fx?.stop(); }, 20_000);
@@ -77,6 +89,48 @@ test("without its set-up it says what is missing and stops as unconfigured, befo
   await secret("X=1\n"); await configure({ server: fake.url }); await ends("TALK_USER is not set in the Secret", 78, { TALK_USER: "agentbus", TALK_APP_PASSWORD: password });
   expect(fake.requests).toEqual([]);
 }, 60_000);
+
+test("a login that never worked is refused twice in all, however often the agent starts, until its Secret or server changes", async () => {
+  const refused = () => fake.requests.length, again = "It is tried once more after a minute", never = "It is not tried again until the Secret or server changes";
+  const says = async (what: string) => { let said = ""; await until(what, async () => (said = await ask("status")).endsWith(what)); return said; };
+  await configure({ server: fake.url }); await secret(`TALK_USER=agentbus\nTALK_APP_PASSWORD=wrong-${password}\n`);
+  await begin("--preload", clock);
+  const once = await says(again);
+  await until("it is stored", async () => JSON.parse(await kept("offset")) !== null);
+  // Killed, and started again within the minute.
+  await end("SIGKILL"); await begin("--preload", clock);
+  expect(await says(again)).toBe(once);
+  expect(refused()).toBe(1);
+  await end("SIGKILL"); await Bun.write(ahead, ""); await begin("--preload", clock);
+  // A minute ahead it sees every call as too late, so what it stores tells when the second refusal is there.
+  await until("the alert is stored", async () => JSON.parse(await kept("offset")).alert === true);
+  await rm(ahead);
+  const twice = await says(never);
+  for (const how of ["SIGTERM", "SIGKILL", "SIGTERM", "SIGKILL", "SIGTERM"] as const) {
+    await end(how); await begin("--preload", clock);
+    expect(await says(never)).toBe(twice);
+    expect(await call("whoami")).toBe(twice.replace("nothing arrives now: ", "error: "));
+  }
+  expect(refused()).toBe(2);
+  // What is stored of it is the sum that the record itself shows, and nothing of the login.
+  const { secret_sha } = await record();
+  expect(secret_sha).toMatch(/^[0-9a-f]{64}$/);
+  expect(JSON.parse(await kept("offset"))).toEqual({ refused: { secret_sha, server: fake.url, at: expect.any(Number), last: true }, alert: true });
+  expect(new Set(await page("alert"))).toEqual(new Set([twice.replace("nothing arrives now: ", "stopped: ")]));
+  // A comment line makes another Secret of it, and so does another server.
+  await secret(`TALK_USER=agentbus\nTALK_APP_PASSWORD=wrong-${password}\n# once more\n`);
+  expect(await call("whoami")).toEndWith(again);
+  expect(refused()).toBe(3);
+  const other = new FakeTalk();
+  try { await configure({ server: other.url }); expect(await call("whoami")).toEndWith(again); expect([other.requests.length, refused()]).toEqual([1, 3]); } finally { other.stop(); }
+  // It is put right while the agent is away: the notice follows the alert, and nothing of the refusal is left.
+  await end();
+  await configure({ server: fake.url }); await secret(good());
+  await up();
+  await until("the notice", async () => (await page("notice")).includes("the server accepts the login again"));
+  await until("all is forgotten", async () => { const s = JSON.parse(await kept("offset")); return s.rooms && !("refused" in s) && !("alert" in s); });
+  await end();
+}, 90_000);
 
 test("a person's Reply reaches the session that posted, and its answer returns as a Reply", async () => {
   await secret(good());
@@ -296,15 +350,14 @@ test("a stop is quick, and the next start goes on: links, subscriptions, tags an
 }, 60_000);
 
 test("a changed login works without a restart; a wrong one is tried twice, and then the agent's page has one alert", async () => {
-  // The clock of this agent is a minute ahead for as long as there is that file.
-  const clock = join(fx.dir, "clock.ts"), ahead = join(fx.dir, "ahead");
-  await Bun.write(clock, `import { existsSync } from "node:fs"; const now = Date.now; Date.now = () => now() + (existsSync(${JSON.stringify(ahead)}) ? 61_000 : 0);`);
-  agent!.kill("SIGTERM"); await agent!.exited;
+  await end();
   await up("--preload", clock);
-  // There is no log before its first entry.
-  const page = async (level: string): Promise<string[]> => (JSON.parse(await call(JSON.stringify({ method: "read", log: self }), owner, "#bus")).rings?.[level] ?? []).map((e: any) => e.text);
-  const alerts = async () => (await page("alert")).filter(text => text.startsWith("stopped: "));
+  const older = (await page("alert")).length, alerts = async () => { const all = await page("alert"); return all.slice(0, all.length - older); };
   const refused = () => fake.requests.filter(r => r.path.endsWith("/user")).length;
+  // Once accepted, the login is not asked about again before each call.
+  const accepted = refused();
+  for (const body of ["channels", "read"]) expect(await call(body)).not.toStartWith("error:");
+  expect(refused()).toBe(accepted);
   await secret(`TALK_USER=agentbus\nTALK_APP_PASSWORD=wrong-${password}\n`);
   fake.requests.length = 0;
   const all = () => Promise.all(["whoami", "read", "post hi", "channels", "users"].map(body => call(body, owner, self, 120_000)));
@@ -313,7 +366,7 @@ test("a changed login works without a restart; a wrong one is tried twice, and t
   await Bun.write(ahead, "");
   const said = await all();
   await rm(ahead);
-  for (const answer of said) expect(answer).toMatch(/^error: the server refused the login \(401\) at [\d-]+ [\d:]+ UTC; check TALK_USER and create a new app password\. It is not tried again until the Secret or server changes, or the agent restarts$/);
+  for (const answer of said) expect(answer).toMatch(/^error: the server refused the login \(401\) at [\d-]+ [\d:]+ UTC; check TALK_USER and create a new app password\. It is not tried again until the Secret or server changes$/);
   // The receiving side leaves the old login too, though the server would still take it. A new subscription
   // makes it look at once.
   expect(JSON.parse(await call(`sub add #team ${alphaName} zebra`)).id).toBeString();
@@ -340,7 +393,7 @@ test("a server on this machine is asked directly, whatever proxy the environment
 
 test("the login is in no answer, no message and no log line", async () => {
   const told = [...everything, ...[...fake.rooms.values()].flatMap(r => r.messages.map(m => String(m.message)))].join("\n");
-  let all = told;
+  let all = told + await kept("offset") + await kept("reply_routes");
   for (let i = 1; i <= runs; i++) all += await Bun.file(join(fx.dir, `talk-${i}.log`)).text();
   for (const part of [password, Buffer.from(`agentbus:${password}`).toString("base64").slice(0, 20), "Basic ", "    at "]) expect(all).not.toContain(part);
 }, 20_000);

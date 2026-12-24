@@ -11,7 +11,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { VERSION } from "../../clients/typescript/src/index.js";
 import { assertTestLoopback } from "../shared/test-network.ts";
 
-export type Login = { server: string; user: string; password: string };
+/** Where to ask and as whom, and the SHA-256 of the whole Secret: by it the agent knows that the Secret changed. */
+export type Login = { server: string; user: string; password: string; secret_sha: string };
 /** An HTTP answer. `data` is Talk's own payload; undefined with a 2xx means it was not Talk's. */
 export type Answer = { status: number; data?: any; given?: string; stamp?: string; retryAfter?: number; maintenance?: boolean };
 export type Request = { method: "GET" | "POST"; path: string; params?: Record<string, string | number>; waitS?: number };
@@ -33,11 +34,17 @@ export class NoAnswer extends Error {
 export class LoginRefused extends Error {
   constructor(readonly at: number, readonly last: boolean) {
     super(`the server refused the login (401) at ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC; ${last
-      ? "check TALK_USER and create a new app password. It is not tried again until the Secret or server changes, or the agent restarts"
+      ? "check TALK_USER and create a new app password. It is not tried again until the Secret or server changes"
       : "check TALK_USER and TALK_APP_PASSWORD in the Secret. It is tried once more after a minute"}`);
     this.name = "LoginRefused";
   }
 }
+/** A refusal as it is stored for the time after a restart: of which Secret and where, with nothing of the login. */
+export type Refusal = { secret_sha: string; server: string; at: number; last: boolean };
+/** … as it is found there; undefined when that is none. */
+export const readRefusal = (x: any): Refusal | undefined =>
+  typeof x?.secret_sha === "string" && typeof x.server === "string" && typeof x.at === "number" && !Number.isNaN(new Date(x.at).getTime()) && typeof x.last === "boolean"
+    ? { secret_sha: x.secret_sha, server: x.server, at: x.at, last: x.last } : undefined;
 /** The agent is stopping. */
 export class Stopped extends Error {
   constructor() { super("stopping"); this.name = "Stopped"; }
@@ -106,16 +113,22 @@ export async function talkCall(login: Login, r: Request, deadline = Date.now() +
 /** The account's own page, which only an accepted login is given. */
 export const signedIn = (a: Answer): boolean => a.status === 200 && typeof a.data?.id === "string" && a.data.id !== "";
 
+type Same = { server: string; secret_sha: string };
+export const sameLogin = (a: Same, b: Same): boolean => a.server === b.server && a.secret_sha === b.secret_sha;
 const secondTryMs = 60_000;
 /** The calls of one agent. Nextcloud counts every refused login against the whole address, and with it against
  *  everybody else behind that address. So one request alone tries a new login, for everybody who waits. A
- *  refused one is tried once more after a minute and then never again; only a changed login is a new one, and
- *  that is another object (./talk.ts login). */
+ *  refused one is tried once more after a minute and then never again, over a restart as well (`refusal`); only
+ *  a changed Secret or server makes a new login, and that is another object (./talk.ts login). */
 export class Talk {
+  /** The refusal that stands for the login tried last. The receiver stores it, and gives it back at the start. */
+  refusal?: Refusal;
   private readonly accepted = new WeakSet<Login>();
   private readonly refused = new WeakMap<Login, LoginRefused>();
   private readonly trying = new WeakMap<Login, Promise<Answer>>();
-  constructor(private readonly stop?: AbortSignal, private readonly againMs = secondTryMs) {}
+  private tried?: Login;
+  /** `changed` is called when there is another `refusal` to store, or none any more. */
+  constructor(private readonly stop?: AbortSignal, private readonly changed: () => void = () => {}, private readonly againMs = secondTryMs) {}
 
   async call(login: Login, r: Request, deadline?: number, signal?: AbortSignal): Promise<Answer> {
     if (!this.accepted.has(login)) {
@@ -128,27 +141,38 @@ export class Talk {
     const a = await talkCall(login, r, deadline, signal);
     if (a.status !== 401) return a;
     // Several requests can be under way when the login ends; the first refusal begins the minute.
-    if (this.accepted.delete(login)) this.refused.set(login, new LoginRefused(Date.now(), false));
+    if (this.accepted.delete(login)) throw this.refuse(login, false);
     throw this.refused.get(login)!;
   }
 
   private async try(login: Login): Promise<Answer> {
+    const { againMs } = this;
+    if (!this.refused.has(login) && this.refusal && sameLogin(this.refusal, login)) this.refused.set(login, new LoginRefused(this.refusal.at, this.refusal.last));
     const before = this.refused.get(login);
-    if (before && (before.last || Date.now() - before.at < this.againMs)) throw before;
+    // The clock can have been set back since a stored refusal.
+    if (before && (before.last || Math.abs(Date.now() - before.at) < againMs)) throw before;
+    this.tried = login;
     let a: Answer;
     try { a = await talkCall(login, { method: "GET", path: mePath }, Date.now() + 30_000, this.stop); }
     // What those who wait wanted to send was not sent.
     catch (e) { throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e; }
-    if (a.status === 401) {
-      const refused = new LoginRefused(Date.now(), before !== undefined);
-      this.refused.set(login, refused);
-      throw refused;
-    }
-    if (signedIn(a)) this.accepted.add(login);
+    if (a.status === 401) throw this.refuse(login, before !== undefined);
+    if (signedIn(a)) { this.accepted.add(login); this.stands(login); }
     return a;
   }
+
+  private refuse(login: Login, last: boolean): LoginRefused {
+    const refused = new LoginRefused(Date.now(), last);
+    this.refused.set(login, refused); this.stands(login, refused);
+    return refused;
+  }
+  /** What stands for a login now. An older one can still be answered after a changed one was tried. */
+  private stands(login: Login, refused?: LoginRefused): void {
+    if (login !== this.tried || (!refused && !this.refusal)) return;
+    this.refusal = refused && { secret_sha: login.secret_sha, server: login.server, at: refused.at, last: refused.last };
+    this.changed();
+  }
 }
-export const sameLogin = (a: Login, b: Login): boolean => a.server === b.server && a.user === b.user && a.password === b.password;
 
 export const noTalk = "Nextcloud Talk is not there for the account; install it on the server, or allow the account to use it";
 /** The same for the list of conversations: only a server or an account without Talk has none. */

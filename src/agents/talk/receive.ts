@@ -6,14 +6,14 @@
 // not the last one, only a 304 says that nothing more is there.
 //
 // A message is handled before its position moves, in order, and by one at a time for each conversation
-// (`inTurn`). Positions are one KV value, saved after each batch. It lives under "offset": the subscriptions
-// refuse to work beside a key they do not know (../shared/subscription-port.ts).
+// (`inTurn`). Positions are one KV value, saved after each batch, and a refused login stands in it as well. It
+// lives under "offset": the subscriptions refuse to work beside a key they do not know (../shared/subscription-port.ts).
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Bus } from "../../clients/typescript/src/index.js";
 import { idOrder, SendUncertain } from "../shared/router.ts";
 import { goesOn, readEvent, type TalkEvent } from "./events.ts";
 import { oneLine, readMessage, type TalkMessage } from "./message.ts";
-import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNoStamp, whyNot, type Answer, type Request } from "./talkapi.ts";
+import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, NoAnswer, readRefusal, roomPath, Stopped, whyNoList, whyNoStamp, whyNot, type Answer, type Refusal, type Request } from "./talkapi.ts";
 
 /** A conversation as the list shows it. `mark` changes when something new was written there. */
 export type Room = { token: string; type: number; title: string; last?: string; activity: number; mark: string };
@@ -23,7 +23,9 @@ export type Me = { server: string; user: string };
 // yet. Without `last` it tells the position. Beside `last`, the last message the list showed, it is for what
 // the list does not show: an edit or a reaction after that message can still be older.
 type Spot = { last?: string; since?: number };
-type Stored = Me & { stamp: string; rooms: Record<string, Spot> };
+// Before the first list there are no positions. refused: what the server said last of the login, when it was a
+// refusal. alert: the agent's page has an alert that no notice has followed yet.
+type Stored = Partial<Me & { stamp: string; rooms: Record<string, Spot> }> & { refused?: Refusal; alert?: true };
 
 export type ReceiverDeps = {
   /** Who the account is, asked of the server again after a changed login. Throws while it is unknown. */
@@ -38,6 +40,8 @@ export type ReceiverDeps = {
   maxPolls: () => number;
   load: () => Promise<string | undefined>;
   save: (value: string) => Promise<void>;
+  /** The refusal of the login that is stored beside the positions, and put back here before the first request. */
+  login: { refusal?: Refusal };
   log: (line: string) => void;
   entry: PageEntry;
   signal: AbortSignal;
@@ -135,9 +139,14 @@ export class Receiver {
     if (raw === undefined) return;
     try {
       const s = JSON.parse(raw) as Stored;
-      if (typeof s.server !== "string" || typeof s.user !== "string" || !/^\d+$/.test(s.stamp) || !s.rooms || typeof s.rooms !== "object") throw Error();
+      this.deps.login.refusal = readRefusal(s.refused);
+      // The page has its alert from before the stop. A refusal that still stands writes another one, and an accepted
+      // login the notice; until one of them comes there is nothing to say.
+      if (s.alert) this.refusal = this.shown = new LoginRefused(0, true);
+      if (s.constructor === Object && Object.keys(s).every(key => key === "refused" || key === "alert")) return;
+      if (typeof s.server !== "string" || typeof s.user !== "string" || !/^\d+$/.test(s.stamp ?? "") || !s.rooms || typeof s.rooms !== "object") throw Error();
       this.me = { server: s.server, user: s.user };
-      this.stamp = s.stamp;
+      this.stamp = s.stamp!;
       for (const [token, spot] of Object.entries(s.rooms)) if (/^\d+$/.test(spot?.last ?? "") || Number.isSafeInteger(spot?.since)) this.spots.set(token, spot);
     } catch {
       this.deps.log("warning: the stored positions are not readable; receiving starts from now");
@@ -198,9 +207,11 @@ export class Receiver {
     const [level, text] = now ? ["alert", `stopped: ${now.message}`] as const : ["notice", "the server accepts the login again"] as const;
     this.telling = true;
     void this.deps.entry(level, text).then(taken => {
+      const before = !this.shown;
       if (!taken && this.untold !== text) this.deps.log(`warning: the bus did not ${taken === false ? "take" : "confirm"} the ${level}: ${text}`);
       this.untold = taken ? undefined : text;
       if (taken) this.shown = now; else if (taken === undefined && now) this.shown = "unsure";
+      if (before !== !this.shown && !this.deps.signal.aborted) this.save();
     }).finally(() => { this.telling = false; });
   }
 
@@ -489,13 +500,14 @@ export class Receiver {
     return rows.slice(0, this.keepAtMost).map(r => r.spot);
   }
 
-  // One write at a time; what changed meanwhile goes into the next one.
-  private save(): void {
+  /** One write at a time; what changed meanwhile goes into the next one. */
+  save(): void {
     this.dirty = true;
     this.saving ??= (async () => {
       for (let attempt = 1; this.dirty; attempt++) {
         this.dirty = false;
-        const value: Stored = { ...this.me!, stamp: this.stamp, rooms: Object.fromEntries(this.kept()) };
+        const { refusal: refused } = this.deps.login, positions = this.me && this.stamp ? { ...this.me, stamp: this.stamp, rooms: Object.fromEntries(this.kept()) } : {};
+        const value: Stored = { ...positions, ...(refused ? { refused } : {}), ...(this.shown ? { alert: true } : {}) };
         try { await this.deps.save(JSON.stringify(value)); this.savedAt = Date.now(); attempt = 0; }
         catch (e) {
           this.dirty = true;

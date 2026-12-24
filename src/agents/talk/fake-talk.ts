@@ -9,6 +9,9 @@ export type Seen = { method: string; path: string; params: Record<string, string
 export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
 type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean; editedBy?: string; unnoticed?: boolean };
 
+let secrets = 0;
+/** The same account after its Secret was changed: another password, or perhaps only a comment line. */
+export const changed = (login: Login, password = login.password): Login => ({ ...login, password, secret_sha: `sum ${++secrets}` });
 export const ocs = (status: number, data: unknown, headers: Record<string, string> = {}): Response =>
   Response.json({ ocs: { meta: { status: status < 400 ? "ok" : "failure", statuscode: status, message: "" }, data } }, { status, headers });
 
@@ -36,7 +39,7 @@ export class FakeTalk {
 
   now(): number { return Math.floor(Date.now() / 1000) + this.ahead; }
   stop(): void { for (const wake of this.waiting) wake(); this.server.stop(true); }
-  account(id: string, name = id, password = `pass-${id}`): Login { this.accounts.set(id, { password, name }); return { server: this.url, user: id, password }; }
+  account(id: string, name = id, password = `pass-${id}`): Login { this.accounts.set(id, { password, name }); return { server: this.url, user: id, password, secret_sha: `sum of ${id}:${password}` }; }
   room(token: string, members: string[], type = 2, name = `Room ${token}`): FakeRoom {
     const room = { token, type, name, members, messages: [], activity: this.now() };
     this.rooms.set(token, room);

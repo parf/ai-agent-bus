@@ -1,7 +1,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { BusError, UncertainOutcome } from "../../clients/typescript/src/index.js";
 import { SendUncertain, type Config } from "../shared/router.ts";
-import { FakeTalk, ocs } from "./fake-talk.ts";
+import { changed, FakeTalk, ocs } from "./fake-talk.ts";
 import { tell } from "./events.ts";
 import type { TalkMessage } from "./message.ts";
 import { pageEntry, Receiver, storedAtMost, undoneAtMost, windowS, type Room, type Timing } from "./receive.ts";
@@ -44,7 +44,7 @@ class Run {
   readonly receiver: Receiver;
   private done?: Promise<void>;
   constructor(readonly fake: FakeTalk, public login: Login, public kept?: string, { againMs, keepAtMost, ...timing }: Partial<Timing & { againMs: number; keepAtMost: number }> = {}) {
-    const talk = new Talk(this.stop.signal, againMs);
+    const talk = new Talk(this.stop.signal, () => this.receiver.save(), againMs);
     this.receiver = new Receiver({
       me: async () => {
         if (this.unknown) throw Error(this.unknown);
@@ -56,7 +56,7 @@ class Run {
       handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); this.got.push(m.text); },
       happened: (e, room) => tell(e, `#${room.token}`, async line => { await this.eventHook?.(line); this.got.push(line); }),
       needed: async () => this.need, maxPolls: () => this.polls,
-      load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
+      login: talk, load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
       log: line => this.lines.push(line), entry: async (level, text) => { await this.entryWaits; if ((this.entryFailsAt ?? level) === level && this.entryFails-- > 0) return this.entryFailure; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
     }, { ...fast, ...timing }, keepAtMost);
   }
@@ -351,7 +351,7 @@ test("a server that fails is asked by one request at a time, and said once", asy
 test("a refused login is tried rarely, and a changed one at the next look", async () => {
   begin();
   fake.room("team1234", ["agentbus", "ann"]);
-  const good = me; me = { ...me, password: "revoked" };
+  const good = me; me = changed(me, "revoked");
   const r = agent(undefined, { againMs: 200 });
   const running = r.start().catch(() => {});
   await until("the refusal", () => r.lines.length > 0);
@@ -361,7 +361,7 @@ test("a refused login is tried rarely, and a changed one at the next look", asyn
   await Bun.sleep(400);
   expect(fake.requests.length).toBe(2);
   const why = /^warning: nothing arrives now: (.*)$/.exec(r.lines[1]!)![1]!;
-  expect(why).toMatch(/It is not tried again until the Secret or server changes, or the agent restarts$/);
+  expect(why).toMatch(/It is not tried again until the Secret or server changes$/);
   expect(r.receiver.status()).toBe(`nothing arrives now: ${why}`);
   // One alert, also when something else is the matter for a while. The bus keeps 200 characters of it.
   r.unknown = "the bus did not answer";
@@ -380,7 +380,7 @@ test("a refused login is tried rarely, and a changed one at the next look", asyn
 
 test("an alert that the bus did not take is written again until it does, and then no more", async () => {
   begin();
-  const good = me; me = { ...me, password: "revoked" };
+  const good = me; me = changed(me, "revoked");
   const r = agent(undefined, { againMs: 200 });
   r.entryFails = 2;
   const running = r.start().catch(() => {});
@@ -395,7 +395,7 @@ test("an alert that the bus did not take is written again until it does, and the
 
 test("the notice comes after the alert, is written again until the bus takes it, and then no more", async () => {
   begin();
-  const good = me; me = { ...me, password: "revoked" };
+  const good = me; me = changed(me, "revoked");
   const r = agent(undefined, { againMs: 200 });
   let taken = () => {};
   r.entryWaits = new Promise<void>(done => { taken = done; });
@@ -416,7 +416,7 @@ test("the notice comes after the alert, is written again until the bus takes it,
   const untaken = "warning: the bus did not take the notice: the server accepts the login again";
   expect(r.lines.slice(2)).toEqual(["receiving goes on", untaken]);
   // The same trouble another time is said again, in the same words.
-  r.login = { ...me };
+  r.login = changed(me);
   await until("the next alert", () => r.entries.length > 2);
   r.entryFails = 1;
   r.login = good;
@@ -426,7 +426,7 @@ test("the notice comes after the alert, is written again until the bus takes it,
 
 test("the notice follows an alert that the bus perhaps took, and not one that it refused", async () => {
   begin();
-  const good = me, bad = { ...me, password: "revoked" };
+  const good = me, bad = changed(me, "revoked");
   for (const [failure, said, told] of [[undefined, "confirm", ["notice: the server accepts the login again"]], [false, "take", []]] as const) {
     me = bad;
     const r = agent(undefined, { againMs: 200 });
@@ -450,6 +450,73 @@ test("the bus took an entry when it answers so, refused it when it answers an er
   expect(await written(() => ({ kind: "answer", message: { body: "error: the log is not yours" } }))).toBe(false);
   expect(await written(() => ({ kind: "timeout" }))).toBeUndefined();
   expect(await written(() => { throw Error("the bus is away"); })).toBeUndefined();
+});
+
+test("a restart neither forgets a refused login nor loses the positions, and the page hears of it until the notice", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const good = me, r = await agent(undefined, { againMs: 100 }).start(), said = fake.say("team1234", "ann", "one");
+  await until("it", () => r.heard.length === 1);
+  r.login = me = changed(good, "revoked");
+  await until("the alert is stored", () => JSON.parse(r.kept!).alert === true);
+  let kept = await r.end();
+  const refused = { secret_sha: me.secret_sha, server: fake.url, at: expect.any(Number), last: true };
+  expect(JSON.parse(kept)).toEqual({ server: fake.url, user: "agentbus", stamp: expect.any(String), rooms: { team1234: { last: String(said.id) } }, refused, alert: true });
+  fake.requests.length = 0;
+  // One agent after another over what the one before it stored; `start` only ends when the login is accepted.
+  const next = (timing = {}) => { const n = agent(kept, timing); void n.start().catch(() => {}); return n; };
+  for (let i = 0; i < 5; i++) {
+    const again = next({ againMs: 100 });
+    await until("the refusal", () => again.entries.length > 0);
+    await Bun.sleep(120);
+    expect([again.entries, again.lines]).toEqual([r.entries, [r.lines.at(-1)!]]);
+    kept = await again.end();
+  }
+  expect(fake.requests).toEqual([]);
+  expect(JSON.parse(kept)).toMatchObject({ rooms: { team1234: { last: String(said.id) } }, refused, alert: true });
+  // The Secret is changed, and wrong again. The first refusal says nothing to the page, nor does a server that fails.
+  me = changed(good, "wrong as well");
+  for (const answer of [() => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }), undefined]) {
+    fake.rules = answer ? [{ path: /./, answer }] : [];
+    const changedOne = next();
+    await until("the trouble", () => changedOne.lines.length > 0);
+    await Bun.sleep(150);
+    expect(changedOne.entries).toEqual([]);
+    kept = await changedOne.end();
+  }
+  expect(JSON.parse(kept)).toMatchObject({ refused: { secret_sha: me.secret_sha, last: false }, alert: true });
+  // Right at last: what was written meanwhile arrives, the notice follows the alert of long ago, and all is forgotten.
+  fake.say("team1234", "ann", "meanwhile");
+  me = changed(good);
+  const back = next();
+  await until("both", () => back.heard.length > 0 && back.entries.length > 0);
+  await until("the save", () => !("alert" in JSON.parse(back.kept!)));
+  expect([back.texts(), back.entries, back.lines]).toEqual([["meanwhile"], ["notice: the server accepts the login again"], []]);
+  expect(Object.keys(JSON.parse(await back.end())).sort()).toEqual(["rooms", "server", "stamp", "user"]);
+});
+
+test("a login that never worked is stored without positions, and that is no fault when it is read again", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const good = me; me = changed(me, "wrong");
+  const r = agent(); void r.start().catch(() => {});
+  await until("the refusal is stored", () => r.kept !== undefined);
+  const kept = await r.end();
+  expect(JSON.parse(kept)).toEqual({ refused: { secret_sha: me.secret_sha, server: fake.url, at: expect.any(Number), last: false } });
+  const again = agent(kept); void again.start().catch(() => {});
+  await until("the refusal", () => again.lines.length > 0);
+  expect([again.lines.length, again.lines[0]]).toEqual([1, r.lines[0]!]);
+  expect(fake.requests.length).toBe(1);
+  await again.end();
+  // It is accepted, and the agent stops before it has read a list.
+  me = changed(good);
+  fake.rules = [{ path: /room$/, answer: () => ocs(500, null) }];
+  const right = agent(kept); void right.start().catch(() => {});
+  await until("it is forgotten", () => right.kept === "{}");
+  await right.end();
+  fake.rules = [];
+  const last = await agent("{}").start();
+  expect([last.lines, last.entries]).toEqual([[], []]);
 });
 
 test("a login that ends while conversations are watched is asked for twice in all", async () => {

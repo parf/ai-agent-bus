@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { FakeTalk, ocs } from "./fake-talk.ts";
-import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, Stopped, Talk, talkCall, whyNoList, whyNot, type Answer, type Login } from "./talkapi.ts";
+import { changed, FakeTalk, ocs } from "./fake-talk.ts";
+import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, readRefusal, Stopped, Talk, talkCall, whyNoList, whyNot, type Answer, type Login, type Refusal } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
 setDefaultTimeout(30_000);
 
@@ -87,22 +87,22 @@ test("a refused login is tried twice in a day whoever calls, and a changed one a
     }
     return tried;
   };
-  expect(await day({ ...login, password: "wrong" })).toEqual([0, 60]);
-  expect(await day({ ...login, password: "wrong as well" })).toEqual([0, 60]);
+  expect(await day(changed(login, "wrong"))).toEqual([0, 60]);
+  expect(await day(changed(login, "wrong as well"))).toEqual([0, 60]);
   expect(paths()).toEqual([`GET ${mePath}`, `GET ${mePath}`]);
   expect(await ends(talk.call(login, post))).toBe(201); // the right one works at once
 });
 
 test("a refusal says when it was, and whether the login is tried again", async () => {
   start();
-  const talk = new Talk(), wrong = { ...login, password: "wrong" }, at = () => new Date(Date.now()).toISOString().slice(0, 16).replace("T", " ");
+  const talk = new Talk(), wrong = changed(login, "wrong"), at = () => new Date(Date.now()).toISOString().slice(0, 16).replace("T", " ");
   const first = at(), once = await refusal(talk.call(wrong, post));
   expect(once.message).toBe(`the server refused the login (401) at ${first} UTC; check TALK_USER and TALK_APP_PASSWORD in the Secret. It is tried once more after a minute`);
   minutes = 5;
   const second = at(), twice = await refusal(talk.call(wrong, post));
   minutes = 700;
   expect((await refusal(talk.call(wrong, me))).message).toBe(twice.message);
-  expect(twice.message).toBe(`the server refused the login (401) at ${second} UTC; check TALK_USER and create a new app password. It is not tried again until the Secret or server changes, or the agent restarts`);
+  expect(twice.message).toBe(`the server refused the login (401) at ${second} UTC; check TALK_USER and create a new app password. It is not tried again until the Secret or server changes`);
 });
 
 test("one request alone tries a new login, and what the server says to it holds for all who wait", async () => {
@@ -110,10 +110,10 @@ test("one request alone tries a new login, and what the server says to it holds 
   const talk = new Talk(), five = (login: Login) => Promise.allSettled(Array.from({ length: 5 }, () => talk.call(login, post)));
   const first = (answer: () => Response) => { fake.requests.length = 0; fake.rules = [{ path: /user$/, times: 1, answer: async () => { await Bun.sleep(30); return answer(); } }]; };
   first(() => ocs(401, []));
-  for (const r of await five({ ...login })) expect((r as PromiseRejectedResult).reason).toBeInstanceOf(LoginRefused);
+  for (const r of await five(changed(login))) expect((r as PromiseRejectedResult).reason).toBeInstanceOf(LoginRefused);
   expect(paths()).toEqual([`GET ${mePath}`]);
   // A server that fails says nothing of the login: nobody's request is sent, and the next call tries again.
-  const same = { ...login };
+  const same = changed(login);
   first(() => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }));
   for (const r of await five(same)) expect((r as PromiseFulfilledResult<any>).value).toMatchObject({ status: 503, maintenance: true });
   expect(paths()).toEqual([`GET ${mePath}`]);
@@ -128,7 +128,7 @@ test("one request alone tries a new login, and what the server says to it holds 
   expect(await ends(talk.call(same, post))).toBe(201);
   // Who the account is takes that one request and no other.
   fake.rules = []; fake.requests.length = 0;
-  expect((await talk.call({ ...login }, me)).data.id).toBe("agentbus");
+  expect((await talk.call(changed(login), me)).data.id).toBe("agentbus");
   expect(fake.requests.length).toBe(1);
   // The connection is cut under that request: nothing of the others' was sent.
   const cutter = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: s => { s.end(); } } });
@@ -172,6 +172,73 @@ test("a login that ends in use is tried once more after a minute; a hiccup of th
   minutes = 2.2; expect(await asks(1)).toBe(true);
   fake.accounts.get("agentbus")!.password = password;
   for (minutes of [3.3, 60, 1500, 100_000]) expect(await asks(0)).toBe(true);
+});
+
+test("a stored refusal holds for the same Secret on the same server, over a restart, and for no other", async () => {
+  start();
+  const wrong = changed(login, "wrong");
+  let stored: string | undefined, changes = 0;
+  // Each is the agent after another restart, with what the one before it stored.
+  const restarted = () => { const talk = new Talk(undefined, () => { changes++; stored = JSON.stringify(talk.refusal); }); talk.refusal = readRefusal(JSON.parse(stored ?? "null")); fake.requests.length = 0; return talk; };
+  const at = Date.now(), first = (await refusal(restarted().call(wrong, post))).message;
+  expect(JSON.parse(stored ?? "null")).toEqual({ secret_sha: wrong.secret_sha, server: fake.url, at: expect.any(Number), last: false });
+  expect(Math.abs(JSON.parse(stored!).at - at)).toBeLessThan(5000);
+  for (const part of ["agentbus", "wrong"]) expect(stored).not.toContain(part);
+  // Within the minute nothing is asked, and the second try is one for good.
+  for (minutes of [0.3, 0.9]) { expect((await refusal(restarted().call({ ...wrong }, post))).message).toBe(first); expect(fake.requests.length).toBe(0); }
+  minutes = 1.1;
+  const last = (await refusal(restarted().call({ ...wrong }, post))).message;
+  expect(paths()).toEqual([`GET ${mePath}`]);
+  expect(last).toContain("It is not tried again until the Secret or server changes");
+  for (minutes of [1.2, 60, 100_000]) for (const r of [post, me]) { expect((await refusal(restarted().call({ ...wrong }, r))).message).toBe(last); expect(fake.requests.length).toBe(0); }
+  expect(changes).toBe(2);
+  // Another Secret, even with the same login in it, or another server is another login; the right one ends it.
+  const before = stored;
+  expect((await refusal(restarted().call(changed(wrong), post))).last).toBe(false);
+  expect(fake.requests.length).toBe(1);
+  stored = before;
+  const other = new FakeTalk();
+  try { expect((await refusal(restarted().call({ ...wrong, server: other.url }, post))).last).toBe(false); expect(other.requests.length).toBe(1); } finally { other.stop(); }
+  stored = before;
+  expect(await ends(restarted().call(login, post))).toBe(201);
+  expect(stored).toBeUndefined();
+  // An accepted login that was not refused before changes nothing of what is stored.
+  changes = 0; expect(await ends(restarted().call(login, post))).toBe(201); expect(changes).toBe(0);
+  // Refused, and then the clock was set back by a day: the second try does not wait for that day.
+  await refusal(restarted().call(wrong, post));
+  minutes -= 60 * 24;
+  expect((await refusal(restarted().call({ ...wrong }, post))).last).toBe(true);
+  expect(fake.requests.length).toBe(1);
+});
+
+test("what is stored is no refusal unless all of it can be read", () => {
+  const good: Refusal = { secret_sha: "ab", server: "https://cloud.example", at: 5, last: true };
+  expect(readRefusal({ ...good, more: 1 })).toEqual(good);
+  for (const bad of [undefined, null, 5, "x", {}, { ...good, secret_sha: 1 }, { ...good, server: undefined }, { ...good, at: "5" }, { ...good, at: 1e300 }, { ...good, last: "yes" }]) expect(readRefusal(bad)).toBeUndefined();
+});
+
+test("the refusal that is stored is of the login tried last, whatever an older one is told later", async () => {
+  start();
+  const talk = new Talk(), old = login, wrong = changed(login, "wrong");
+  expect(await ends(talk.call(old, post))).toBe(201);
+  const held: (() => void)[] = [], slowly = (path: RegExp, answer: () => Response) => { fake.rules.push({ path, times: 1, answer: () => new Promise(done => held.push(() => done(answer()))) }); };
+  slowly(/room$/, () => ocs(401, []));
+  const late = refusal(talk.call(old, { method: "GET", path: "/ocs/v2.php/apps/spreed/api/v4/room" }));
+  while (held.length < 1) await Bun.sleep(1);
+  await refusal(talk.call(wrong, post));
+  held[0]!(); expect((await late).last).toBe(false);
+  expect(talk.refusal).toMatchObject({ secret_sha: wrong.secret_sha, last: false });
+  const asked = fake.requests.length; // the older one has its own minute, though nothing of it is stored
+  expect((await refusal(talk.call(old, post))).last).toBe(false);
+  expect(fake.requests.length).toBe(asked);
+  // Nor does it end when the older one is accepted once more.
+  slowly(/user$/, () => ocs(200, { id: "agentbus" }));
+  const older = changed(login), again = talk.call(older, me);
+  while (held.length < 2) await Bun.sleep(1);
+  minutes = 1.1;
+  expect((await refusal(talk.call(wrong, post))).last).toBe(true);
+  held[1]!(); expect((await again).status).toBe(200);
+  expect(talk.refusal).toMatchObject({ secret_sha: wrong.secret_sha, last: true });
 });
 
 test("no answer is told apart from a refusal, with whether the request may have arrived", async () => {
