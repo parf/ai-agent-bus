@@ -487,6 +487,11 @@
    "title": "kept"
   },
   {
+   "what": "a value of another field",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"type\":\"user\",\"tag\":\"custom-title\",\"customTitle\":\"no\"}\n",
+   "title": "kept"
+  },
+  {
    "what": "an array",
    "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n[\"custom-title\"]\n",
    "title": "kept"
@@ -843,11 +848,13 @@
      "claude": [
       "--session-id",
       "<new>",
-      "--",
       "--settings",
       "<settings>",
       "--permission-mode",
-      "auto"
+      "auto",
+      "--",
+      "--permission-mode",
+      "plan"
      ],
      "home": ""
     },
@@ -881,13 +888,234 @@
      "claude": [
       "--session-id",
       "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
       "--",
+      "--fresh",
+      "--take-over",
       "--tag",
-      "a",
+      "a"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--",
+     "args": [
+      "--"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--"
+     ],
+     "home": ""
+    },
+    {
+     "what": "x -- y -- z",
+     "args": [
+      "x",
+      "--",
+      "y",
+      "--",
+      "z"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "y",
+      "--",
+      "z"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh -- --fresh",
+     "args": [
+      "--fresh",
+      "--",
+      "--fresh"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--fresh"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--verbose -- -c",
+     "args": [
+      "--verbose",
+      "--",
+      "-c"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--verbose",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "-c"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --resume x",
+     "args": [
+      "--",
+      "--resume",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--resume",
+      "x"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --session-id x",
+     "args": [
+      "--",
+      "--session-id",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--session-id",
+      "x"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --bg",
+     "args": [
+      "--",
+      "--bg"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--bg"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --dangerously-load-development-channels",
+     "args": [
+      "--",
+      "--dangerously-load-development-channels"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--dangerously-load-development-channels"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --permission-mode=plan --enable-auto-mode",
+     "args": [
+      "--",
+      "--permission-mode=plan",
+      "--enable-auto-mode"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--permission-mode=plan",
+      "--enable-auto-mode"
+     ],
+     "home": ""
+    },
+    {
+     "what": "mcp list",
+     "args": [
+      "mcp",
+      "list"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "mcp",
+      "list",
       "--settings",
       "<settings>",
       "--permission-mode",
       "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "mcp add x -- npx foo",
+     "args": [
+      "mcp",
+      "add",
+      "x",
+      "--",
+      "npx",
+      "foo"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "mcp",
+      "add",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "npx",
+      "foo"
      ],
      "home": ""
     },
@@ -1384,6 +1612,65 @@
       "auto"
      ],
      "home": ""
+    },
+    {
+     "what": "-- -c",
+     "args": [
+      "--",
+      "-c"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "-c"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume one -- --resume twin",
+     "args": [
+      "--resume",
+      "one",
+      "--",
+      "--resume",
+      "twin"
+     ],
+     "claude": [
+      "--resume",
+      "one",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--resume",
+      "twin"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c -- --continue",
+     "args": [
+      "-c",
+      "--",
+      "--continue"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto",
+      "--",
+      "--continue"
+     ],
+     "home": ""
     }
    ]
   },
@@ -1794,13 +2081,33 @@
    "claude": [
     "--session-id",
     "<new>",
-    "--",
     "--settings",
     "<settings>",
     "--permission-mode",
-    "auto"
+    "auto",
+    "--",
+    "-2"
    ],
-   "home": "~/.claude2"
+   "home": ""
+  },
+  {
+   "what": "-3 -- -2 beside the default home",
+   "args": [
+    "-3",
+    "--",
+    "-2"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto",
+    "--",
+    "-2"
+   ],
+   "home": "~/.claude3"
   },
   {
    "what": "-n -2 beside the default home",

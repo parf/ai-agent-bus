@@ -8,6 +8,7 @@ package launcher
 import (
 	"errors"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,7 +18,8 @@ import (
 
 // Options are the launcher's own flags. Claude never sees them.
 type Options struct {
-	Args        []string      // everything else, in order
+	Args        []string      // everything else before "--", in order
+	Prompt      []string      // from the first "--" on, as it was given; no flag is read there
 	Tags        []string      // with TagsSet, the tags to set; none clears them
 	TagsSet     bool          // --tag was given; without it a record keeps its tags
 	Description *string       // nil without --descr
@@ -26,10 +28,13 @@ type Options struct {
 	Fresh       bool
 }
 
-// ParseOptions takes the launcher's own flags out of args. --tag, --descr and
-// --restart end at "--"; --take-over and --fresh count behind it too.
+// ParseOptions takes the launcher's own flags out of args, and the prompt
+// behind "--" before it looks for any.
 func ParseOptions(args []string) (Options, error) {
 	var o Options
+	if i := slices.Index(args, "--"); i >= 0 {
+		args, o.Prompt = args[:i], args[i:]
+	}
 	var err error
 	if args, err = o.tags(args); err != nil {
 		return Options{}, err
@@ -54,15 +59,11 @@ func ParseOptions(args []string) (Options, error) {
 	return o, nil
 }
 
-// each hands every use of flag before "--" to use, and returns the other
-// arguments. Without "=" the value is the next argument when next says so; ok
+// each hands every use of flag to use, and returns the other arguments. Without "=" the value is the next argument when next says so; ok
 // is false when that is missing or a long option.
 func each(args []string, flag string, next bool, use func(value string, ok bool) error) ([]string, error) {
 	rest := []string{}
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--" {
-			return append(rest, args[i:]...), nil
-		}
 		value, ok := strings.CutPrefix(args[i], flag+"=")
 		if !ok && args[i] != flag {
 			rest = append(rest, args[i])

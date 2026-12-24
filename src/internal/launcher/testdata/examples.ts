@@ -52,6 +52,7 @@ const contents: [string, string][] = [
   ["not a string", title("kept") + title(7) + title(null)], ["another type", title("kept") + title("no", { type: "custom-title-x" })],
   ["broken", title("kept") + '{"type":"custom-title","customTitle":"no"\n'], ["another case", title("kept") + '{"Type":"custom-title","CustomTitle":"no"}\n'],
   ["named in text", title("kept") + JSON.stringify({ type: "user", text: '"custom-title"', customTitle: "no" }) + "\n"],
+  ["a value of another field", title("kept") + JSON.stringify({ type: "user", tag: "custom-title", customTitle: "no" }) + "\n"],
   ["an array", title("kept") + '["custom-title"]\n'], ["CRLF", title("windows").replace("\n", "\r\n")], ["empty", title("kept") + title("")],
 ];
 const folders = [];
@@ -96,6 +97,9 @@ const rooms: Room[] = [
     plain([]), plain(["-c"]), plain(["--fresh", "say hi"]), plain(["--resume", "x"]), plain(["--session-id", D]), plain(["--session-id", D.toUpperCase()]), plain([`--session-id=${D}`]),
     plain(["--session-id", "x"]), plain(["--session-id"]), plain(["--session-id="]), plain(["--session-id", "--verbose"]),
     ...["--permission-mode plan x", "--permission-mode=plan x", "--enable-auto-mode x", "--permission-mode", "-- --permission-mode plan", "--fresh --take-over x", "-- --fresh --take-over --tag a",
+      "--", "x -- y -- z", "--fresh -- --fresh", "--verbose -- -c", "-- --resume x", "-- --session-id x", "-- --bg", "-- --dangerously-load-development-channels", "-- --permission-mode=plan --enable-auto-mode",
+      // Claude's own commands: today they get the options of a session too.
+      "mcp list", "mcp add x -- npx foo",
       "--tag a --descr b --restart=5 x", "-n mine", "--name=mine x", "--model opus --verbose"].map(line => plain(line.split(" "))),
     ...["--fork-session", "--from-pr", "--from-pr=7", "--cloud", "--remote-control", "--background", "--bg", "--dangerously-load-development-channels", "--dangerously-load-development-channels=x"].map(a => plain([a])),
     ...["-r", "--resume", "-c", "--continue", "--session-id", "--resume=x"].map(a => plain(["--fresh", a])),
@@ -105,6 +109,7 @@ const rooms: Room[] = [
     plain([]), plain(["x"]), plain(["-c", "x"]), plain(["--continue"]), plain(["--continue=x"]), plain([], "#claude/new"), plain(["--fresh"]), plain(["--fresh"], "#claude/new"),
     plain(["--resume", A]), plain(["-r", "one", "x"]), plain(["--resume=one"]), plain(["--resume", "twin"]), plain(["--resume", "nobody"]), plain(["--resume", A.toUpperCase()]),
     plain(["-r"]), plain(["--resume", "--verbose"]), plain(["--resume="]), plain(["-c", "--resume", A]), plain(["--session-id", D]), plain(["--session-id", A]),
+    plain(["--", "-c"]), plain(["--resume", "one", "--", "--resume", "twin"]), plain(["-c", "--", "--continue"]),
   ] },
   { what: "bound sessions", transcripts: [{ id: A, at: 1000, bound: bound("#claude/a") }, { id: B, at: 4000, bound: bound("#claude/b.2", "#claude/b") }, { id: C, at: 3000 }, { id: D, at: 2000, bound: bound("#claude/a") }], starts: [
     plain([], "#claude/a"), plain([], "#claude/b"), plain([], "#claude/b.2"), plain([], "#claude/new"), plain(["-c"], "#claude/a"), plain(["--fresh"], "#claude/a"),
@@ -114,7 +119,7 @@ const rooms: Room[] = [
 const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
 // Each account flag beside the home it finds.
 const accounts: Start[] = [["", "-2"], ["", "-5"], ["", ""], ["/set", "-3"], ["/set//", "-4"], ["/set", ""], ["/.claude4", ""], ["/.claude4/", ""], ["/.claude4", "-2"], ["/.claude7", ""], ["", "-2 -2 x"],
-  ["", "-2 -3"], ["", "-1"], ["", "-6"], ["", "-- -2"], ["", "-n -2"]].map(([config, line]) => ({ what: `${line || "no flag"} beside ${config || "the default home"}`, args: line ? line!.split(" ") : [], ...(config ? { config } : {}) }));
+  ["", "-2 -3"], ["", "-1"], ["", "-6"], ["", "-- -2"], ["", "-3 -- -2"], ["", "-n -2"]].map(([config, line]) => ({ what: `${line || "no flag"} beside ${config || "the default home"}`, args: line ? line!.split(" ") : [], ...(config ? { config } : {}) }));
 
 const fake = join(dir, "claude");
 writeFileSync(fake, `#!${process.execPath}

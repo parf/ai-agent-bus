@@ -117,8 +117,8 @@ func TestTheLaunchersOwnFlags(t *testing.T) {
 	e := load(t)
 	for _, c := range e.Flags {
 		o, err := ParseOptions(c.Given)
-		if err == nil && !slices.Equal(o.Args, c.Args) {
-			t.Errorf("%q: %q goes on, want %q", c.Given, o.Args, c.Args)
+		if err == nil && !slices.Equal(o.all(), c.Args) {
+			t.Errorf("%q: %q goes on, want %q", c.Given, o.all(), c.Args)
 		}
 		// The CLI's words for a tag nobody may set, not the TypeScript face's.
 		if want := strings.Replace(c.Error, "not a writable tag", "not a record tag", 1); said(err) != want {
@@ -129,19 +129,23 @@ func TestTheLaunchersOwnFlags(t *testing.T) {
 		}
 	}
 	for _, c := range e.Descriptions {
-		if o, err := ParseOptions(c.Given); said(err) != c.Error || !reflect.DeepEqual(o.Description, c.Description) || !slices.Equal(o.Args, c.Args) {
+		if o, err := ParseOptions(c.Given); said(err) != c.Error || !reflect.DeepEqual(o.Description, c.Description) || !slices.Equal(o.all(), c.Args) {
 			t.Errorf("%q: %v, error %q; want %v, %q", c.Given, o.Description, said(err), c.Description, c.Error)
 		}
 	}
 	for _, c := range e.Restarts {
-		if o, err := ParseOptions(c.Given); said(err) != c.Error || o.Restart != time.Duration(c.Delay)*time.Millisecond || !slices.Equal(o.Args, c.Args) {
+		if o, err := ParseOptions(c.Given); said(err) != c.Error || o.Restart != time.Duration(c.Delay)*time.Millisecond || !slices.Equal(o.all(), c.Args) {
 			t.Errorf("%q: %v, error %q; want %d ms, %q", c.Given, o.Restart, said(err), c.Delay, c.Error)
 		}
 	}
-	if o, err := ParseOptions([]string{"--", "--take-over"}); err != nil || !o.TakeOver || o.Fresh {
-		t.Errorf("--take-over behind --: %+v, %v", o, err)
+	o, err := ParseOptions([]string{"--fresh", "x", "--", "--take-over", "--", "-2"})
+	if err != nil || !o.Fresh || o.TakeOver || !slices.Equal(o.Args, []string{"x"}) || !slices.Equal(o.Prompt, []string{"--", "--take-over", "--", "-2"}) {
+		t.Errorf("a prompt with flags in it: %+v, %v", o, err)
 	}
 }
+
+// all is what the TypeScript functions return: they leave the prompt in place.
+func (o Options) all() []string { return slices.Concat(o.Args, o.Prompt) }
 
 func TestTheAccountFollowsTheConfigurationHome(t *testing.T) {
 	for _, c := range load(t).Numbers {
@@ -261,7 +265,7 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if err != nil {
 		return nil, "", err
 	}
-	s, err := NewStart(append(rest, "--settings", "<settings>"), o.Fresh)
+	s, err := NewStart(append(rest, "--settings", "<settings>"), o.Prompt, o.Fresh)
 	if err != nil {
 		return nil, "", err
 	}
@@ -333,7 +337,7 @@ func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
 }
 
 func TestATranscriptRemovedSinceTheListingStartsAnew(t *testing.T) {
-	s, err := NewStart(nil, false)
+	s, err := NewStart(nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +358,7 @@ func TestABrokenBindingStopsOnlyAStartThatNeedsIt(t *testing.T) {
 	}
 	write(t, b.file("two"), "{")
 	sessions := []Session{{ID: "one"}, {ID: "two"}}
-	s, _ := NewStart(nil, false)
+	s, _ := NewStart(nil, nil, false)
 	if got, err := s.Candidates(sessions, b, ""); err != nil || len(got) != 1 || got[0].ID != "one" {
 		t.Errorf("without a name: %v, %v", got, err)
 	}

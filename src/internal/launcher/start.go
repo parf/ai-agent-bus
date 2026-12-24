@@ -10,6 +10,7 @@ import (
 // Start is which session a command line asks for.
 type Start struct {
 	args     []string
+	prompt   []string // from "--" on
 	fresh    bool
 	resume   string // --resume's ID or title
 	newID    string // --session-id's
@@ -25,9 +26,10 @@ var (
 )
 
 // NewStart reads args, Claude's own by now, and refuses what cannot be bound to
-// one session before anything is locked, asked or written.
-func NewStart(args []string, fresh bool) (Start, error) {
-	s := Start{args: args, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...)}
+// one session before anything is locked, asked or written. It reads nothing in
+// prompt, which starts with "--" and goes to Claude as it is.
+func NewStart(args, prompt []string, fresh bool) (Start, error) {
+	s := Start{args: args, prompt: prompt, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...)}
 	switch {
 	case fresh && (s.resuming || has(args, continueFlags...) || has(args, "--session-id")):
 		return Start{}, errors.New("--fresh starts a new session; it cannot be combined with a resume selector")
@@ -88,7 +90,8 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 }
 
 // Args are Claude's arguments for the session this start took. The mode is
-// always auto, whatever the person asked for.
+// always auto, whatever the person asked for. The prompt is last: Claude reads
+// no option behind "--".
 func (s Start) Args(session Session) []string {
 	args := s.args
 	if s.newID == "" && (!s.resuming || has(args, continueFlags...)) {
@@ -104,7 +107,7 @@ func (s Start) Args(session Session) []string {
 			out = append(out, args[i])
 		}
 	}
-	return append(out, "--permission-mode", "auto")
+	return append(append(out, "--permission-mode", "auto"), s.prompt...)
 }
 
 // option is the value of the first of names that has one. A next argument that
