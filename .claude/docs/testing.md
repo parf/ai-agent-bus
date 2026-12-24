@@ -118,7 +118,7 @@ A check that goes green only on the gate's rerun is quarantined in the `quaranti
 
 - Claude workers run `smoke.sh` from their session shell as-is, keeping `AGENT_BUS_SESSION_FILE`: it checks their identity before clearing the session itself.
 - Codex and OpenCode shells have their session's identity too: a lock taken through MCP is the shell's as well. Check `agent-bus status` first: a session started by an older launcher acts there as the account's User, and its worker does all bus work through MCP until it is started again. Hand-run focused test commands keep `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN`.
-- QA roles run on OpenCode, so they run no smoke that needs the lock. The author or a Claude role runs it and hands them the log.
+- QA roles use the bus only through their tools and run no smoke that needs the lock. The author or a Claude role runs it and hands them the log.
 
 ## The gate lock
 

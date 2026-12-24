@@ -127,6 +127,10 @@ func issue(args []string) error {
 		if err == nil && rotate {
 			tok, err = askAs(name, true, tok)
 		}
+		// Asked by the key's name, not the caller's: no hint about the caller's rights belongs to it.
+		if err != nil {
+			err = errors.New(err.Error())
+		}
 	}
 	if err != nil {
 		return err

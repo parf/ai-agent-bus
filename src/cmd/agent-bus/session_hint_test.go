@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,8 +14,13 @@ import (
 const askedAsSession = "This shell acts as its session, #codex/s@h. Only if your User wants this done as themselves: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
 
 // refusingBus answers /identity and /status, and every other call with code
-// and text.
+// and text, as a refusal for lack of rights.
 func refusingBus(t *testing.T, code int, text string) string {
+	t.Helper()
+	return refusingBusOf(t, code, "acl", text)
+}
+
+func refusingBusOf(t *testing.T, code int, kind, text string) string {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -25,7 +31,7 @@ func refusingBus(t *testing.T, code int, text string) string {
 			io.WriteString(w, `{"you":"#codex/s@h"}`)
 		default:
 			w.WriteHeader(code)
-			io.WriteString(w, `{"error":"`+text+`","kind":"some"}`)
+			io.WriteString(w, `{"error":"`+text+`","kind":"`+kind+`"}`)
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -91,6 +97,17 @@ func TestOtherFailuresDoNotNameTheSession(t *testing.T) {
 			}
 		}
 	}
+	// The daemon says 403 for these too, and another name does not help there.
+	for _, kind := range []string{"enrolment", "suspended", ""} {
+		bus := refusingBusOf(t, http.StatusForbidden, kind, "the bus says no")
+		file := writeSession(t, map[string]string{"AGENT_BUS_ADDR": bus, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#codex/s@h"})
+		for _, line := range []string{"register #x@h", "token #x@h", "call #x@h hi", "bigfile get #x@h some"} {
+			out, err := cliRun(t, map[string]string{"AGENT_BUS_SESSION_FILE": file, "AGENT_BUS_ADDR": bus}, strings.Split(line, " ")...)
+			if err == nil || !strings.Contains(out, "the bus says no") || strings.Contains(out, "This shell acts as") {
+				t.Errorf("kind %q, %s: %v\n%s", kind, line, err, out)
+			}
+		}
+	}
 	bus := refusingBus(t, http.StatusForbidden, "the bus says no")
 	out, err := cliRun(t, map[string]string{"AGENT_BUS_ADDR": bus, "AGENT_BUS_TOKEN": "own-token"}, "register", "#x@h")
 	if err == nil || strings.Contains(out, "This shell acts as") {
@@ -136,5 +153,57 @@ func TestARunnerNoLongerActsAsTheSession(t *testing.T) {
 	useToken("agent-token")
 	if sessionName != "" {
 		t.Errorf("still %s", sessionName)
+	}
+}
+
+// The other kind for a lack of rights.
+func TestARefusalForLackOfAuthorityNamesTheSession(t *testing.T) {
+	bus := refusingBusOf(t, http.StatusForbidden, "authority", "the bus says no")
+	file := writeSession(t, map[string]string{"AGENT_BUS_ADDR": bus, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#codex/s@h"})
+	out, err := cliRun(t, map[string]string{"AGENT_BUS_SESSION_FILE": file, "AGENT_BUS_ADDR": bus}, "register", "#x@h")
+	if err == nil || !strings.HasSuffix(out, "\n"+askedAsSession+"\n") {
+		t.Errorf("want the hint, got %v:\n%s", err, out)
+	}
+}
+
+// A key proves another name than the session's, and what is refused then was
+// asked by that one.
+func TestATokenAskedByKeyIsNotTheSessions(t *testing.T) {
+	bus := refusingBus(t, http.StatusForbidden, "the bus says no")
+	file := writeSession(t, map[string]string{"AGENT_BUS_ADDR": bus, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#codex/s@h"})
+	out, err := cliRun(t, map[string]string{"AGENT_BUS_SESSION_FILE": file, "AGENT_BUS_ADDR": bus}, "token", "alice@h", "--key=some", "--rotate")
+	if err == nil || !strings.Contains(out, "the bus says no") || strings.Contains(out, "This shell acts as") {
+		t.Errorf("%v:\n%s", err, out)
+	}
+}
+
+// What fails after a good answer is not the refusal before it.
+func TestAnEarlierRefusalSaysNothingOfALaterFailure(t *testing.T) {
+	code, body := http.StatusForbidden, `{"error":"the bus says no","kind":"acl"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/identity" {
+			io.WriteString(w, `{"protocol":1,"protocol_min":1}`)
+			return
+		}
+		w.WriteHeader(code)
+		io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("AGENT_BUS_ADDR", server.URL)
+	t.Setenv("AGENT_BUS_TOKEN", "session-token")
+	sessionName = "#codex/s@h"
+	defer func() { sessionName = ""; answered.Store(nil) }()
+	local := errors.New("no such file")
+	if hint := sessionHint("ls", local); hint != "" {
+		t.Errorf("nothing was asked yet: %s", hint)
+	}
+	for _, want := range []bool{true, false} {
+		if _, got, err := call("GET", "/ls", nil, nil); err != nil || got != code {
+			t.Fatalf("%d %v", got, err)
+		}
+		if hint := sessionHint("ls", local); (hint != "") != want {
+			t.Errorf("after %d: %q", code, hint)
+		}
+		code, body = http.StatusOK, `{}`
 	}
 }

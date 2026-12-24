@@ -122,7 +122,7 @@ func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, re
 	if !errors.As(err, &refused) {
 		return nil, err
 	}
-	answered.Store(int64(refused.Status))
+	heard(refused.Status, refused.Body)
 	// Here a refusal is shown as the daemon wrote it.
 	var unanswered busclient.Unanswered
 	if errors.As(err, &unanswered) {

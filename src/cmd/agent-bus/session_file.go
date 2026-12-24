@@ -78,8 +78,19 @@ func loadSessionFile() error {
 // as somebody else.
 var sessionName string
 
-// answered is the status of the daemon's last answer.
-var answered atomic.Int64
+// answered is the daemon's last answer, a good one too: an older refusal says
+// nothing of what failed after it.
+var answered atomic.Pointer[busclient.Refusal]
+
+func heard(code int, body string) { answered.Store(&busclient.Refusal{Status: code, Body: body}) }
+
+// lacksRights says whether a refusal is about what the caller may do. The
+// daemon answers 403 for a suspended caller and a failed enrolment too, and
+// there another name does not help.
+func lacksRights(r *busclient.Refusal) bool {
+	var said struct{ Kind string }
+	return r.Status == http.StatusForbidden && json.Unmarshal([]byte(r.Body), &said) == nil && (said.Kind == "acl" || said.Kind == "authority")
+}
 
 // hidesNoRights are the verbs that answer "no such name" for a record that is
 // there and that the caller may not see.
@@ -92,15 +103,15 @@ func sessionHint(verb string, err error) string {
 	if sessionName == "" {
 		return ""
 	}
-	code := answered.Load()
-	var refused *busclient.Refusal
-	if errors.As(err, &refused) {
-		code = int64(refused.Status)
+	refused := answered.Load()
+	errors.As(err, &refused)
+	if refused == nil {
+		return ""
 	}
 	why := ""
 	switch {
-	case code == http.StatusForbidden:
-	case code == http.StatusNotFound && slices.Contains(hidesNoRights, verb) && strings.Contains(err.Error(), "no such name"):
+	case lacksRights(refused):
+	case refused.Status == http.StatusNotFound && slices.Contains(hidesNoRights, verb) && strings.Contains(err.Error(), "no such name"):
 		why = ": the name may not exist, or this session may not see it"
 	default:
 		return ""

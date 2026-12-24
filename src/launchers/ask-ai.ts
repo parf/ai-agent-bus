@@ -484,8 +484,8 @@ export function codexFaceArgs(askAI: boolean, faceCommand: string[], envFile: st
 /**
  * What the server of a Codex or OpenCode session holds for the commands run in it: `agent-bus` there has the name
  * of the session's bus tools (docs/06-launchers.md#the-sessions-shell-after-a-rename). The CLI compares the file's
- * bus with the environment's, so the address goes along. No token does. An Ask AI session acts as the person and
- * gets neither.
+ * bus with the environment's, so the address goes along. No token does. An Ask AI session acts as the person: it
+ * gets nothing from here, and in a user install its address from askAIUserInstallBus.
  */
 export function shellIdentity(askAI: boolean, envFile: string, address: string | undefined): Record<string, string> {
   return askAI ? {} : { AGENT_BUS_SESSION_FILE: envFile, ...(address ? { AGENT_BUS_ADDR: address } : {}) };
