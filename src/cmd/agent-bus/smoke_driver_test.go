@@ -49,7 +49,7 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 	driver = strings.Replace(driver, `bash ./build.sh "$B/bin" || exit 1`, `mkdir -p "$B/bin"`, 1)
 	// The shard publishes its pid with a rename: the poll below must never read
 	// the file between the shell's truncate and its write.
-	driver = strings.Replace(driver, `if [ -z "$SHARD" ]; then`, `if [ -n "$SHARD" ]; then sleep `+strconv.FormatFloat(startDelay.Seconds(), 'f', 3, 64)+`; echo "$$" >"$PROBE_PID.new"; mv "$PROBE_PID.new" "$PROBE_PID"; exec sleep 30; fi`+"\n"+`if [ -z "$SHARD" ]; then`, 1)
+	driver = strings.Replace(driver, `if [ -z "$SHARD" ]; then`, `if [ -n "$SHARD" ]; then sleep `+strconv.FormatFloat(startDelay.Seconds(), 'f', 3, 64)+`; echo "$$" >"$SMOKE_PROBE_PID.new"; mv "$SMOKE_PROBE_PID.new" "$SMOKE_PROBE_PID"; exec sleep 30; fi`+"\n"+`if [ -z "$SHARD" ]; then`, 1)
 	dir := t.TempDir()
 	script, pidfile := filepath.Join(dir, "driver.sh"), filepath.Join(dir, "child.pid")
 	// The driver sources these beside itself.
@@ -85,7 +85,7 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 	}
 	lockCalls := filepath.Join(dir, "lock.calls")
 	stub := `#!/bin/bash
-printf '%s\n' "$1" >>"$PROBE_LOCK_CALLS"
+printf '%s\n' "$1" >>"$SMOKE_PROBE_LOCK_CALLS"
 case "$1" in
  status) printf '%s\n' '{"you":"fixture@j73"}' ;;
  holders) printf '%s\n' 'smoke-gate slow fixture@j73' ;;
@@ -104,7 +104,7 @@ esac
 		}
 		cmd.Env = append(cmd.Env, entry)
 	}
-	cmd.Env = append(cmd.Env, "PATH="+stubDir+string(os.PathListSeparator)+os.Getenv("PATH"), "PROBE_LOCK_CALLS="+lockCalls, "PROBE_PID="+pidfile, "SMOKE_CPU_PERCENT=0", "TMPDIR="+dir, "SMOKE_PORT_LOCKS="+filepath.Join(dir, "ports"))
+	cmd.Env = append(cmd.Env, "PATH="+stubDir+string(os.PathListSeparator)+os.Getenv("PATH"), "SMOKE_PROBE_LOCK_CALLS="+lockCalls, "SMOKE_PROBE_PID="+pidfile, "SMOKE_CPU_PERCENT=0", "TMPDIR="+dir, "SMOKE_PORT_LOCKS="+filepath.Join(dir, "ports"))
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {

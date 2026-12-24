@@ -236,6 +236,10 @@ dropped=(CLAUDE_CONFIG_DIR CLAUDECODE CLAUDE_CODE_MESSAGING_TOKEN AGENT_BUS_TOKE
 kept=(GOPATH LC_PLANTED SMOKE_PLANTED TZ)
 planted "${dropped[@]}" "${kept[@]}"
 [ "$seen" = "${kept[*]}" ] || { echo "a check got [$seen] of the caller's variables, want [${kept[*]}]"; exit 1; }
+for name in MUTANT AB_GO_CLIENT_PATH AB_FACE_PROGRAM; do
+  rc=0; output=$(env "$name=planted" SMOKE_PROBE_HOLDER='' bash "$d/src/smoke.sh" --fast 2>&1) || rc=$?
+  [ "$rc" = 2 ] && [[ $output == "smoke: $name does not reach a check"* ]] || { echo "$name, which chooses the code under test, was not refused: rc $rc: $output"; exit 1; }
+done
 # The caller's git settings are gone before the selection asks git what changed.
 cp "$d/src/smoke-select.py" "$d/select"
 echo 'import os; print("SELECTION SEES", os.environ.get("GIT_DIR"))' >>"$d/src/smoke-select.py"

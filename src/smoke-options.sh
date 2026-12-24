@@ -23,6 +23,9 @@ os.execve(sys.argv[1], sys.argv[1:], {n: v for n, v in os.environ.items() if re.
       CARGO_HOME|CARGO_TARGET_DIR|CARGO_BUILD_JOBS|RUSTUP_HOME) ;;
       SMOKE_*|MODE|TARGETS|PORT|AB_RELEASE|BUILD_STARTED|BUILD_FINISHED) ;;   # smoke's own, and what a driver tells its shards
       AGENT_BUS_*) ;;
+      # These choose the code a check tests. Dropped without a word, the run would go green on the other code.
+      MUTANT|AB_*_CLIENT_PATH|AB_FACE_PROGRAM)
+        echo "smoke: $1 does not reach a check from here; run the check's own script directly with it, or unset it" >&2; exit 2 ;;
       *) unset "$1" 2>/dev/null || export -n "$1" ;;                       # a readonly one can only be kept from the checks
     esac
     shift
