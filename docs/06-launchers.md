@@ -333,8 +333,10 @@ The internal control listener binds loopback and requires a random credential.
 
 ### The session's shell after a rename
 
-In a session of `ab-claude` or `ab-agy`, `agent-bus` in the session's shell acts as the session's current name.
-In a session of `ab-codex` or `ab-opencode` it does not: the shell gets no bus settings from the launcher, so `agent-bus` there connects as in any other shell of your account and acts as your User. Only the session's bus tools use its name.
+Whose name `agent-bus` has in the session's shell depends on the runtime:
+
+- `ab-claude` and `ab-agy`: the session's current name.
+- `ab-codex` and `ab-opencode`: your User. The shell gets no bus settings from the launcher, so `agent-bus` there connects as in any other shell of your account. Only the session's bus tools use its name.
 
 For `ab-claude` and `ab-agy`:
 
