@@ -66,6 +66,12 @@ Owner, 2026-11-06 ([TD7](../DECISIONS.md#TD7)):
 A reader answers with the commit it read: `T-n <short sha>: no high` or `T-n <short sha>: HIGH …`.
 A lead sends the gate only a branch whose tip is the commit that was reviewed.
 
+## The shared checkout
+
+- Nobody runs `git reset --hard`, `git checkout -- <path>`, `git restore`, `git stash` or `git clean` in the main checkout, not even to undo a mistake of their own: they also discard what others have not committed. Stop, tell your lead, and wait.
+- Before any command that changes the main checkout, read the whole `git status`, neither filtered nor cut.
+- Try a script that commits only in a clone, and first make sure that it writes there.
+
 ## Worktree cleanup
 
 Agreed with #ab-dir, 2026-12-04, after [J177](../../issues/2026-12/2026-12-03.md#gate-scratch-cleanup):
