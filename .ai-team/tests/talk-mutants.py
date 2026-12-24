@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Break one rule of the Talk agent at a time, and see the test named for it fail on an assertion.
+
+Take the lock `slow` on `smoke-gate` first (.claude/docs/testing.md#the-gate-lock); --check needs none. Then:
+     python3 .ai-team/tests/talk-mutants.py [id ...]   (every fault, or those named; about 80 s for all)
+     python3 .ai-team/tests/talk-mutants.py --check    (each fault still finds its place in the code, and its test)
+The tests must first pass on the code as it is, else every fault would look caught. The daemon they need is
+built for the run, and everything the run writes is in the checkout's tmp/ and removed after it.
+"""
+import concurrent.futures as cf
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+TREE = Path(__file__).resolve().parents[2]
+AGENTS = TREE / 'src/agents'
+P, R, V, I, X = 'parse.test.ts', 'routing.test.ts', 'receive.test.ts', 'api.test.ts', 'agent.test.ts'
+FAULTS = []
+
+
+def m(id, file, old, new, test, name):
+    """In `file`, `new` in place of `old`: then the tests of `test` whose names match `name` must fail."""
+    FAULTS.append((id, file, old, new, test, name))
+
+
+# --- who wrote it, and what it says (message.ts)
+m('id-any-kind-bare', 'message.ts', 'if (type === "users" && isUserId(text)) return text;', 'if (isUserId(text)) return text;', P, 'only a user of the server')
+m('id-with-brackets', 'config.ts', '/^[^\\s/\\p{C}[\\]()"]+(?: +[^\\s/\\p{C}[\\]()"]+)*$/u', '/^[^\\s/\\p{C}](?:[^/\\p{C}]*[^\\s/\\p{C}])?$/u', P, 'only a user of the server')
+m('id-user-unchecked', 'message.ts', 'if (type === "users" && isUserId(text)) return text;', 'if (type === "users") return text;', P, 'only a user of the server')
+m('id-raw-kind', 'message.ts', 'const type = typeof kind === "string" && /^[a-z_]{1,30}$/.test(kind) ? kind : "unknown";', 'const type = String(kind);', P, 'only a user of the server')
+m('own-by-id-only', 'message.ts', 'kind === "users" && who === me;', 'who === me;', P, 'only what a person wrote')
+m('own-never', 'message.ts', 'own: isMe(m.actorType, m.actorId) || isMe(by.kind, by.id),', 'own: false,', V, 'the first start begins from now')
+m('own-if-edited-lost', 'message.ts', 'own: isMe(m.actorType, m.actorId) || isMe(by.kind, by.id),', 'own: isMe(by.kind, by.id),', P, 'whoever edited a message last')
+m('own-edit-answered', 'message.ts', 'own: isMe(m.actorType, m.actorId) || isMe(by.kind, by.id),', 'own: isMe(m.actorType, m.actorId),', P, 'whoever edited a message last')
+m('edit-ignored', 'message.ts', 'const edited = (x: Raw): boolean => !!(x.lastEditActorType || x.lastEditActorId || x.lastEditTimestamp);', 'const edited = (_: Raw): boolean => false;', P, 'whoever edited a message last')
+m('edit-ignored-whole', 'message.ts', 'const edited = (x: Raw): boolean => !!(x.lastEditActorType || x.lastEditActorId || x.lastEditTimestamp);', 'const edited = (_: Raw): boolean => false;', X, 'words that a moderator')
+m('reply-changed-unseen', 'message.ts', '...(reply_to && edited(m.parent) && !isMe(m.parent.lastEditActorType, m.parent.lastEditActorId) ? { reply_changed: true as const } : {}), ', '', P, 'whoever edited a message last')
+m('reply-own-edit-refused', 'message.ts', 'edited(m.parent) && !isMe(m.parent.lastEditActorType, m.parent.lastEditActorId)', 'edited(m.parent)', P, 'whoever edited a message last')
+m('reply-changed-passed', 'routing.ts', 'if (replied && m.reply_changed && (listed || open)) {', 'if (false) {', R, 'that somebody else changed is not passed on')
+m('reply-changed-passed-whole', 'routing.ts', 'if (replied && m.reply_changed && (listed || open)) {', 'if (false) {', X, 'words that a moderator')
+m('reply-changed-any', 'routing.ts', 'if (replied && m.reply_changed && (listed || open)) {', 'if (m.reply_changed && (listed || open)) {', R, 'that somebody else changed is not passed on')
+m('reply-changed-strangers-told', 'routing.ts', 'if (replied && m.reply_changed && (listed || open)) {', 'if (replied && m.reply_changed) {', R, 'that somebody else changed is not passed on')
+m('reply-changed-listed-only', 'routing.ts', 'if (replied && m.reply_changed && (listed || open)) {', 'if (replied && m.reply_changed && listed) {', R, 'that somebody else changed is not passed on')
+m('edit-needs-id', 'message.ts', 'const edited = (x: Raw): boolean => !!(x.lastEditActorType || x.lastEditActorId || x.lastEditTimestamp);', 'const edited = (x: Raw): boolean => !!x.lastEditActorId;', P, 'whoever edited a message last')
+m('edit-needs-both', 'message.ts', 'const edited = (x: Raw): boolean => !!(x.lastEditActorType || x.lastEditActorId || x.lastEditTimestamp);', 'const edited = (x: Raw): boolean => !!(x.lastEditActorType || x.lastEditTimestamp);', P, 'whoever edited a message last')
+m('fill-twice', 'message.ts', 'const text = fill(m.message, parameters, shown) + file;', 'const text = fill(fill(m.message, parameters, shown), parameters, shown) + file;', P, 'placeholders are filled once')
+m('fill-inherited', 'message.ts', 'const p = own(parameters, key); return', 'const p = ({ ...parameters } as any)[key]; return', P, 'placeholders are filled once')
+m('fill-name-raw', 'message.ts', 'const name = plainName(typeof parameter.name === "string" ? parameter.name : "") || "someone";', 'const name = String(parameter.name);', P, 'placeholders are filled once')
+m('fill-name-unquoted', 'message.ts', 'return /^[\\p{L}\\p{M}\\p{Nd}]+$/u.test(name) ? `@${name}` : `@"${name}"`;', 'return `@${name}`;', P, 'placeholders are filled once')
+m('fill-object-unquoted', 'message.ts', '${JSON.stringify(oneLine(parameter.name))}', '${oneLine(parameter.name)}', P, 'placeholders are filled once')
+m('mention-other-server', 'message.ts', ' && !p.server;', ';', P, 'placeholders are filled once')
+m('mention-any-type', 'message.ts', 'p.type === "user" && p.id === me', 'p.id === me', P, 'placeholders are filled once')
+m('system-as-text', 'message.ts', ' || m.systemMessage !== ""', '', P, 'only what a person wrote')
+m('deleted-as-text', 'message.ts', ' || !written.has(m.messageType)', '', P, 'only what a person wrote')
+m('name-uncut', 'message.ts', 'return plain.length > nameLimit ? plain.slice(0, nameLimit - 1).join("").trimEnd() + "…" : plain.join("");', 'return name ?? "";', P, 'names and texts keep')
+m('line-marks-kept', 'message.ts', '.replace(/[\\s\\p{C}\\p{Zl}\\p{Zp}]+/gu, " ")', '.replace(/\\n+/gu, " ")', P, 'names and texts keep')
+m('indent-none', 'message.ts', '.replace(/\\r\\n?|[\\n\\v\\f\\u0085\\u2028\\u2029]/g, "\\n  ")', '', P, 'names and texts keep')
+m('controls-kept', 'message.ts', '.replace(/[^\\n\\t\\P{Cc}]/gu, "")', '', P, 'names and texts keep')
+# --- what reaches whom (routing.ts)
+m('drop-ignored', 'routing.ts', 'if (chat?.handler === "drop") return;', '', R, 'a dropped conversation')
+m('all-addressed', 'routing.ts', 'const addressed = room.type === 1 || m.mentioned || replied;', 'const addressed = true;', R, 'in a group only a mention')
+m('reply-to-any', 'routing.ts', 'm.reply_to !== undefined && this.mapped(room.token, m.reply_to)', 'm.reply_to !== undefined', R, 'in a group only a mention')
+m('all-listed', 'routing.ts', 'const listed = own(config.users, m.person) !== undefined;', 'const listed = true;', R, 'subscriptions get what is not')
+m('open-everywhere', 'routing.ts', 'const open = chat?.anyone === true;', 'const open = true;', R, 'guests, bots and people')
+m('bots-may-pick', 'routing.ts', 'if (m.kind === "bots" || (!open', 'if ((!open', R, 'guests, bots and people')
+m('guests-are-answered', 'routing.ts', 'if (m.kind === "bots" || (!open && m.kind !== "users")) return;', 'if (m.kind === "bots") return;', R, 'guests, bots and people')
+m('taken-and-routed', 'routing.ts', 'if (taken || !addressed) return;', 'if (!addressed) return;', R, 'where anyone may, a stranger')
+m('stranger-reply-to-sub', 'routing.ts', 'const taken = !(addressed && open && replied) && await', 'const taken = await', R, 'where anyone may, a stranger')
+m('stranger-lines-raw', 'routing.ts', 'text: listed ? m.plain : indented(m.plain)', 'text: m.plain', R, 'where anyone may, a stranger')
+m('notice-name-raw', 'routing.ts', 'name "${plainName(r.message.name)}"', 'name "${r.message.name}"', R, 'a user who is not listed')
+# --- positions and polls (receive.ts)
+m('given-ignored', 'receive.ts', 'if (a.given !== undefined && (idOrder(a.given, spot.last) ?? 0) > 0) { spot.last = a.given; moved = true; }', '', V, 'server hides make a page short')
+m('short-page-is-last', 'receive.ts', 'if (poll ? !this.wanted.has(token) : still)', 'if (poll ? !this.wanted.has(token) : rows.length < pageSize)', V, 'server hides make a page short')
+m('locate-short-is-last', 'receive.ts', 'if (a.status === 304 || a.given === undefined', 'if (rows.length < pageSize || a.given === undefined', V, 'server hides make a page short')
+m('locate-one-page', 'receive.ts', '      before = a.given;\n    }\n  }\n\n  // One conversation refuses', '      return String(first - 1);\n    }\n  }\n\n  // One conversation refuses', V, 'even when many came at once')
+m('overlap-none', 'receive.ts', 'const overlapS = 30;', 'const overlapS = 0;', V, 'enters the list a little after')
+m('mark-by-time-only', 'receive.ts', '(activity < stamp - overlapS ? `${activity}` : `${activity} at ${stamp}`)', '`${activity}`', V, 'hides its last message')
+m('hidden-last-unseen', 'receive.ts', '(room.last === undefined || (idOrder(room.last, last) ?? 0) > 0)', '(idOrder(room.last ?? "0", last) ?? 0) > 0', V, 'hides its last message')
+m('window-none', 'receive.ts', 'if (m.date < Number(this.stamp) - windowS) return "old";', '', V, 'older than a day')
+m('skip-uncounted', 'receive.ts', 'if (skipped > 0) this.deps.log(', 'if (skipped > 1e9) this.deps.log(', V, 'older than a day')
+m('catch-up-forgets', 'receive.ts', 'if (m.date < Number(this.stamp) - windowS) return "old";', 'if (m.date < Number(this.stamp) - 60) return "old";', V, 'leads to the same after a stop')
+m('position-first', 'receive.ts', 'if (await this.one(raw, token) === "old") skipped++;\n          if (Number.isSafeInteger(id)) { spot.last = String(id); moved = true; }', 'if (Number.isSafeInteger(id)) { spot.last = String(id); moved = true; }\n          if (await this.one(raw, token) === "old") skipped++;', V, 'a stop inside a batch')
+m('uncertain-again', 'receive.ts', 'const uncertain = e instanceof SendUncertain;', 'const uncertain = false;', V, 'tried three times in place')
+m('refused-again', 'receive.ts', 'if (refused || uncertain || attempt === 3)', 'if (uncertain || attempt === 3)', V, 'tried three times in place')
+m('one-try', 'receive.ts', 'if (refused || uncertain || attempt === 3)', 'if (true)', V, 'tried three times in place')
+m('other-account-kept', 'receive.ts', 'if (this.me && (this.me.server !== me.server || this.me.user !== me.user))', 'if (this.me && this.me.server !== me.server)', V, 'positions of another server')
+m('other-server-kept', 'receive.ts', 'if (this.me && (this.me.server !== me.server || this.me.user !== me.user))', 'if (this.me && this.me.user !== me.user)', V, 'positions of another server')
+m('silent-read', 'receive.ts', 'row.type !== 4 && row.type !== 6 && !row.remoteServer', '!row.remoteServer', V, 'the changelog and the note')
+m('other-server-read', 'receive.ts', 'row.type !== 4 && row.type !== 6 && !row.remoteServer', 'row.type !== 4 && row.type !== 6', V, 'a conversation of another server')
+m('no-cap', 'receive.ts', 'active.slice(0, cap)', 'active', V, 'the place of a poll goes')
+m('oldest-first', 'receive.ts', '.sort((a, b) => b.activity - a.activity)', '.sort((a, b) => a.activity - b.activity)', V, 'never more polls than allowed')
+m('read-marker', 'receive.ts', 'limit: pageSize, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });\n        if (a.status !== 304', 'limit: pageSize, includeLastKnown: 0, setReadMarker: 1, noStatusUpdate: 1 } });\n        if (a.status !== 304', V, 'long-polled from the id')
+m('busy-loop', 'receive.ts', 'else if (still && Date.now() - asked < 1000) await this.rest(1000);', '', V, 'does not hold a poll')
+m('limited-not-down', 'receive.ts', '[429, 502, 503, 504]', '[502, 503, 504]', V, 'a server that fails|a 429 rests')
+m('limit-rest-ignored', 'receive.ts', 'await this.rest(Math.max(wait, (limited ?? 0) * 1000));', 'await this.rest(wait);', V, 'a 429 rests')
+m('down-all-ask', 'receive.ts', 'if (this.down !== undefined) await this.isUp;\n', '', V, 'a 429 rests')
+m('left-kept', 'receive.ts', 'if (whole) for (const token of this.spots.keys()) if (!this.rooms.has(token)) { this.spots.delete(token); this.dirty = true; }', '', V, 'the account left is forgotten')
+m('first-start-replays', 'receive.ts', 'room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) }', '{ last: "0" }', V, 'the first start begins from now')
+m('new-room-from-now', 'receive.ts', '!first && room.activity >= before ? { since: before }', 'false ? { since: before }', V, 'a new conversation is heard from its first message, but')
+m('use-unseen', 'receive.ts', 'refresh(): void { this.neededAt = 0; this.wakeUp(); }', 'refresh(): void { this.wakeUp(); }', V, 'comes into use')
+m('use-at-next-look', 'receive.ts', 'refresh(): void { this.neededAt = 0; this.wakeUp(); }', 'refresh(): void { this.neededAt = 0; }', V, 'comes into use')
+m('use-for-ever', 'routing.ts', 'post?.until > now', 'true', R, 'brings its conversation into use')
+m('use-lost-at-start', 'routing.ts', 'try { stored.posts = JSON.parse(raw ?? "{}")?.messages ?? {}; } catch { /* the router says so */ }', '', R, 'brings its conversation into use')
+m('use-not-updated', 'routing.ts', 'stored.posts = state.messages; ', '', R, 'brings its conversation into use')
+# --- which positions are stored (receive.ts)
+CAP, SAID = 'of too many positions', 'the warning about positions left out'
+m('stored-all', 'receive.ts', 'return rows.slice(0, this.keepAtMost).map(', 'return rows.map(', V, CAP + '|the positions fit into one value')
+m('stored-too-many', 'receive.ts', 'export const storedAtMost = 5_000;', 'export const storedAtMost = 10_000;', V, 'the positions fit into one value')
+m('stored-unsorted', 'receive.ts', '}).sort((a, b) => b.rank - a.rank || b.activity - a.activity);', '});', V, CAP)
+m('stored-oldest-first', 'receive.ts', 'b.rank - a.rank || b.activity - a.activity', 'b.rank - a.rank || a.activity - b.activity', V, CAP)
+m('stored-by-time-only', 'receive.ts', 'b.rank - a.rank || b.activity - a.activity', 'b.activity - a.activity', V, CAP)
+m('stored-unread-ignored', 'receive.ts', 'rank: !room || this.news(room) ? 2 :', 'rank: !room ? 2 :', V, CAP)
+m('stored-use-ignored', 'receive.ts', ': this.needed.has(room.token) ? 1 : 0 }', ': 0 }', V, CAP)
+m('stored-use-before-unread', 'receive.ts', 'rank: !room || this.news(room) ? 2 : this.needed.has(room.token) ? 1 : 0', 'rank: !room || this.needed.has(room.token) ? 2 : this.news(room) ? 1 : 0', V, CAP)
+m('stored-before-use-is-known', 'receive.ts', """    await this.choose(); // before the save: which positions are stored depends on it
+    if (this.dirty || Date.now() - this.savedAt >= this.timing.quietMs) this.save();
+""", """    if (this.dirty || Date.now() - this.savedAt >= this.timing.quietMs) this.save();
+    await this.choose();
+""", V, CAP)
+m('left-out-from-now', 'receive.ts', '!first && room.activity >= before ? { since: before }', 'false ? { since: before }', V, CAP)
+m('left-out-all-asked', 'receive.ts', '!first && room.activity >= before ? { since: before }', '!first ? { since: before }', V, CAP)
+m('stored-warning-each-save', 'receive.ts', 'if (Date.now() - this.overStoredAt >= hourMs) {', 'if (true) {', V, SAID)
+m('stored-warning-once-ever', 'receive.ts', 'this.overStoredAt = Date.now();', 'this.overStoredAt = Infinity;', V, SAID)
+m('stored-warning-never', 'receive.ts', 'if (Date.now() - this.overStoredAt >= hourMs) {', 'if (false) {', V, SAID)
+m('stored-warning-unread-unsaid', 'receive.ts', '${unread > 0 ? `; a restart now would skip unread messages in ${unread} of them` : ""}', '', V, CAP)
+m('stored-warning-counts-read', 'receive.ts', '.filter(r => r.rank === 2).length', '.length', V, CAP)
+# --- the login and the address (talkapi.ts, config.ts)
+m('redirect-followed', 'talkapi.ts', 'redirect: "manual"', 'redirect: "follow"', I, 'a redirect is an answer')
+m('write-again-5xx', 'talkapi.ts', '&& !first.maintenance && r.method === "GET"', '&& !first.maintenance', I, 'a read is asked again once')
+# --- a refused login is asked for twice, and never again (talkapi.ts, talk.ts, receive.ts)
+TWICE, ALONE, ENDS, SAYS = 'tried twice in a day', 'one request alone tries', 'a login that ends in use', 'a refusal says when'
+m('login-every-minute', 'talkapi.ts', 'if (before && (before.last || Date.now() - before.at < this.againMs)) throw before;', 'if (before && Date.now() - before.at < this.againMs) throw before;', I, TWICE)
+m('login-once', 'talkapi.ts', 'if (before && (before.last || Date.now() - before.at < this.againMs)) throw before;', 'if (before) throw before;', I, TWICE)
+m('login-no-minute', 'talkapi.ts', '(before.last || Date.now() - before.at < this.againMs)', 'before.last', I, TWICE)
+m('login-half-minute', 'talkapi.ts', 'const secondTryMs = 60_000;', 'const secondTryMs = 30_000;', I, TWICE)
+m('login-first-is-last', 'talkapi.ts', 'new LoginRefused(Date.now(), before !== undefined)', 'new LoginRefused(Date.now(), true)', I, TWICE)
+m('login-second-not-last', 'talkapi.ts', 'new LoginRefused(Date.now(), before !== undefined)', 'new LoginRefused(Date.now(), false)', I, TWICE)
+m('login-each-tries', 'talkapi.ts', 'if (!trying) this.trying.set(', 'if (true) this.trying.set(', I, TWICE)
+m('login-refusal-forgotten', 'talkapi.ts', '      this.refused.set(login, refused);\n', '', I, TWICE)
+m('login-all-at-once', 'talkapi.ts', 'let trying = this.trying.get(login);', 'let trying: Promise<Answer> | undefined;', I, ALONE)
+m('login-failing-server-asked', 'talkapi.ts', 'if (r.path === mePath || !signedIn(a)) return a;', 'if (r.path === mePath) return a;', I, ALONE)
+m('login-asked-twice', 'talkapi.ts', 'if (r.path === mePath || !signedIn(a)) return a;', 'if (!signedIn(a)) return a;', I, ALONE)
+m('login-any-answer-accepts', 'talkapi.ts', 'if (signedIn(a)) this.accepted.add(login);', 'this.accepted.add(login);', I, ALONE)
+m('login-page-accepts', 'talkapi.ts', 'a.status === 200 && typeof a.data?.id === "string" && a.data.id !== ""', 'a.status === 200', I, ALONE)
+m('login-never-accepted', 'talkapi.ts', 'if (signedIn(a)) this.accepted.add(login);', '', I, ALONE)
+m('login-others-may-have-arrived', 'talkapi.ts', 'throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e;', 'throw e;', I, ALONE)
+m('login-try-not-stopped', 'talkapi.ts', 'Date.now() + 30_000, this.stop)', 'Date.now() + 30_000)', I, ALONE)
+m('login-late-moves-minute', 'talkapi.ts', 'if (this.accepted.delete(login)) this.refused.set(', 'this.accepted.delete(login); this.refused.set(', I, ENDS)
+m('login-stays-accepted', 'talkapi.ts', 'if (this.accepted.delete(login)) this.refused.set(', 'if (this.accepted.has(login)) this.refused.set(', I, ENDS)
+m('login-ends-at-once', 'talkapi.ts', 'this.refused.set(login, new LoginRefused(Date.now(), false));', 'this.refused.set(login, new LoginRefused(Date.now(), true));', I, ENDS)
+m('login-failure-counts', 'talkapi.ts', '    if (a.status === 401) {\n', '    if (a.status === 401 || a.status === 429) {\n', I, ENDS)
+m('login-text-swapped', 'talkapi.ts', 'UTC; ${last\n', 'UTC; ${!last\n', I, SAYS)
+m('login-text-now', 'talkapi.ts', '${new Date(at).toISOString()', '${new Date(0).toISOString()', I, SAYS)
+m('login-new-each-call', 'talk.ts', 'return known && sameLogin(known, now) ? known : (known = now);', 'return (known = now);', X, 'a changed login works')
+m('login-old-for-ever', 'talk.ts', 'return known && sameLogin(known, now) ? known : (known = now);', 'return (known ??= now);', X, 'a changed login works')
+m('login-old-for-receiving', 'talk.ts', 'if (session?.login === current) return session.me;', 'if (session) return session.me;', X, 'a changed login works')
+m('password-change-unseen', 'talkapi.ts', 'a.server === b.server && a.user === b.user && a.password === b.password', 'a.server === b.server && a.user === b.user', X, 'a changed login works')
+m('alert-to-nobody', 'talk.ts', 'JSON.stringify({ method: "write", log: name, level, text })', 'JSON.stringify({ method: "write", log: "#talk/other", level, text })', X, 'a changed login works')
+RARE, AGAIN = 'a refused login is tried rarely', 'an alert that the bus did not take'
+m('alert-at-first', 'receive.ts', 'if (e instanceof LoginRefused && e.last && this.alerted !== e)', 'if (e instanceof LoginRefused && this.alerted !== e)', V, RARE)
+m('alert-each-look', 'receive.ts', 'if (e instanceof LoginRefused && e.last && this.alerted !== e)', 'if (e instanceof LoginRefused && e.last)', V, RARE)
+m('alert-never', 'receive.ts', 'if (e instanceof LoginRefused && e.last && this.alerted !== e)', 'if (false)', V, RARE + '|a login that ends while')
+m('alert-end-unsaid', 'receive.ts', 'void this.tell("notice", "the server accepts the login again"); ', '', V, RARE)
+m('alert-end-each-look', 'receive.ts', 'accepts the login again"); this.alerted = undefined; }', 'accepts the login again"); }', V, RARE)
+m('refused-asking-again', 'receive.ts', '${e instanceof LoginRefused ? "" : "; asking again"}', '; asking again', V, RARE)
+m('alert-not-again', 'receive.ts', '.then(taken => { if (!taken) this.alerted = undefined; })', '', V, AGAIN)
+m('alert-again-though-taken', 'receive.ts', 'if (!taken) this.alerted = undefined;', 'this.alerted = undefined;', V, f'{RARE}|{AGAIN}')
+m('alert-untaken-said-each-time', 'receive.ts', 'if (!taken && this.untold !== text)', 'if (!taken)', V, AGAIN)
+m('alert-untaken-unsaid', 'receive.ts', 'if (!taken && this.untold !== text)', 'if (false)', V, AGAIN)
+# --- what the server is told and what it is taken for (talkapi.ts)
+OLD, NAMED = 'a Talk that does not say when', 'every request names the agent'
+m('old-talk-unnamed', 'talkapi.ts', """    : a.status === 200 && Array.isArray(a.data) && a.stamp === undefined ? "the server's Talk is too old: 16 or later is needed"\n""", '', V, OLD)
+m('no-talk-is-old', 'talkapi.ts', 'a.status === 200 && Array.isArray(a.data) && a.stamp === undefined', 'a.status === 200 && a.stamp === undefined', V, OLD)
+m('nameless', 'talkapi.ts', '"user-agent": userAgent, ', '', I, NAMED)
+m('name-without-version', 'talkapi.ts', '`agent-bus-talk/${VERSION}`', '"agent-bus-talk"', I, NAMED)
+# --- strangers and a changed post (routing.ts)
+HOUR = 'strangers are told of a changed post once an hour'
+m('changed-notice-each-time', 'routing.ts', 'if (Date.now() < (this.tellAgain.get(room.token) ?? 0)) return;', '', R, HOUR)
+m('changed-notice-per-person', 'routing.ts', 'if (Date.now() < (this.tellAgain.get(room.token) ?? 0)) return;\n        this.tellAgain.set(room.token,', 'if (Date.now() < (this.tellAgain.get(m.person) ?? 0)) return;\n        this.tellAgain.set(m.person,', R, HOUR)
+m('changed-notice-one-for-all', 'routing.ts', 'if (Date.now() < (this.tellAgain.get(room.token) ?? 0)) return;\n        this.tellAgain.set(room.token,', 'if (Date.now() < (this.tellAgain.get("") ?? 0)) return;\n        this.tellAgain.set("",', R, HOUR)
+m('changed-notice-listed-too', 'routing.ts', '      if (!listed) {\n        // Once an hour', '      if (true) {\n        // Once an hour', R, HOUR)
+m('changed-notice-once-ever', 'routing.ts', 'this.tellAgain.set(room.token, Date.now() + hourMs);', 'this.tellAgain.set(room.token, Infinity);', R, HOUR)
+m('changed-notice-too-soon', 'routing.ts', 'const hourMs = 60 * 60_000;', 'const hourMs = 58 * 60_000;', R, HOUR)
+m('reached-hidden', 'talkapi.ts', 'throw new NoAnswer(code, !neverSent.test(code));', 'throw new NoAnswer(code, false);', I, 'no answer is told apart')
+m('error-names-address', 'talkapi.ts', 'throw new NoAnswer(code, !neverSent.test(code));', 'throw new NoAnswer(`${code} ${login.server}`, !neverSent.test(code));', I, 'no answer is told apart')
+m('deadline-ignored', 'talkapi.ts', 'if (left <= 0) throw new DeadlinePassed();', '', I, 'no answer is told apart')
+m('header-unchecked', 'talkapi.ts', '(v !== null && /^\\d{1,19}$/.test(v) ? v : undefined)', '(v ?? undefined)', I, 'has no data')
+m('http-anywhere', 'config.ts', 'if (url.protocol !== "https:" && !(url.protocol === "http:" && here))', 'if (url.protocol !== "https:" && url.protocol !== "http:")', P, 'a safe way')
+m('http-prefix-host', 'config.ts', '/^127\\.\\d+\\.\\d+\\.\\d+$/', '/^127\\.\\d+\\.\\d+\\.\\d+/', P, 'a safe way')
+m('login-in-address', 'config.ts', 'if (url.username || url.password) return', 'if (false) return', P, 'a safe way')
+m('users-any-kind', 'config.ts', '/^[^\\s/\\p{C}[\\]()"]+(?: +[^\\s/\\p{C}[\\]()"]+)*$/u', '/^[^\\s\\p{C}[\\]()"]+(?: +[^\\s\\p{C}[\\]()"]+)*$/u', P, 'only a user of the server|accepted whole')
+m('token-any', 'config.ts', '(chat.startsWith("#") && isToken(chat.slice(1)) ? chat.slice(1) : undefined)', '(chat.startsWith("#") ? chat.slice(1) : undefined)', P, 'a conversation is an alias')
+# --- the whole agent (talk.ts)
+m('refused-for-all', 'talk.ts', 'if (!staff(e, name)) return fail("refused requires owner or maintainer");', '', X, 'a stranger is told so')
+m('env-as-login', 'talk.ts', 'const user = env.TALK_USER, password = env.TALK_APP_PASSWORD;', 'const user = env.TALK_USER ?? process.env.TALK_USER, password = env.TALK_APP_PASSWORD ?? process.env.TALK_APP_PASSWORD;', X, 'without its set-up')
+m('lost-is-unsent', 'talk.ts', 'e.reached ? "the message may have been posted, check with read" : "nothing was posted"', '"nothing was posted"', X, 'the methods read')
+m('read-short-is-last', 'talk.ts', 'if (a.given === undefined || a.given === before) break;', 'if (a.data.length < page || a.given === undefined) break;', X, 'the methods read')
+m('name-as-alias', 'talk.ts', '.join("")} ${JSON.stringify(r.name)} (', '.join("")} ${r.name} (', X, 'the methods read')
+m('other-server-listed', 'talk.ts', 'typeof r?.token === "string" && readable(r)', 'typeof r?.token === "string"', X, 'the methods read')
+m('post-not-polled', 'talk.ts', 'if (router.active().some(token => !receiver.expects(token))) receiver.refresh();', '', X, 'person.s Reply')
+m('read-lines-raw', 'talk.ts', '`${m.id} ${by(m)}: ${indented(m.text)}`', '`${m.id} ${by(m)}: ${m.text}`', X, 'the methods read')
+m('sub-anywhere', 'talk.ts', 'return rows.some(r => r.token === place.token) ? undefined : `the account is not in ${place.named}; add it to the conversation first`;', 'return undefined;', X, 'a subscription forwards')
+m('read-anywhere', 'talk.ts', 'why = await absent(who, place, deadline), found: TalkMessage[]', 'why = undefined, found: TalkMessage[]', X, 'the methods read')
+m('post-anywhere', 'talk.ts', 'if (why) return fail(why);\n  const tag =', 'const tag =', X, 'the methods read')
+m('users-anywhere', 'talk.ts', 'if (why) return fail(why);\n  const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants`', 'const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants`', X, 'the methods read')
+m('turn-endless', 'receive.ts', 'if (!poll && pages === pagesAtOnce) return;', '', V, 'written to without end')
+m('turn-unordered', 'receive.ts', '.sort((a, b) => (this.turn.get(a.token) ?? 0) - (this.turn.get(b.token) ?? 0))', '', V, 'written to without end')
+m('unposted-if-parent-gone', 'talk.ts', 'if ("error" in posted && posted.noReply) posted = await', 'if (false) posted = await', X, 'person.s Reply')
+m('unconfigured-as-crash', 'talk.ts', 'e instanceof NotReady && e.unconfigured ? 78 : 1', '1', X, 'without its set-up')
+m('reply-not-waiting', 'talk.ts', 'if (m.reply_to) await Promise.all(posting);', '', X, 'quicker than the server')
+m('answers-not-waited-for', 'talk.ts', 'onReply: message => recorded(router.answer(message))', 'onReply: message => router.answer(message)', X, 'quicker than the server')
+
+
+def tests(file):
+    """The names of a file's tests. One of them is made for each way a message can come, a stop among them."""
+    text = (AGENTS / 'talk' / file).read_text().replace('${how}', 'after a stop')
+    return re.findall(r'\btest\(["`](.*?)["`], (?:async )?\(\)', text)
+
+
+def misplaced(faults):
+    """What keeps a fault from being tried: its place is gone or not the only one, or its test is."""
+    for id, file, old, new, test, name in faults:
+        found = (AGENTS / 'talk' / file).read_text().count(old)
+        if found != 1 or old == new:
+            yield f'{id}: {file} has its place {found} times'
+        for part in name.split('|'):
+            if not any(re.search(part, t) for t in tests(test)):
+                yield f'{id}: {test} has no test named "{part}"'
+
+
+def bun(folder, test, env, name=None):
+    """Runs a test file in a session of its own, so that stopping it leaves nothing running."""
+    command = ['bun', 'test', f'./{test}', *(['--test-name-pattern', name] if name else [])]
+    p = subprocess.Popen(command, cwd=folder, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        return p.communicate(timeout=90)[0], p.returncode
+    except BaseException as e:
+        os.killpg(p.pid, signal.SIGKILL)
+        out = p.communicate()[0]
+        if isinstance(e, subprocess.TimeoutExpired):
+            return f'{out}\nstopped after 90 s', p.returncode
+        raise
+
+
+def broken(fault, scratch, env):
+    """The verdict on one fault, tried in a copy of the agent beside the checkout's other folders."""
+    id, file, old, new, test, name = fault
+    root = scratch / id / 'src'
+    (root / 'agents').mkdir(parents=True)
+    shutil.copytree(AGENTS / 'talk', root / 'agents/talk')
+    for d in ('shared', 'telegram', 'slack'):
+        (root / 'agents' / d).symlink_to(AGENTS / d)
+    for d in ('clients', 'internal'):
+        (root / d).symlink_to(TREE / 'src' / d)
+    p = root / 'agents/talk' / file
+    p.write_text(p.read_text().replace(old, new))
+    # The whole agent is started in "a person's Reply", which must then pass; the tests without a set-up start their own.
+    first = "a person's Reply"
+    pattern = f'{first}|{name}' if test == X and not re.search(name, first) and name != 'without its set-up' else name
+    start = time.monotonic()
+    out, code = bun(root / 'agents/talk', test, env, pattern)
+    failed = re.findall(r'^\(fail\) (.*?)(?: \[[\d.]+ms\])?$', out, re.M)
+    asserted = re.search(r'error: expect\(|not in time: |nothing was thrown', out)
+    crashed = re.search(r'SyntaxError|Cannot find module|is not defined|Export named|Unexpected ', out)
+    if failed and all(re.search(name, f) for f in failed) and asserted and not crashed:
+        verdict = 'caught'
+    else:
+        verdict = 'SURVIVED' if code == 0 else 'UNCLEAR'
+    return verdict, time.monotonic() - start, failed, out
+
+
+def main():
+    options = [a for a in sys.argv[1:] if a.startswith('-')]
+    wanted = set(sys.argv[1:]) - set(options)
+    unknown = [a for a in options if a != '--check'] + sorted(wanted - {x[0] for x in FAULTS})
+    if unknown:
+        sys.exit(f'unknown: {" ".join(unknown)}\n{__doc__}')
+    faults = [x for x in FAULTS if not wanted or x[0] in wanted]
+    assert len({x[0] for x in FAULTS}) == len(FAULTS), 'two faults have one id'
+    if problems := list(misplaced(faults)):
+        sys.exit('\n'.join(problems))
+    if options:
+        sys.exit(print(f'{len(faults)} faults, each with its place and its test'))
+    start = time.monotonic()
+    (TREE / 'tmp').mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='talk-mutants-', dir=TREE / 'tmp') as scratch:
+        scratch = Path(scratch)
+        built = subprocess.run(['go', 'build', '-o', scratch / 'bin/agent-busd', './cmd/agent-busd'], cwd=TREE / 'src', stderr=subprocess.PIPE, text=True)
+        if built.returncode:
+            sys.exit(f'the daemon for the tests does not build:\n{built.stderr}')
+        env = {k: v for k, v in os.environ.items() if not k.startswith('AGENT_BUS_')} | {'SMOKE_BIN': str(scratch / 'bin')}
+        with cf.ThreadPoolExecutor(8) as pool, cf.ThreadPoolExecutor(4) as few:
+            files = sorted({x[4] for x in faults})
+            for file, (out, code) in zip(files, pool.map(lambda f: bun(AGENTS / 'talk', f, env), files)):
+                if code:
+                    sys.exit(f'{file} fails on the code as it is:\n{out[-3000:]}')
+            missed = 0
+            for fault, future in [(x, (few if x[4] == X else pool).submit(broken, x, scratch, env)) for x in faults]:
+                verdict, took, failed, out = future.result()
+                print(f'{verdict:9}{fault[0]:32}{took:5.1f} s  {"; ".join(failed)[:200]}', flush=True)
+                if verdict != 'caught':
+                    missed += 1
+                    print('\n'.join(out.splitlines()[-25:]))
+    print(f'{len(faults) - missed} of {len(faults)} caught in {time.monotonic() - start:.0f} s')
+    sys.exit(missed > 0)
+
+
+if __name__ == '__main__':
+    main()

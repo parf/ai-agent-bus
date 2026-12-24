@@ -43,3 +43,4 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 
 - `fake-talk.ts` is the server all tests use. `shape.ts` states the points of the real answers the agent relies on; `shape.test.ts` runs it against the fake, and the same function runs against a real server by hand, in a conversation made for it.
 - `agent.test.ts` starts the whole agent beside a real daemon.
+- `.ai-team/tests/talk-mutants.py` breaks one rule at a time and sees the test named for it fail. After a change here, its `--check` names the entries that no longer fit; a new rule gets an entry of its own.
