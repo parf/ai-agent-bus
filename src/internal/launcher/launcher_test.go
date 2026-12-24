@@ -3,6 +3,7 @@ package launcher
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +49,16 @@ type examples struct {
 	Parts []struct {
 		Base, Fork string
 		Numbered   []string
+	}
+	Texts    []string // of the settings files
+	Settings []struct {
+		Args, Rest []string
+		Error      string
+		Settings   any
+	}
+	Environments []struct {
+		Args, Opening []string
+		Env, Given    map[string]string
 	}
 	Rooms []struct {
 		What        string
@@ -557,5 +568,76 @@ func TestTheASCIILeftOfACharacterIsBuns(t *testing.T) {
 	was, kept, _ := strings.Cut(asciiText, "\n\n")
 	if rows != kept {
 		t.Errorf("This bun and ascii.txt know different characters. After an update of bun that is expected, and no fault of your change. In src/: bun internal/launcher/testdata/ascii.ts --write\nascii.txt: %s\nthis bun: %s", strings.Split(was, "\n")[1], strings.Split(about, "\n")[1])
+	}
+}
+
+func TestEverySettingsArgumentIsMergedAsToday(t *testing.T) {
+	e, dir := load(t), t.TempDir()
+	for i, text := range e.Texts {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("settings-%d.json", i)), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range e.Settings {
+		args := []string{}
+		for _, arg := range c.Args {
+			args = append(args, strings.ReplaceAll(arg, "<dir>", dir))
+		}
+		got, err := LaunchSettings(args)
+		if c.Error != "" {
+			// The parser's and the system's words are their own.
+			want, reason := strings.CutSuffix(c.Error, "<reason>")
+			if err == nil || !strings.HasPrefix(err.Error(), want) || !reason && err.Error() != want {
+				t.Errorf("%q: %v, want %s", c.Args, err, c.Error)
+			}
+			continue
+		}
+		if err != nil || len(got) < 2 {
+			t.Errorf("%q: %q, %v", c.Args, got, err)
+			continue
+		}
+		var merged any
+		if err := json.Unmarshal([]byte(got[len(got)-1]), &merged); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got[:len(got)-1], append(slices.Clone(c.Rest), "--settings")) || !reflect.DeepEqual(merged, c.Settings) {
+			t.Errorf("%q: %q, want %q and %v", c.Args, got, c.Rest, c.Settings)
+		}
+	}
+}
+
+func TestClaudesEnvironmentAndToolsAreTodays(t *testing.T) {
+	e := load(t)
+	for _, c := range e.Environments {
+		var env []string
+		for name, value := range c.Env {
+			env = append(env, name+"="+value)
+		}
+		args := c.Args
+		if at := slices.Index(args, "--"); at >= 0 {
+			args = args[:at]
+		}
+		before := slices.Clone(env)
+		got := map[string]string{}
+		for _, set := range ClaudeEnv(env, args) {
+			name, value, _ := strings.Cut(set, "=")
+			if _, twice := got[name]; twice {
+				t.Errorf("%q: %s is set twice", c.Args, name)
+			}
+			got[name] = value
+		}
+		if !reflect.DeepEqual(got, c.Given) || !slices.Equal(env, before) {
+			t.Errorf("%q: %v, want %v", c.Args, got, c.Given)
+		}
+		bus := BusArgs()
+		tools, want := strings.Split(bus[1], ","), strings.Split(c.Opening[1], ",")
+		slices.Sort(tools)
+		slices.Sort(want)
+		if !slices.Equal(tools, want) || bus[0] != c.Opening[0] || !slices.Equal(bus[2:], c.Opening[2:]) {
+			t.Errorf("%q, want %q", bus, c.Opening)
+		}
+	}
+	if len(e.Environments) == 0 || len(e.Settings) == 0 {
+		t.Error("no examples")
 	}
 }

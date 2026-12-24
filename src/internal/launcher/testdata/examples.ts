@@ -9,6 +9,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withLaunchSettings } from "../../../launchers/claude-launch.ts";
 import { automaticBase, forkBase } from "../../../launchers/identity.ts";
 import { descriptionOption } from "../../../launchers/description.ts";
 import { restartOption } from "../../../launchers/restart.ts";
@@ -103,8 +104,22 @@ const names = await Promise.all(named.map(async ([where, realm = "", base = ""])
 const parts = ["#claude/ab", "#claude/ab@parf.us", "#claude/a@b@parf.us", `#claude/${x(56)}`, `#claude/${x(55)}`, `#claude/${x(48)}@parf.us`]
   .map(base => ({ base, numbered: [1, 2, 10].map(n => numberedName(base, n)), fork: forkBase(base) }));
 
+// ── The one --settings; a file is named by its text, which the test writes again ──────────────────
+const texts = ['{"model":"opus","hooks":{"Stop":[1],"Mine":[2]}}', "[1]", "null", "7", "{ broken", "", '{"hooks":null}', '{"hooks":[]}', '\n {"enableAllProjectMcpServers":false}\n'];
+const inFile = (i: number) => join(dir, `settings-${i}.json`);
+texts.forEach((text, i) => writeFileSync(inFile(i), text));
+const settings = [
+  [], ["-n", "x"], ["--settings", '{"enableAllProjectMcpServers":false,"theme":"dark"}', "-c"], ['--settings={"theme":"dark"}', "-c"], ["--settings", ' {"a":1e3,"b":12345678901234567890,"c":"<&>é"}'],
+  ["--settings", '{"a":1,"b":{"x":1}}', "y", '--settings={"b":{"y":2}}', "--settings", '{"a":null}'], ...texts.map((_, i) => ["--settings", inFile(i)]), [`--settings=${inFile(0)}`, "--settings", '{"model":"x"}'],
+  ["--settings", '{"hooks":{"Stop":[{"a":1}],"Other":"no","Gone":null}}', "--settings", inFile(0)], ["--settings", inFile(0), "--settings", '{"hooks":{"Stop":7,"Mine":[3,4]}}'], ["--settings", inFile(0), "--settings", '{"theme":"x"}'],
+  ["--settings", '{"hooks":{"Stop":7}}'], ["--settings", '{"hooks":3}'], ["--settings", '{"hooks":""}'], ["--settings", '{"Hooks":3}'], ["-c", "--settings"], ["--settings", "-c"], ["--settings="], ["--settings", "/no/such/file.json"], ["--settings", "{ broken"], ["--settingsx", "{}"],
+].map(args => {
+  const got = attempt(() => withLaunchSettings(args)), named = args.map(a => a.replace(dir, "<dir>"));
+  return "error" in got ? { args: named, error: got.error.replace(/(readable JSON file: ).*/s, "$1<reason>") } : { args: named, rest: got.slice(0, -2), settings: JSON.parse(got.at(-1)!) };
+});
+
 // ── Whole starts ────────────────────────────────────────────────────────────
-type Start = { what: string; args: string[]; name?: string; config?: string; askAI?: true };
+type Start = { what: string; args: string[]; name?: string; config?: string; askAI?: true; env?: Record<string, string> };
 type Room = { what: string; transcripts: { id: string; title?: string; at: number; bound?: { name: string; base: string }; mark?: string }[]; starts: Start[] };
 const bound = (name: string, base = name) => ({ name, base });
 const ASK = "#bus/ask-ai-owner@test";
@@ -162,6 +177,11 @@ const rooms: Room[] = [
   ] },
 ];
 const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
+// What Claude gets of an environment. The session's own bus settings are not decided here, so none of those is watched.
+const WATCHED = ["CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "DISABLE_COST_WARNINGS", "CLAUDE_CODE_AUTO_CONNECT_IDE", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "CLAUDE_CODE_ENABLE_CFC", "AB_TAB_TITLE", "AB_TAB_TITLES", "AGENT_BUS_", "AGENT_BUS_MINE", "AGENT_BUSY", "MY_AGENT_BUS_X"];
+const others = { AB_TAB_TITLE: "t", AB_TAB_TITLES: "kept", AGENT_BUS_: "x", AGENT_BUS_MINE: "x", AGENT_BUSY: "kept", MY_AGENT_BUS_X: "kept" };
+const own = { CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: "0", DISABLE_COST_WARNINGS: "", CLAUDE_CODE_AUTO_CONNECT_IDE: "true", CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL: "0", CLAUDE_CODE_ENABLE_CFC: "1" };
+const surroundings: Start[] = [[[], others], [[], own], [["--chrome"], others], [["--no-chrome"], others], [["--chrome=x"], others], [["--", "--chrome"], others]].map(([args, env]) => ({ what: (args as string[]).join(" "), args: args as string[], env: env as Record<string, string> }));
 // Each account flag beside the home it finds.
 const accounts: Start[] = [["", "-2"], ["", "-5"], ["", ""], ["/set", "-3"], ["/set//", "-4"], ["/set", ""], ["/.claude4", ""], ["/.claude4/", ""], ["/.claude4", "-2"], ["/.claude7", ""], ["", "-2 -2 x"],
   ["", "-2 -3"], ["", "-1"], ["", "-6"], ["", "-- -2"], ["", "-3 -- -2"], ["", "-n -2"]].map(([config, line]) => ({ what: `${line || "no flag"} beside ${config || "the default home"}`, args: line ? line!.split(" ") : [], ...(config ? { config } : {}) }));
@@ -175,7 +195,7 @@ if (args[0] === "plugin") {
   mkdirSync(plugins, { recursive: true });
   if (args[1] === "marketplace") writeFileSync(plugins + "/known_marketplaces.json", JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: args[3] } } }));
   else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
-} else writeFileSync(process.env.HOME + "/started", JSON.stringify({ args, config: config ?? "" }));
+} else writeFileSync(process.env.HOME + "/started", JSON.stringify({ args, config: config ?? "", env: process.env }));
 `);
 chmodSync(fake, 0o700);
 const UUID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
@@ -205,7 +225,7 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
   } });
   const proc = Bun.spawn([process.execPath, "--no-install", LAUNCHER, "claude", ...start.args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: {
     PATH: process.env.PATH!, HOME, XDG_STATE_HOME, XDG_RUNTIME_DIR: join(HOME, "run"), TMPDIR: dir, CLAUDE_BIN: fake, NO_COLOR: "1", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller",
-    ...(start.name ? { AGENT_BUS_NAME: start.name } : {}), ...(start.config ? { CLAUDE_CONFIG_DIR: HOME + start.config } : {}),
+    ...(start.name ? { AGENT_BUS_NAME: start.name } : {}), ...(start.config ? { CLAUDE_CONFIG_DIR: HOME + start.config } : {}), ...start.env,
     // Nobody listens there: the stand-in for Claude starts no face.
     ...(start.askAI ? { AGENT_BUS_ASK_AI_BRIDGE: join(HOME, "bridge.sock"), ASK_AI_CLI: "/nowhere/agent-bus" } : {}),
   } });
@@ -219,7 +239,8 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
     if (code !== 1) throw new Error(`${start.what}: ${code} ${said}`);
     return { ...start, error: markError(said.trim().split("\n").at(-1)!.replace(/^agent-bus: /, ""), marks) };
   }
-  const got = JSON.parse(readFileSync(started, "utf8")) as { args: string[]; config: string };
+  const got = JSON.parse(readFileSync(started, "utf8")) as { args: string[]; config: string; env: Record<string, string> };
+  if (start.env) return { ...start, opening: got.args.slice(0, 4), given: Object.fromEntries(WATCHED.flatMap(name => got.env[name] === undefined ? [] : [[name, got.env[name]]])) };
   // The tools and the channel come first and are the same for all ordinary starts; Ask AI's has its own rules between them; the settings and a new session's ID are not decided here.
   const known = [...start.args.join(" ").matchAll(UUID), ...transcripts.map(t => [t.id])].map(m => m[0]);
   const claude = got.args.slice(start.askAI ? got.args.indexOf("--channels") + 2 : 4).map(a => a.startsWith('{"enableAll') ? "<settings>" : a.replace(UUID, id => known.includes(id) ? id : "<new>"));
@@ -235,7 +256,8 @@ async function all<T, R>(list: T[], one: (item: T) => Promise<R>): Promise<R[]> 
 try {
   const starts = [];
   for (const room of rooms) starts.push({ ...room, starts: await all(room.starts, start => run(start, room.transcripts)) });
-  const text = JSON.stringify({ flags, descriptions, restarts, folders, titles, written, bindings, explicit, names, parts, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
+  const environments = await all(surroundings, start => run(start));
+  const text = JSON.stringify({ flags, descriptions, restarts, folders, titles, written, bindings, explicit, names, parts, texts, settings, environments, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
   if (process.argv[2] === "--write") writeFileSync(FILE, text);
   else process.stdout.write(text);
 } finally { rmSync(dir, { recursive: true, force: true }); }

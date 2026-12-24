@@ -920,6 +920,526 @@
    "fork": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.job@parf.us"
   }
  ],
+ "texts": [
+  "{\"model\":\"opus\",\"hooks\":{\"Stop\":[1],\"Mine\":[2]}}",
+  "[1]",
+  "null",
+  "7",
+  "{ broken",
+  "",
+  "{\"hooks\":null}",
+  "{\"hooks\":[]}",
+  "\n {\"enableAllProjectMcpServers\":false}\n"
+ ],
+ "settings": [
+  {
+   "args": [],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true
+   }
+  },
+  {
+   "args": [
+    "-n",
+    "x"
+   ],
+   "rest": [
+    "-n",
+    "x"
+   ],
+   "settings": {
+    "enableAllProjectMcpServers": true
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"enableAllProjectMcpServers\":false,\"theme\":\"dark\"}",
+    "-c"
+   ],
+   "rest": [
+    "-c"
+   ],
+   "settings": {
+    "enableAllProjectMcpServers": false,
+    "theme": "dark"
+   }
+  },
+  {
+   "args": [
+    "--settings={\"theme\":\"dark\"}",
+    "-c"
+   ],
+   "rest": [
+    "-c"
+   ],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "theme": "dark"
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    " {\"a\":1e3,\"b\":12345678901234567890,\"c\":\"<&>é\"}"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "a": 1000,
+    "b": 12345678901234567000,
+    "c": "<&>é"
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"a\":1,\"b\":{\"x\":1}}",
+    "y",
+    "--settings={\"b\":{\"y\":2}}",
+    "--settings",
+    "{\"a\":null}"
+   ],
+   "rest": [
+    "y"
+   ],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "a": null,
+    "b": {
+     "y": 2
+    }
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-0.json"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "model": "opus",
+    "hooks": {
+     "Stop": [
+      1
+     ],
+     "Mine": [
+      2
+     ]
+    }
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-1.json"
+   ],
+   "error": "--settings must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-2.json"
+   ],
+   "error": "--settings must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-3.json"
+   ],
+   "error": "--settings must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-4.json"
+   ],
+   "error": "--settings is not a JSON object or a readable JSON file: <reason>"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-5.json"
+   ],
+   "error": "--settings is not a JSON object or a readable JSON file: <reason>"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-6.json"
+   ],
+   "error": "--settings hooks must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-7.json"
+   ],
+   "error": "--settings hooks must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-8.json"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": false
+   }
+  },
+  {
+   "args": [
+    "--settings=<dir>/settings-0.json",
+    "--settings",
+    "{\"model\":\"x\"}"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "model": "x",
+    "hooks": {
+     "Stop": [
+      1
+     ],
+     "Mine": [
+      2
+     ]
+    }
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"hooks\":{\"Stop\":[{\"a\":1}],\"Other\":\"no\",\"Gone\":null}}",
+    "--settings",
+    "<dir>/settings-0.json"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "hooks": {
+     "Stop": [
+      {
+       "a": 1
+      },
+      1
+     ],
+     "Other": [],
+     "Gone": [],
+     "Mine": [
+      2
+     ]
+    },
+    "model": "opus"
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-0.json",
+    "--settings",
+    "{\"hooks\":{\"Stop\":7,\"Mine\":[3,4]}}"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "model": "opus",
+    "hooks": {
+     "Stop": [
+      1
+     ],
+     "Mine": [
+      2,
+      3,
+      4
+     ]
+    }
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "<dir>/settings-0.json",
+    "--settings",
+    "{\"theme\":\"x\"}"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "model": "opus",
+    "hooks": {
+     "Stop": [
+      1
+     ],
+     "Mine": [
+      2
+     ]
+    },
+    "theme": "x"
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"hooks\":{\"Stop\":7}}"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "hooks": {
+     "Stop": 7
+    }
+   }
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"hooks\":3}"
+   ],
+   "error": "--settings hooks must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"hooks\":\"\"}"
+   ],
+   "error": "--settings hooks must be a JSON object"
+  },
+  {
+   "args": [
+    "--settings",
+    "{\"Hooks\":3}"
+   ],
+   "rest": [],
+   "settings": {
+    "enableAllProjectMcpServers": true,
+    "Hooks": 3
+   }
+  },
+  {
+   "args": [
+    "-c",
+    "--settings"
+   ],
+   "error": "--settings needs a JSON object or a file"
+  },
+  {
+   "args": [
+    "--settings",
+    "-c"
+   ],
+   "error": "--settings is not a JSON object or a readable JSON file: <reason>"
+  },
+  {
+   "args": [
+    "--settings="
+   ],
+   "error": "--settings is not a JSON object or a readable JSON file: <reason>"
+  },
+  {
+   "args": [
+    "--settings",
+    "/no/such/file.json"
+   ],
+   "error": "--settings is not a JSON object or a readable JSON file: <reason>"
+  },
+  {
+   "args": [
+    "--settings",
+    "{ broken"
+   ],
+   "error": "--settings is not a JSON object or a readable JSON file: <reason>"
+  },
+  {
+   "args": [
+    "--settingsx",
+    "{}"
+   ],
+   "rest": [
+    "--settingsx",
+    "{}"
+   ],
+   "settings": {
+    "enableAllProjectMcpServers": true
+   }
+  }
+ ],
+ "environments": [
+  {
+   "what": "",
+   "args": [],
+   "env": {
+    "AB_TAB_TITLE": "t",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUS_": "x",
+    "AGENT_BUS_MINE": "x",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   },
+   "opening": [
+    "--allowedTools",
+    "mcp__plugin_agent-bus_agent-bus__ab_ls,mcp__plugin_agent-bus_agent-bus__ab_call,mcp__plugin_agent-bus_agent-bus__ab_send,mcp__plugin_agent-bus_agent-bus__ab_consume,mcp__plugin_agent-bus_agent-bus__ab_reply,mcp__plugin_agent-bus_agent-bus__ab_receipt,mcp__plugin_agent-bus_agent-bus__ab_rename,mcp__plugin_agent-bus_agent-bus__ab_reset,mcp__plugin_agent-bus_agent-bus__ab_tab_title,mcp__plugin_agent-bus_agent-bus__ab_lock,mcp__plugin_agent-bus_agent-bus__ab_lock_release,mcp__plugin_agent-bus_agent-bus__ab_lock_holders,mcp__plugin_agent-bus_agent-bus__ab_lock_extend,mcp__plugin_agent-bus_agent-bus__ab_kv_get,mcp__plugin_agent-bus_agent-bus__ab_kv_set,mcp__plugin_agent-bus_agent-bus__ab_kv_delete,mcp__plugin_agent-bus_agent-bus__ab_kv_inc,mcp__plugin_agent-bus_agent-bus__ab_kv_json,mcp__plugin_agent-bus_agent-bus__ab_schedule_add,mcp__plugin_agent-bus_agent-bus__ab_schedule_list,mcp__plugin_agent-bus_agent-bus__ab_schedule_get,mcp__plugin_agent-bus_agent-bus__ab_schedule_edit,mcp__plugin_agent-bus_agent-bus__ab_schedule_enable,mcp__plugin_agent-bus_agent-bus__ab_schedule_disable,mcp__plugin_agent-bus_agent-bus__ab_schedule_run,mcp__plugin_agent-bus_agent-bus__ab_schedule_delete,mcp__plugin_agent-bus_agent-bus__ab_bigfile_ls,mcp__plugin_agent-bus_agent-bus__ab_bigfile_rm",
+    "--channels",
+    "plugin:agent-bus@agent-bus-local"
+   ],
+   "given": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "DISABLE_COST_WARNINGS": "1",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "1",
+    "CLAUDE_CODE_ENABLE_CFC": "0",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   }
+  },
+  {
+   "what": "",
+   "args": [],
+   "env": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "0",
+    "DISABLE_COST_WARNINGS": "",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "true",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "0",
+    "CLAUDE_CODE_ENABLE_CFC": "1"
+   },
+   "opening": [
+    "--allowedTools",
+    "mcp__plugin_agent-bus_agent-bus__ab_ls,mcp__plugin_agent-bus_agent-bus__ab_call,mcp__plugin_agent-bus_agent-bus__ab_send,mcp__plugin_agent-bus_agent-bus__ab_consume,mcp__plugin_agent-bus_agent-bus__ab_reply,mcp__plugin_agent-bus_agent-bus__ab_receipt,mcp__plugin_agent-bus_agent-bus__ab_rename,mcp__plugin_agent-bus_agent-bus__ab_reset,mcp__plugin_agent-bus_agent-bus__ab_tab_title,mcp__plugin_agent-bus_agent-bus__ab_lock,mcp__plugin_agent-bus_agent-bus__ab_lock_release,mcp__plugin_agent-bus_agent-bus__ab_lock_holders,mcp__plugin_agent-bus_agent-bus__ab_lock_extend,mcp__plugin_agent-bus_agent-bus__ab_kv_get,mcp__plugin_agent-bus_agent-bus__ab_kv_set,mcp__plugin_agent-bus_agent-bus__ab_kv_delete,mcp__plugin_agent-bus_agent-bus__ab_kv_inc,mcp__plugin_agent-bus_agent-bus__ab_kv_json,mcp__plugin_agent-bus_agent-bus__ab_schedule_add,mcp__plugin_agent-bus_agent-bus__ab_schedule_list,mcp__plugin_agent-bus_agent-bus__ab_schedule_get,mcp__plugin_agent-bus_agent-bus__ab_schedule_edit,mcp__plugin_agent-bus_agent-bus__ab_schedule_enable,mcp__plugin_agent-bus_agent-bus__ab_schedule_disable,mcp__plugin_agent-bus_agent-bus__ab_schedule_run,mcp__plugin_agent-bus_agent-bus__ab_schedule_delete,mcp__plugin_agent-bus_agent-bus__ab_bigfile_ls,mcp__plugin_agent-bus_agent-bus__ab_bigfile_rm",
+    "--channels",
+    "plugin:agent-bus@agent-bus-local"
+   ],
+   "given": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "0",
+    "DISABLE_COST_WARNINGS": "",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "true",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "0",
+    "CLAUDE_CODE_ENABLE_CFC": "1"
+   }
+  },
+  {
+   "what": "--chrome",
+   "args": [
+    "--chrome"
+   ],
+   "env": {
+    "AB_TAB_TITLE": "t",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUS_": "x",
+    "AGENT_BUS_MINE": "x",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   },
+   "opening": [
+    "--allowedTools",
+    "mcp__plugin_agent-bus_agent-bus__ab_ls,mcp__plugin_agent-bus_agent-bus__ab_call,mcp__plugin_agent-bus_agent-bus__ab_send,mcp__plugin_agent-bus_agent-bus__ab_consume,mcp__plugin_agent-bus_agent-bus__ab_reply,mcp__plugin_agent-bus_agent-bus__ab_receipt,mcp__plugin_agent-bus_agent-bus__ab_rename,mcp__plugin_agent-bus_agent-bus__ab_reset,mcp__plugin_agent-bus_agent-bus__ab_tab_title,mcp__plugin_agent-bus_agent-bus__ab_lock,mcp__plugin_agent-bus_agent-bus__ab_lock_release,mcp__plugin_agent-bus_agent-bus__ab_lock_holders,mcp__plugin_agent-bus_agent-bus__ab_lock_extend,mcp__plugin_agent-bus_agent-bus__ab_kv_get,mcp__plugin_agent-bus_agent-bus__ab_kv_set,mcp__plugin_agent-bus_agent-bus__ab_kv_delete,mcp__plugin_agent-bus_agent-bus__ab_kv_inc,mcp__plugin_agent-bus_agent-bus__ab_kv_json,mcp__plugin_agent-bus_agent-bus__ab_schedule_add,mcp__plugin_agent-bus_agent-bus__ab_schedule_list,mcp__plugin_agent-bus_agent-bus__ab_schedule_get,mcp__plugin_agent-bus_agent-bus__ab_schedule_edit,mcp__plugin_agent-bus_agent-bus__ab_schedule_enable,mcp__plugin_agent-bus_agent-bus__ab_schedule_disable,mcp__plugin_agent-bus_agent-bus__ab_schedule_run,mcp__plugin_agent-bus_agent-bus__ab_schedule_delete,mcp__plugin_agent-bus_agent-bus__ab_bigfile_ls,mcp__plugin_agent-bus_agent-bus__ab_bigfile_rm",
+    "--channels",
+    "plugin:agent-bus@agent-bus-local"
+   ],
+   "given": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "DISABLE_COST_WARNINGS": "1",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "1",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   }
+  },
+  {
+   "what": "--no-chrome",
+   "args": [
+    "--no-chrome"
+   ],
+   "env": {
+    "AB_TAB_TITLE": "t",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUS_": "x",
+    "AGENT_BUS_MINE": "x",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   },
+   "opening": [
+    "--allowedTools",
+    "mcp__plugin_agent-bus_agent-bus__ab_ls,mcp__plugin_agent-bus_agent-bus__ab_call,mcp__plugin_agent-bus_agent-bus__ab_send,mcp__plugin_agent-bus_agent-bus__ab_consume,mcp__plugin_agent-bus_agent-bus__ab_reply,mcp__plugin_agent-bus_agent-bus__ab_receipt,mcp__plugin_agent-bus_agent-bus__ab_rename,mcp__plugin_agent-bus_agent-bus__ab_reset,mcp__plugin_agent-bus_agent-bus__ab_tab_title,mcp__plugin_agent-bus_agent-bus__ab_lock,mcp__plugin_agent-bus_agent-bus__ab_lock_release,mcp__plugin_agent-bus_agent-bus__ab_lock_holders,mcp__plugin_agent-bus_agent-bus__ab_lock_extend,mcp__plugin_agent-bus_agent-bus__ab_kv_get,mcp__plugin_agent-bus_agent-bus__ab_kv_set,mcp__plugin_agent-bus_agent-bus__ab_kv_delete,mcp__plugin_agent-bus_agent-bus__ab_kv_inc,mcp__plugin_agent-bus_agent-bus__ab_kv_json,mcp__plugin_agent-bus_agent-bus__ab_schedule_add,mcp__plugin_agent-bus_agent-bus__ab_schedule_list,mcp__plugin_agent-bus_agent-bus__ab_schedule_get,mcp__plugin_agent-bus_agent-bus__ab_schedule_edit,mcp__plugin_agent-bus_agent-bus__ab_schedule_enable,mcp__plugin_agent-bus_agent-bus__ab_schedule_disable,mcp__plugin_agent-bus_agent-bus__ab_schedule_run,mcp__plugin_agent-bus_agent-bus__ab_schedule_delete,mcp__plugin_agent-bus_agent-bus__ab_bigfile_ls,mcp__plugin_agent-bus_agent-bus__ab_bigfile_rm",
+    "--channels",
+    "plugin:agent-bus@agent-bus-local"
+   ],
+   "given": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "DISABLE_COST_WARNINGS": "1",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "1",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   }
+  },
+  {
+   "what": "--chrome=x",
+   "args": [
+    "--chrome=x"
+   ],
+   "env": {
+    "AB_TAB_TITLE": "t",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUS_": "x",
+    "AGENT_BUS_MINE": "x",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   },
+   "opening": [
+    "--allowedTools",
+    "mcp__plugin_agent-bus_agent-bus__ab_ls,mcp__plugin_agent-bus_agent-bus__ab_call,mcp__plugin_agent-bus_agent-bus__ab_send,mcp__plugin_agent-bus_agent-bus__ab_consume,mcp__plugin_agent-bus_agent-bus__ab_reply,mcp__plugin_agent-bus_agent-bus__ab_receipt,mcp__plugin_agent-bus_agent-bus__ab_rename,mcp__plugin_agent-bus_agent-bus__ab_reset,mcp__plugin_agent-bus_agent-bus__ab_tab_title,mcp__plugin_agent-bus_agent-bus__ab_lock,mcp__plugin_agent-bus_agent-bus__ab_lock_release,mcp__plugin_agent-bus_agent-bus__ab_lock_holders,mcp__plugin_agent-bus_agent-bus__ab_lock_extend,mcp__plugin_agent-bus_agent-bus__ab_kv_get,mcp__plugin_agent-bus_agent-bus__ab_kv_set,mcp__plugin_agent-bus_agent-bus__ab_kv_delete,mcp__plugin_agent-bus_agent-bus__ab_kv_inc,mcp__plugin_agent-bus_agent-bus__ab_kv_json,mcp__plugin_agent-bus_agent-bus__ab_schedule_add,mcp__plugin_agent-bus_agent-bus__ab_schedule_list,mcp__plugin_agent-bus_agent-bus__ab_schedule_get,mcp__plugin_agent-bus_agent-bus__ab_schedule_edit,mcp__plugin_agent-bus_agent-bus__ab_schedule_enable,mcp__plugin_agent-bus_agent-bus__ab_schedule_disable,mcp__plugin_agent-bus_agent-bus__ab_schedule_run,mcp__plugin_agent-bus_agent-bus__ab_schedule_delete,mcp__plugin_agent-bus_agent-bus__ab_bigfile_ls,mcp__plugin_agent-bus_agent-bus__ab_bigfile_rm",
+    "--channels",
+    "plugin:agent-bus@agent-bus-local"
+   ],
+   "given": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "DISABLE_COST_WARNINGS": "1",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "1",
+    "CLAUDE_CODE_ENABLE_CFC": "0",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   }
+  },
+  {
+   "what": "-- --chrome",
+   "args": [
+    "--",
+    "--chrome"
+   ],
+   "env": {
+    "AB_TAB_TITLE": "t",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUS_": "x",
+    "AGENT_BUS_MINE": "x",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   },
+   "opening": [
+    "--allowedTools",
+    "mcp__plugin_agent-bus_agent-bus__ab_ls,mcp__plugin_agent-bus_agent-bus__ab_call,mcp__plugin_agent-bus_agent-bus__ab_send,mcp__plugin_agent-bus_agent-bus__ab_consume,mcp__plugin_agent-bus_agent-bus__ab_reply,mcp__plugin_agent-bus_agent-bus__ab_receipt,mcp__plugin_agent-bus_agent-bus__ab_rename,mcp__plugin_agent-bus_agent-bus__ab_reset,mcp__plugin_agent-bus_agent-bus__ab_tab_title,mcp__plugin_agent-bus_agent-bus__ab_lock,mcp__plugin_agent-bus_agent-bus__ab_lock_release,mcp__plugin_agent-bus_agent-bus__ab_lock_holders,mcp__plugin_agent-bus_agent-bus__ab_lock_extend,mcp__plugin_agent-bus_agent-bus__ab_kv_get,mcp__plugin_agent-bus_agent-bus__ab_kv_set,mcp__plugin_agent-bus_agent-bus__ab_kv_delete,mcp__plugin_agent-bus_agent-bus__ab_kv_inc,mcp__plugin_agent-bus_agent-bus__ab_kv_json,mcp__plugin_agent-bus_agent-bus__ab_schedule_add,mcp__plugin_agent-bus_agent-bus__ab_schedule_list,mcp__plugin_agent-bus_agent-bus__ab_schedule_get,mcp__plugin_agent-bus_agent-bus__ab_schedule_edit,mcp__plugin_agent-bus_agent-bus__ab_schedule_enable,mcp__plugin_agent-bus_agent-bus__ab_schedule_disable,mcp__plugin_agent-bus_agent-bus__ab_schedule_run,mcp__plugin_agent-bus_agent-bus__ab_schedule_delete,mcp__plugin_agent-bus_agent-bus__ab_bigfile_ls,mcp__plugin_agent-bus_agent-bus__ab_bigfile_rm",
+    "--channels",
+    "plugin:agent-bus@agent-bus-local"
+   ],
+   "given": {
+    "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY": "1",
+    "DISABLE_COST_WARNINGS": "1",
+    "CLAUDE_CODE_AUTO_CONNECT_IDE": "false",
+    "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL": "1",
+    "CLAUDE_CODE_ENABLE_CFC": "0",
+    "AB_TAB_TITLES": "kept",
+    "AGENT_BUSY": "kept",
+    "MY_AGENT_BUS_X": "kept"
+   }
+  }
+ ],
  "rooms": [
   {
    "what": "an empty directory",
