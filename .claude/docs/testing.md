@@ -54,7 +54,7 @@ A launcher, a runner, the CLI or an MCP server without an address looks for this
 |---|---|
 | a launcher, `launcherCommand(…)` in `src/launchers/launcher-under-test.ts` | [the guard](../../src/launchers/bus-guard.ts), with the environment from `onBus` or `noBus`: it refuses, before anything connects, when the start would reach another bus than the one in `AB_TEST_BUS` |
 | a launcher or `agent-bus` from a build, or by its name in a test session's shell | the same guard in front of each: `guardedBuild`, `guardedPath` |
-| the MCP server or the light client's connector, `faceCommand(…)` in `src/mcp/face-under-test.ts` | the same check, before the start |
+| the MCP server or the light client's connector: `faceCommand(…)` in `src/mcp/face-under-test.ts`, or `server.ts` itself | the same check, before the start, `ownBus(env)`; or the start itself names the scratch address |
 | the person-mode MCP server that searches by itself | `withInstalled(…)` in `src/mcp/person.test.ts`: a root of its own with a scratch folder at `/run/agent-bus` |
 | a Go test binary, and copies of itself | `api.BlockHostSocketsForTests()` in an `init` or `TestMain` of its package |
 | a built program in a Go test, an agent, a daemon, a runner or the CLI in `smoke.sh` | no guard: the start itself names the scratch address, or the session file does |
@@ -63,9 +63,10 @@ A launcher, a runner, the CLI or an MCP server without an address looks for this
 - This machine's bus on purpose:
   - Only reading, who holds the gate lock: `smoke-options.sh`, `acceptance/guard.sh`, `agents/db/fixtures.py`.
   - By hand only: `check-deploy.sh` sends messages; `clients/examples/run.sh --live` registers records and makes tokens; `web/probe-unit.sh` reads; `acceptance/runtime-installed.ts` belongs in its container, and on a node reads before it stops.
-- The guard does not see: a shell that sets `PATH` anew; the current folder through an empty `PATH` entry; `agent-bus-mcp`, `-token`, `-admin` and `-runner` by name; a TCP address of this machine's daemon that a test names itself.
+- The guard does not see: a shell that sets `PATH` anew; the current folder through an empty `PATH` entry; `agent-bus-mcp`, `-token`, `-admin` and `-runner` by name; a TCP address of this machine's daemon on another port than 6767 and 6768. It refuses these two everywhere, so no test's daemon takes them. A login's runtime directory below `/tmp` counts as scratch, not as this machine's.
 - Guarded commands lie beside the test's scratch state, or in `tmp/guarded-commands`. Don't delete that folder during a run.
 - `cmd/agent-bus`'s tests run with a scratch `HOME`. The light client's default directory does not go by `HOME`, so a connector test passes `--dir`.
+- The tests of `cmd/agent-bus-setup` and of the packages that run `bun` fill their usual caches in the home (`pip`, `bun`, `agent-bus/db-wheels`). Nothing else of theirs goes there.
 
 **A trial by hand** of a launcher, a runner or the CLI goes through [the wrapper](../../src/launchers/trial.sh), for example `src/launchers/trial.sh ab-claude --model=haiku`. The command gets a scratch bus and home, sees nothing of this machine's `/run`, `/tmp` and `/var/tmp`, and has a network and processes of its own. It needs the built programs of the checkout, or `CLIENT_BIN`.
 

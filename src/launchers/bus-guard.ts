@@ -7,22 +7,43 @@
 // that a launcher finds on PATH get the guard before them as well (guardedPath). The guard runs in the program's own
 // environment, before it and without connecting to anything: `bun --preload bus-guard.ts launcher.ts …`, or
 // `bun bus-guard.ts` ahead of a built program.
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
-import { DARWIN_SYSTEM_RUNTIME_DIR, SYSTEM_RUNTIME_DIR, socketDirs } from "../mcp/bus.ts";
+import { DARWIN_SYSTEM_RUNTIME_DIR, SYSTEM_RUNTIME_DIR, socketDirs, userStateSocketDir } from "../mcp/bus.ts";
 import { localAddress } from "./local.ts";
 
 type Env = Record<string, string | undefined>;
 export const REFUSED = 97;
 const HERE = import.meta.path;
 
-const real = (path: string) => { try { return realpathSync(path); } catch { return path; } };
+/** `path` with every link and `..` resolved, also when its last parts are not there yet. */
+const real = (path: string, links = 40): string => {
+  try { return realpathSync(path); } catch { if (path === dirname(path)) return path; }
+  const at = join(real(dirname(path), links), basename(path));
+  try { return links ? real(resolve(dirname(at), readlinkSync(at)), links - 1) : at; } catch { return at; } // no link
+};
 const below = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
-/** Where this machine's own daemons listen. Never a test's bus, even when a test names it. */
-export const machineDirs = (uid = process.getuid!()): string[] =>
-  [SYSTEM_RUNTIME_DIR, DARWIN_SYSTEM_RUNTIME_DIR, "/var/run/agent-bus", `/run/user/${uid}/agent-bus`];
+const CHECKOUT_TMP = resolve(dirname(HERE), "../../tmp");
+const scratch = (path: string) => [CHECKOUT_TMP, tmpdir(), "/tmp"].some(dir => below(real(path), real(dir)));
+
+/** The CLI's last place on a Mac: the account's own temporary directory (internal/api/socket.go). */
+let macTemp: string[] | undefined;
+const macTempDir = (): string[] => macTemp ??= process.platform !== "darwin" ? []
+  : [Bun.spawnSync(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"]).stdout.toString().trim()].filter(Boolean).map(dir => join(dir, "agent-bus"));
+
+/** Where this machine's own daemons listen. Never a test's bus, even when a test names it. The login's own directories
+ *  count where they are not a test's scratch, and a Mac user install's everywhere, so that Linux tests it too. */
+export const machineDirs = (uid = process.getuid!(), env: Env = process.env, home = userInfo().homedir): string[] => [
+  SYSTEM_RUNTIME_DIR, DARWIN_SYSTEM_RUNTIME_DIR, "/var/run/agent-bus", `/run/user/${uid}/agent-bus`,
+  ...[env.XDG_RUNTIME_DIR && join(env.XDG_RUNTIME_DIR, "agent-bus"), userStateSocketDir({ XDG_STATE_HOME: env.XDG_STATE_HOME, HOME: home }, "darwin")]
+    .filter(dir => !!dir && !scratch(dir)) as string[],
+  userStateSocketDir({ HOME: home }, "darwin")!, ...macTempDir()];
+
+// The ports of an installed daemon (cmd/agent-busd, --addr) and of a Mac user install (cmd/agent-bus-setup,
+// darwinUserDefaultAddress). A test's own takes another one.
+const MACHINE_PORTS = ["6767", "6768"];
 
 const isSocket = (path: string) => { try { return statSync(path).isSocket(); } catch { return false; } };
 
@@ -43,7 +64,7 @@ export function reaches(env: Env, program = "launcher", args: string[] = []): st
     } catch { /* agent-bus refuses such a file itself */ }
   }
   if (env.AGENT_BUS_ADDR && !connector) return [env.AGENT_BUS_ADDR];
-  return socketDirs(env as NodeJS.ProcessEnv).flatMap(dir => [join(dir, "bus.sock"), join(dir, `user-${userInfo().username}.sock`)]).filter(isSocket);
+  return [...socketDirs(env as NodeJS.ProcessEnv), ...macTempDir()].flatMap(dir => [join(dir, "bus.sock"), join(dir, `user-${userInfo().username}.sock`)]).filter(isSocket);
 }
 
 /** Why a program started with `env` must not run, or undefined. */
@@ -55,12 +76,24 @@ export function refusal(env: Env, program = "launcher", machine = machineDirs(),
 }
 
 function unfit(address: string, env: Env, program: string, machine: string[]): string | undefined {
-  const socket = address.startsWith("/") ? real(address) : undefined;
+  const socket = address.startsWith("/") ? real(address) : undefined, web = !socket && URL.canParse(address) ? new URL(address) : undefined;
   const why = `${program} would reach ${address}`;
+  if (!socket && !/^https?:$/.test(web?.protocol ?? "")) return `${why}, which is neither an absolute path nor an http address`;
+  if (web && MACHINE_PORTS.includes(web.port)) return `${why}, the port of a machine's own bus`;
   if (socket && machine.some(dir => below(address, dir) || below(socket, real(dir)))) return `${why}, this machine's own bus`;
   const named = (env.AB_TEST_BUS ?? "").split("\n").filter(Boolean);
-  if (named.some(own => own === address || (socket && (below(address, own) || below(socket, real(own)))))) return undefined;
+  if (named.some(own => own === address || (socket && own.startsWith("/") && below(socket, real(own))))) return undefined;
   return `${why}, and the test's bus is ${named.join(", ") || "not named (AB_TEST_BUS)"}`;
+}
+
+/** `env` for a start of the MCP server or another program whose bus is the address in it: refused when that is this
+ *  machine's own, or none and the search would find one. The address in a session's file replaces it. */
+export function ownBus<T extends Env>(env: T, program = "a face"): T {
+  let address = env.AGENT_BUS_ADDR;
+  try { address = JSON.parse(readFileSync(env.AGENT_BUS_SESSION_FILE!, "utf8")).AGENT_BUS_ADDR || address; } catch { /* none, or the program refuses it itself */ }
+  const wrong = refusal({ ...env, AGENT_BUS_ADDR: address, AB_TEST_BUS: env.AGENT_BUS_ADDR || address }, program);
+  if (wrong) throw new Error(`test guard: ${wrong}`);
+  return env;
 }
 
 /** `env` for a program that a test starts on the bus at `address`. */
@@ -83,7 +116,7 @@ const COMMANDS = /^(agent-bus|ab-(claude|codex|opencode|agy))$/;
 const shim = (name: string, program: string) =>
   `#!/bin/sh\ncase "\${1:-}" in --version|--help) ;; *) ${quoted(process.execPath)} ${quoted(HERE)} ${name} "$@" >/dev/null || exit ${REFUSED};; esac\nexec ${quoted(program)} "$@"\n`;
 
-const GUARDED = "guarded-commands", CHECKOUT_TMP = resolve(dirname(HERE), "../../tmp");
+const GUARDED = "guarded-commands";
 
 /** The folder for a start's guarded commands: beside its scratch state, where they go with the test, or else the
  *  checkout's tmp/. Never in the person's home. */

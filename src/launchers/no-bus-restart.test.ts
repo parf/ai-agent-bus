@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
-import { REFUSED, guardedBuild, guardedPath, machineDirs, refusal } from "./bus-guard.ts";
+import { REFUSED, guardedBuild, guardedPath, machineDirs, noBus, ownBus, refusal } from "./bus-guard.ts";
 import { launcherCommand } from "./launcher-under-test.ts";
 
 // J13: without a bus, a restart after the first session's transcript exists
@@ -212,6 +212,46 @@ test("the guard goes by the address a program would really reach, and never lets
   expect(address("cli") ?? "passed").toContain(join(dir, "run/agent-bus"));
   for (const own of ["/run/agent-bus/bus.sock", `/run/user/${process.getuid!()}/agent-bus/bus.sock`])
     expect(refusal({ ...env, AGENT_BUS_ADDR: own, AB_TEST_BUS: own }, "launcher", machineDirs())).toContain("this machine's own bus");
+}));
+
+test("the guard sees through an address that a test names itself", () => beside(async ({ dir, socket, env }) => {
+  const other = [join(dir, "no-machine")], named = join(dir, "named");
+  const why = (address: string, bus = address, machine = other) => refusal({ ...env, AGENT_BUS_ADDR: address, AB_TEST_BUS: bus }, "launcher", machine) ?? "passed";
+  mkdirSync(named);
+  for (const own of ["http://127.0.0.1:6767", "https://bus.example:6767", "http://[::1]:6767/", "http://127.0.0.1:6768"]) expect(why(own)).toContain("the port of a machine's own bus");
+  expect(why("https://bus.example")).toBe("passed");
+  for (const odd of ["run/agent-bus/bus.sock", "../run/agent-bus/bus.sock", "unix:/run/agent-bus/bus.sock", "127.0.0.1:6767"]) expect(why(odd)).toContain("neither an absolute path nor an http address");
+  // Neither `..` nor a link leads out of a named folder, there or not there yet, and `..` does not hide the machine's.
+  symlinkSync(socket, join(named, "link.sock"));
+  symlinkSync(join(dir, "run"), join(named, "folder"));
+  symlinkSync("../later/bus.sock", join(named, "nowhere.sock")); // nothing is there yet
+  symlinkSync("../round.sock", join(named, "round.sock"));
+  symlinkSync("round.sock", join(dir, "round.sock"));
+  // A machine's folder counts as written too: a link in it may lead out.
+  expect(why(`${named}/folder/x.sock`, dir, [join(named, "folder/x.sock")])).toContain("this machine's own bus");
+  symlinkSync(named, join(dir, "machine"));
+  symlinkSync(join(dir, "elsewhere.sock"), join(named, "out.sock"));
+  expect(why(`${dir}/machine/out.sock`, dir, [join(dir, "machine")])).toContain("this machine's own bus");
+  for (const out of ["../run/agent-bus/bus.sock", "../later/bus.sock", "link.sock", "nowhere.sock", "folder/agent-bus/bus.sock", "folder/later.sock"])
+    expect(why(`${named}/${out}`, named)).toContain(`the test's bus is ${named}`);
+  expect(why(`${named}/later.sock`, named)).toBe("passed");
+  expect(why(`${named}/round.sock`, named)).toBeString(); // links in a ring end the search
+  expect(why("/nonexistent/../run/agent-bus/bus.sock", undefined, machineDirs())).toContain("this machine's own bus");
+  // The login's own folders, where they are no test's scratch; a Mac user install's.
+  const mine = machineDirs(1, { XDG_RUNTIME_DIR: "/srv/run/someone", XDG_STATE_HOME: "/srv/state" }, "/home/someone");
+  for (const own of ["/run/user/1/agent-bus", "/srv/run/someone/agent-bus", "/srv/state/agent-bus", "/home/someone/.local/state/agent-bus"]) expect(mine).toContain(own);
+  expect(machineDirs(1, { XDG_RUNTIME_DIR: env.XDG_RUNTIME_DIR, XDG_STATE_HOME: env.XDG_STATE_HOME }, "/home/someone").filter(d => d.startsWith(dir))).toEqual([]);
+  // A start whose bus is the one in its environment: without an address it would search, and find this one.
+  expect(() => ownBus(env)).toThrow(`test guard: a face would reach ${socket}, and the test's bus is not named`);
+  expect(() => ownBus({ ...env, AGENT_BUS_ADDR: "http://127.0.0.1:6767" })).toThrow("the port of a machine's own bus");
+  expect(ownBus({ ...env, AGENT_BUS_ADDR: "http://127.0.0.1:1" }).AGENT_BUS_ADDR).toBe("http://127.0.0.1:1");
+  // The face takes its bus from a session's file, when it is given one.
+  const session = (address: string) => { const file = join(dir, "own.json"); writeFileSync(file, JSON.stringify({ AGENT_BUS_ADDR: address })); return { ...env, AGENT_BUS_SESSION_FILE: file }; };
+  expect(() => ownBus({ ...session("/run/agent-bus/bus.sock"), AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toThrow("a face would reach /run/agent-bus/bus.sock, this machine's own bus");
+  expect(() => ownBus(session("http://127.0.0.1:6767"))).toThrow("the port of a machine's own bus");
+  expect(() => ownBus({ ...session("http://127.0.0.1:2"), AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toThrow("the test's bus is http://127.0.0.1:1");
+  expect(() => ownBus({ ...session("http://127.0.0.1:1"), AGENT_BUS_ADDR: "http://127.0.0.1:1" })).not.toThrow();
+  expect(ownBus(noBus(env)).AGENT_BUS_ADDR).toStartWith("/nonexistent/");
 }));
 
 // The way launchers of a test reached a live bus: a session of the test, on the test's bus, whose shell had lost its

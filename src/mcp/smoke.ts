@@ -8,13 +8,15 @@ import { shareFixtureInbox } from "./smoke-access.ts";
 // by field. Asserting only that ab_reply *said* it replied passed happily
 // with the routing mutated to nonsense.
 
+import { ownBus } from "../launchers/bus-guard.ts";
 import { Bus } from "./bus.ts";
 import { version } from "./version.ts";
 
 import { Pending, drain, lines } from "./rpc.ts";
+delete process.env.AGENT_BUS_SESSION_FILE; // a session that starts this by hand is not the face under test
 const proc = Bun.spawn(["bun", "run", "server.ts"], {
   stdin: "pipe", stdout: "pipe", stderr: "pipe",
-  env: { ...process.env },
+  env: ownBus({ ...process.env }),
   cwd: import.meta.dir,
 });
 

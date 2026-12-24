@@ -466,7 +466,7 @@ try {
       // bus, and must never reach the live one (docs/06-launchers.md#smart-launchers).
       const empty = join(out, "no-sockets"); mkdirSync(empty);
       const runtimeDir = join(out, "no-runtime-dir"); mkdirSync(runtimeDir, { mode: 0o700 });
-      const wrap = ["unshare", "-r", "--mount", "sh", "-c", `mount --bind "$0" /run/agent-bus && exec unshare --user --map-user=${process.getuid!()} --map-group=${process.getgid!()} "$@"`, empty];
+      const wrap = ["unshare", "-r", "--mount", "sh", "-c", `mount --bind "$0" /run/agent-bus && { [ ! -d /run/user/${process.getuid!()}/agent-bus ] || mount --bind "$0" /run/user/${process.getuid!()}/agent-bus; } && exec unshare --user --map-user=${process.getuid!()} --map-group=${process.getgid!()} "$@"`, empty];
       const unconfigured = Object.fromEntries(Object.keys(ownerEnv).filter(k => k.startsWith("AGENT_BUS_")).map(k => [k, undefined])) as Record<string, undefined>;
       const plain = launch("plain", dirs["plain dir"]!, [], { ...unconfigured, AGENT_BUS_REALM: undefined, XDG_RUNTIME_DIR: runtimeDir }, wrap); open.push(plain);
       await until(() => plain.said("bus is not configured; starting a plain runtime session"), "the launcher says the bus is not configured and starts a plain session", 30000, [plain]);

@@ -3,7 +3,7 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join, resolve } from "node:path";
-import { refusal } from "../launchers/bus-guard.ts";
+import { ownBus } from "../launchers/bus-guard.ts";
 
 const program = process.env.AB_FACE_PROGRAM;
 export const LIGHT = !!program;
@@ -12,8 +12,7 @@ const TMP = resolve(import.meta.dir, "../../tmp");
 
 /** How to start the face for a session with this environment, and what to do once it has gone. */
 export function faceCommand(env: Record<string, string>): { command: string; args: string[]; env: Record<string, string>; end: () => unknown } {
-  const wrong = refusal({ ...env, AB_TEST_BUS: env.AGENT_BUS_ADDR }, "a face");
-  if (wrong) throw new Error(`test guard: ${wrong}`);
+  ownBus(env);
   if (!program) return { command: process.execPath, args: [join(import.meta.dir, "server.ts")], env, end: () => {} };
   // Without an address the client would look for a bus by itself, and find the live one.
   if (!env.AGENT_BUS_ADDR) throw new Error("a test session must name its own scratch bus");

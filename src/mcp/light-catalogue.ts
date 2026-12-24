@@ -4,6 +4,7 @@
 // running face answers. face.test.ts fails when the copy is behind.
 // It also records how this face answers a set of calls, which the Go tools must
 // answer alike. After changing a tool: bun mcp/light-catalogue.ts
+import { ownBus } from "../launchers/bus-guard.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +47,7 @@ async function face(dir: string, launcher?: (addr: string) => Record<string, str
     return new Response(r.status === 204 ? null : r.body ?? "", { status: r.status ?? 200, headers: r.headers });
   } });
   const proc = Bun.spawn([process.execPath, fileURLToPath(new URL("server.ts", import.meta.url))], {
-    env: { PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test", AGENT_BUS_BIGFILE_DIR: dir, ...launcher?.(`http://127.0.0.1:${daemon.port}`) },
+    env: ownBus({ PATH: process.env.PATH ?? "", AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#face@test", AGENT_BUS_BIGFILE_DIR: dir, ...launcher?.(`http://127.0.0.1:${daemon.port}`) }),
     stdin: "pipe", stdout: "pipe", stderr: "ignore",
   });
   const lines = proc.stdout.pipeThrough(new TextDecoderStream()).getReader();
