@@ -345,6 +345,7 @@ For `ab-claude` and `ab-agy`:
 - When it is set, the CLI takes its token, name, address and TLS pin from that file, never from the environment the runtime started with.
 - A file that cannot be read refuses the call and names the file; the CLI never falls back to the environment's identity.
 - A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone.
+- After another session has taken the name over (`--take-over`), `agent-bus` in the old session's shell refuses every call and names the session file. A command that was already running then goes on under the name, such as `agent-bus consume --follow`: stop it yourself.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
 - For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `agent-bus`.
 - For a one-off call on another bus: `env -u AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN=<its token> agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.

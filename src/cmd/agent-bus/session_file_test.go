@@ -527,3 +527,42 @@ func TestAnotherSpellingOfTheSessionsBusIsRefusedToo(t *testing.T) {
 	}
 	noneSent(t, map[string]*seenTokens{"the session's bus": toSession})
 }
+
+// J271: after --take-over the file still holds the name and its token, which
+// are the other session's now. No verb acts under them; help and the version
+// need no bus and still answer.
+func TestASessionThatLostItsNameActsNoMoreUnderIt(t *testing.T) {
+	session, toSession := countingServer(t)
+	other, toOther := countingServer(t)
+	lost := map[string]string{"AGENT_BUS_ADDR": session.URL, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#claude/s@h", "AGENT_BUS_LOST": "1"}
+	env := map[string]string{"AGENT_BUS_SESSION_FILE": writeSession(t, lost), "AGENT_BUS_ADDR": session.URL, "AGENT_BUS_TOKEN": "session-token"}
+	for _, args := range [][]string{{"status"}, {"ls"}, {"send", "#x@h", "hi"}, {"consume", "--wait=1s"}, {"call", "#x@h", "hi"}, {"release", "rec@h", "gate"}, {"token", "#x@h"}, {"--addr=" + other.URL, "status"}} {
+		out, err := cliRun(t, env, args...)
+		if err == nil {
+			t.Errorf("%q: not refused:\n%s", args, out)
+			continue
+		}
+		for _, want := range []string{"AGENT_BUS_SESSION_FILE " + env["AGENT_BUS_SESSION_FILE"] + ":", "another session has taken over the name #claude/s@h (--take-over)", "nothing was sent", actOutside} {
+			if !strings.Contains(out, want) {
+				t.Errorf("%q: the refusal does not say %q:\n%s", args, want, out)
+			}
+		}
+	}
+	noneSent(t, map[string]*seenTokens{"the session's bus": toSession, "the other bus": toOther})
+	for _, args := range [][]string{{"help"}, {"--help"}, {"send", "-h"}, {"--version"}} {
+		if out, err := cliRun(t, env, args...); err != nil || strings.Contains(out, "taken over") {
+			t.Errorf("%q: %v\n%s", args, err, out)
+		}
+	}
+	// A take-over that was refused takes the mark back.
+	delete(lost, "AGENT_BUS_LOST")
+	env["AGENT_BUS_SESSION_FILE"] = writeSession(t, lost)
+	if out, err := cliRun(t, env, "status"); strings.Contains(out, "taken over") {
+		t.Errorf("without the mark: %v\n%s", err, out)
+	}
+	toSession.Lock()
+	defer toSession.Unlock()
+	if len(toSession.tokens) == 0 {
+		t.Error("without the mark nothing reached the session's bus")
+	}
+}

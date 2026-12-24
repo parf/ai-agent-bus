@@ -27,7 +27,9 @@ const actOutside = "As your User: " + withoutSession + "\nOn another bus: env -u
 // the file's bus alone, and a rename never moves the bus: a call naming any
 // other address, by --addr or AGENT_BUS_ADDR, is refused before anything is
 // sent. The comparison is of the strings as given, so another spelling of the
-// same bus is refused too, and the refusal shows both
+// same bus is refused too, and the refusal shows both. A session whose name
+// another one took over keeps its file with AGENT_BUS_LOST in it, and the token
+// there now speaks for that other session: every call is refused
 // (docs/06-launchers.md#the-sessions-shell-after-a-rename).
 func loadSessionFile() error {
 	path := os.Getenv("AGENT_BUS_SESSION_FILE")
@@ -41,6 +43,9 @@ func loadSessionFile() error {
 	var env map[string]any
 	if err := json.Unmarshal(data, &env); err != nil {
 		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s is not a session file: %v.\n%s", path, err, actOutside)
+	}
+	if env["AGENT_BUS_LOST"] == "1" {
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: another session has taken over the name %v (--take-over); nothing was sent.\n%s", path, env["AGENT_BUS_NAME"], actOutside)
 	}
 	bus, _ := env["AGENT_BUS_ADDR"].(string)
 	named, by := cliAddress, "--addr"
