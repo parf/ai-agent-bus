@@ -7,7 +7,7 @@ work directly, area affinity and change-type review triggers. Adopted from the m
 
 ## On start
 
-Read your role file, this file, `CLAUDE.md` and `CLAUDE.local.md`, then your checkpoint if you have one.
+Read your role file, this file, `CLAUDE.md` and `CLAUDE.local.md`, then [your checkpoint](#where-notes-live) if you have one.
 Confirm your role and current assignment to whoever told you to read it, in one line. If you have no
 assignment, wait: a team launch is not a task.
 
@@ -84,6 +84,12 @@ Owner, 2026-12-06: the Mac is short on disk.
 - Every Mac job removes what it put in `~/agent-bus-dev` before it reports: archives, unpacked bundles, proof files and backups.
 - Copy the evidence back to `tmp/` here first.
 - The report gives `du -sh ~/agent-bus-dev`: 0, or it names what stays and why.
+
+## Where notes live
+
+- Checkpoints, handoffs, follow-ups and other working notes live in `~/.local/state/ab-dvp-notes/<role>/`, the role without `ab-`, such as `w1b` or `qa2`: folder 700, files 600.
+- None of them goes into the repository, whatever the file is called. A finished result goes to its plan or issue.
+- An older note under `.ai-team/` stays unstaged until it has moved.
 
 ## Hand-off checklist
 

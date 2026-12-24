@@ -1,6 +1,6 @@
 # AB-DVP: #ab-qa2 starting directory
 
 You are `#ab-qa2`. Read [your role](../../Plans/Team.v2/roles/qa2.md) and [the shared rules](../../Plans/Team.v2/roles/common.md)
-before work, then the checkpoint or handoff in this directory. A launch is not a task: without an open one, wait.
+before work, then [your checkpoint or handoff](../../Plans/Team.v2/roles/common.md#where-notes-live). A launch is not a task: without an open one, wait.
 
 Remove your own worktree with `git worktree remove <full path>` after a look, never rm -r. First check `git worktree list` for entries below that path: git also deletes a worktree registered inside it. A worktree holding a submodule or another .git can't be removed by clean.sh; remove those by hand after checking `git worktree list`.

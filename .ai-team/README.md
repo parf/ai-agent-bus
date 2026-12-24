@@ -23,7 +23,7 @@ Who starts, stops and releases roles: [shared rules § Starting and leaving](../
 - [start-agents.sh](start-agents.sh) hands over to the shared engine in `~/src/ai-team`. [roster](roster) names each role's account;
   [team.conf](team.conf) holds names, directories and environment. Account launchers: `~/.config/ai-team/accounts.toml`.
 - The former tmux starter is in [archive/tmux-v2](archive/tmux-v2/README.md).
-- Each working directory keeps its handoff and checkpoint notes in Git.
+- Handoff and checkpoint notes live [outside the repository](../Plans/Team.v2/roles/common.md#where-notes-live).
 - [Team roles](../Plans/Team.v2/README.md#roles) define responsibilities.
 - Gate and deployment scripts live here alongside the launcher.
 - Secrets, logs, caches, compiled probes and generated test output are ignored.
