@@ -1946,6 +1946,60 @@
      ],
      "name": "#claude/a",
      "error": "resumed session has a different bus name; use its existing identity"
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": " #Claude/A ",
+     "claude": [
+      "--resume",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": " ",
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "name": "#CLAUDE/A",
+     "claude": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "name": " #Claude/A",
+     "error": "resumed session has a different bus name; use its existing identity"
     }
    ]
   },

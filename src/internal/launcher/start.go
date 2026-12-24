@@ -17,6 +17,7 @@ type Start struct {
 	newID    string // --session-id's
 	resuming bool   // --resume is there
 	askAI    bool   // Ask AI's own start
+	name     string // the bus name asked for, or ""
 }
 
 var (
@@ -30,14 +31,17 @@ var (
 // NewStart reads args, Claude's own by now, and refuses what cannot be bound to
 // one session before anything is locked, asked or written. It reads nothing in
 // prompt, which starts with "--" and goes to Claude as it is.
-func NewStart(args, prompt []string, fresh bool) (Start, error) {
-	return newStart(args, prompt, fresh, false, "")
+//
+// name is AGENT_BUS_NAME as it is set, or "". Capitals and spaces around it do
+// not count.
+func NewStart(args, prompt []string, fresh bool, name string) (Start, error) {
+	return newStart(args, prompt, fresh, false, name)
 }
 
 // NewAskAIStart is NewStart for the start that Ask AI's runner makes. It names
-// its session by --session-id, and a restart finds that session's binding. name
-// is AGENT_BUS_NAME: under any other name than the one the runner sets, nothing
-// would mark the session as Ask AI's.
+// its session by --session-id, and a restart finds that session's binding. It
+// needs a name: under any other than the one the runner sets, nothing would mark
+// the session as Ask AI's.
 //
 // A start is Ask AI's as soon as AGENT_BUS_ASK_AI_BRIDGE is set, even to
 // nothing: the caller refuses a path that is empty or relative, and never takes
@@ -47,13 +51,13 @@ func NewAskAIStart(args, prompt []string, fresh bool, name string) (Start, error
 }
 
 func newStart(args, prompt []string, fresh, askAI bool, name string) (Start, error) {
-	s := Start{askAI: askAI, args: args, prompt: prompt, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...)}
+	s := Start{askAI: askAI, args: args, prompt: prompt, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...), name: strings.ToLower(strings.TrimSpace(name))}
 	switch {
 	case askAI && s.newID == "":
 		return Start{}, errors.New("an Ask AI start needs --session-id <uuid>")
 	case fresh && (s.resuming || has(args, continueFlags...) || has(args, "--session-id")):
 		return Start{}, errors.New("--fresh starts a new session; it cannot be combined with a resume selector")
-	case askAI && strings.TrimSpace(name) == "":
+	case askAI && s.name == "":
 		return Start{}, errors.New("an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME")
 	case has(args, unboundFlags...):
 		return Start{}, errors.New("this session mode cannot be bound by the launcher; start an interactive session")
@@ -66,17 +70,16 @@ func newStart(args, prompt []string, fresh, askAI bool, name string) (Start, err
 }
 
 // Candidates are the sessions this start may take, the best first. None means a
-// new one. sessions is the directory's, the newest first; explicit is the bus
-// name asked for, or "".
+// new one. sessions is the directory's, the newest first.
 //
-// An explicit name takes the newest session that has it. When none does, it
+// A start under a bus name takes the newest session that has it. When none does, it
 // takes the directory's newest unless that has a name already.
 //
 // An ordinary start passes over the sessions that Ask AI opened, and refuses one
 // that is asked for; Ask AI's own start does not. A binding that makes no sense
-// stops only a start that needs it. One without a selector and under an explicit
-// name needs them all: any of them may hold that name.
-func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string) ([]Session, error) {
+// stops only a start that needs it. One without a selector and under a bus name
+// needs them all: any of them may hold that name.
+func (s Start) Candidates(sessions []Session, bindings Bindings) ([]Session, error) {
 	asked := sessions
 	if s.newID != "" {
 		asked = []Session{{ID: s.newID}}
@@ -100,7 +103,7 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 		return found, nil
 	case s.fresh || len(sessions) == 0:
 		return nil, nil
-	case explicit == "":
+	case s.name == "":
 		return sessions[:1], nil
 	}
 	var mine []Session
@@ -110,7 +113,7 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 		if err != nil {
 			return nil, err
 		}
-		if saved != nil && saved.fits(explicit) && mine == nil {
+		if saved != nil && saved.fits(s.name) && mine == nil {
 			mine = []Session{session}
 		}
 		newestBound = newestBound || i == 0 && saved != nil
@@ -129,13 +132,13 @@ type Taken struct {
 }
 
 // Take reads the binding of the session this start locked, one of its
-// Candidates or a new one. Under an explicit name, a resumed session must have
+// Candidates or a new one. Under a bus name, a resumed session must have
 // that name already.
 //
 // Which session is right, Candidates decides. Take refuses only another ID than
 // --session-id's, another ID or title than --resume's, and an old session under
 // --fresh.
-func (s Start) Take(session Session, bindings Bindings, explicit string) (Taken, error) {
+func (s Start) Take(session Session, bindings Bindings) (Taken, error) {
 	if has(s.args, "--dangerously-load-development-channels") {
 		return Taken{}, errors.New("use the approved agent-bus channel plugin; development channels are not supported")
 	}
@@ -146,7 +149,7 @@ func (s Start) Take(session Session, bindings Bindings, explicit string) (Taken,
 	if err != nil {
 		return Taken{}, err
 	}
-	if saved != nil && explicit != "" && !saved.fits(explicit) {
+	if saved != nil && s.name != "" && !saved.fits(s.name) {
 		return Taken{}, errors.New("resumed session has a different bus name; use its existing identity")
 	}
 	return Taken{saved, s.claudeArgs(session)}, nil

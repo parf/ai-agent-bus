@@ -251,7 +251,7 @@ func TestASessionsBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range e.Explicit {
-		if got, err := (Start{}).Take(Session{ID: other}, b, c.Name); said(err) != c.Error || !reflect.DeepEqual(got.Saved, c.Saved) {
+		if got, err := (Start{name: c.Name}).Take(Session{ID: other}, b); said(err) != c.Error || !reflect.DeepEqual(got.Saved, c.Saved) {
 			t.Errorf("as %q: %v, %v; want %v, %q", c.Name, got.Saved, err, c.Saved, c.Error)
 		}
 	}
@@ -293,7 +293,7 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if c.AskAI {
 		s, err = NewAskAIStart(rest, o.Prompt, o.Fresh, c.Name)
 	} else {
-		s, err = NewStart(append(rest, "--settings", "<settings>"), o.Prompt, o.Fresh)
+		s, err = NewStart(append(rest, "--settings", "<settings>"), o.Prompt, o.Fresh, c.Name)
 	}
 	if err != nil {
 		return nil, "", err
@@ -302,7 +302,7 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if err != nil {
 		return nil, "", err
 	}
-	candidates, err := s.Candidates(sessions, bindings, c.Name)
+	candidates, err := s.Candidates(sessions, bindings)
 	if err != nil {
 		return nil, "", err
 	}
@@ -310,7 +310,7 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if len(candidates) > 0 {
 		session = candidates[0]
 	}
-	taken, err := s.Take(session, bindings, c.Name)
+	taken, err := s.Take(session, bindings)
 	if err != nil {
 		return nil, "", err
 	}
@@ -371,13 +371,13 @@ func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
 }
 
 func TestATranscriptRemovedSinceTheListingStartsAnew(t *testing.T) {
-	s, err := NewStart(nil, nil, false)
+	s, err := NewStart(nil, nil, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "gone.jsonl")
 	for _, want := range []string{"--session-id", "--resume"} {
-		if got, err := s.Take(Session{ID: "x", File: file}, Bindings{dir: t.TempDir()}, ""); err != nil || got.Args[0] != want {
+		if got, err := s.Take(Session{ID: "x", File: file}, Bindings{dir: t.TempDir()}); err != nil || got.Args[0] != want {
 			t.Errorf("%q, %v; want %s", got.Args, err, want)
 		}
 		write(t, file, "")
@@ -404,17 +404,17 @@ func TestAStartTakesOnlyTheSessionItAsksFor(t *testing.T) {
 		{[]string{"-c", "--resume", a}, false, []Session{mine}, []Session{{}, others}},
 		{[]string{"--session-id", a}, false, []Session{{ID: a}}, []Session{{}, others}},
 	} {
-		s, err := NewStart(c.args, nil, c.fresh)
+		s, err := NewStart(c.args, nil, c.fresh, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, session := range c.yes {
-			if got, err := s.Take(session, b, ""); err != nil || len(got.Args) == 0 {
+			if got, err := s.Take(session, b); err != nil || len(got.Args) == 0 {
 				t.Errorf("%q, fresh %v, does not take %+v: %v", c.args, c.fresh, session, err)
 			}
 		}
 		for _, session := range c.no {
-			if got, err := s.Take(session, b, ""); err == nil || got.Args != nil {
+			if got, err := s.Take(session, b); err == nil || got.Args != nil {
 				t.Errorf("%q, fresh %v, takes %+v: %q", c.args, c.fresh, session, got.Args)
 			}
 		}
@@ -422,8 +422,8 @@ func TestAStartTakesOnlyTheSessionItAsksFor(t *testing.T) {
 	// A binding that makes no sense: no arguments, however the session was chosen.
 	write(t, b.file(a), "{")
 	for _, args := range [][]string{nil, {"-c"}, {"--resume", a}, {"--session-id", a}} {
-		s, _ := NewStart(args, nil, false)
-		if got, err := s.Take(mine, b, ""); err == nil || got.Args != nil {
+		s, _ := NewStart(args, nil, false, "")
+		if got, err := s.Take(mine, b); err == nil || got.Args != nil {
 			t.Errorf("%q passes over a broken binding: %q", args, got.Args)
 		}
 	}
@@ -440,9 +440,9 @@ func TestAskAIsSessionsOfEachRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, _ := NewStart(nil, nil, false)
+	s, _ := NewStart(nil, nil, false, "")
 	for id, taken := range map[string]int{"label": 0, "named": 0, "mine": 1, "near": 1} {
-		if got, err := s.Candidates([]Session{{ID: id}}, b, ""); err != nil || len(got) != taken {
+		if got, err := s.Candidates([]Session{{ID: id}}, b); err != nil || len(got) != taken {
 			t.Errorf("%s: %v, %v; want %d", id, got, err, taken)
 		}
 	}
@@ -450,12 +450,12 @@ func TestAskAIsSessionsOfEachRuntime(t *testing.T) {
 		if err := b.Save("base", Binding{"#codex/x", base}); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := s.Candidates([]Session{{ID: "base"}}, b, ""); err != nil || len(got) != 1 {
+		if got, err := s.Candidates([]Session{{ID: "base"}}, b); err != nil || len(got) != 1 {
 			t.Errorf("based on %s: %v, %v", base, got, err)
 		}
 	}
 	sessions := []Session{{ID: "label"}, {ID: "named"}, {ID: "near"}, {ID: "mine"}}
-	if got, err := s.Candidates(sessions, b, ""); err != nil || len(got) != 1 || got[0].ID != "near" {
+	if got, err := s.Candidates(sessions, b); err != nil || len(got) != 1 || got[0].ID != "near" {
 		t.Errorf("%v, %v", got, err)
 	}
 	if len(sessions) != 4 || sessions[0].ID != "label" {
@@ -470,11 +470,48 @@ func TestABrokenBindingStopsOnlyAStartThatNeedsIt(t *testing.T) {
 	}
 	write(t, b.file("two"), "{")
 	sessions := []Session{{ID: "one"}, {ID: "two"}}
-	s, _ := NewStart(nil, nil, false)
-	if got, err := s.Candidates(sessions, b, ""); err != nil || len(got) != 1 || got[0].ID != "one" {
+	s, _ := NewStart(nil, nil, false, "")
+	if got, err := s.Candidates(sessions, b); err != nil || len(got) != 1 || got[0].ID != "one" {
 		t.Errorf("without a name: %v, %v", got, err)
 	}
-	if _, err := s.Candidates(sessions, b, "#claude/x"); err == nil || !strings.Contains(err.Error(), b.file("two")) {
+	s, _ = NewStart(nil, nil, false, "#claude/x")
+	if _, err := s.Candidates(sessions, b); err == nil || !strings.Contains(err.Error(), b.file("two")) {
 		t.Errorf("with a name: %v", err)
+	}
+}
+
+// Capitals and spaces around AGENT_BUS_NAME do not count, and spaces alone are
+// no name, for every use of it.
+func TestABusNameIsReadOnceForTheWholeStart(t *testing.T) {
+	b, err := OpenBindings(t.TempDir(), "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	for session, name := range map[string]string{"first": "#claude/x", id: "#claude/mine"} {
+		if err := b.Save(session, Binding{name, name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions := []Session{{ID: "first"}, {ID: id}}
+	for name, want := range map[string]string{" #Claude/MINE ": id, " ": "first", "": "first"} {
+		s, err := NewStart(nil, nil, false, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Candidates(sessions, b)
+		if err != nil || len(got) != 1 || got[0].ID != want {
+			t.Fatalf("under %q: %v, %v; want %s", name, got, err, want)
+		}
+		if _, err := s.Take(got[0], b); err != nil {
+			t.Errorf("under %q, taking %s: %v", name, want, err)
+		}
+	}
+	s, err := NewAskAIStart([]string{"--session-id", id}, nil, false, " #Claude/MINE ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Take(Session{ID: id}, b); err != nil || got.Saved == nil {
+		t.Errorf("Ask AI's own: %v, %v", got.Saved, err)
 	}
 }

@@ -119,6 +119,8 @@ const rooms: Room[] = [
   { what: "bound sessions", transcripts: [{ id: A, at: 1000, bound: bound("#claude/a") }, { id: B, at: 4000, bound: bound("#claude/b.2", "#claude/b") }, { id: C, at: 3000 }, { id: D, at: 2000, bound: bound("#claude/a") }], starts: [
     plain([], "#claude/a"), plain([], "#claude/b"), plain([], "#claude/b.2"), plain([], "#claude/new"), plain(["-c"], "#claude/a"), plain(["--fresh"], "#claude/a"),
     plain(["--resume", A], "#claude/a"), plain(["--resume", B], "#claude/a"),
+    // Capitals and spaces around the name.
+    plain([], " #Claude/A "), plain([], " "), plain(["--resume", A], "#CLAUDE/A"), plain(["--resume", B], " #Claude/A"),
   ] },
   { what: "marks that make no sense", transcripts: [{ id: A, at: 4000, mark: "{" }, { id: B, at: 3000, bound: bound("#claude/b") }, { id: C, at: 2000, mark: '{"name":"n"}' }, { id: E, at: 1000, mark: "" }], starts: [
     plain([]), plain(["-c", "x"]), plain([], "#claude/b"), plain([], "#claude/new"), plain(["--resume", A]), plain(["--resume", A], "#claude/b"), plain(["--resume", B]), plain(["--resume", B], "#claude/b"),
