@@ -158,15 +158,23 @@ const linux = process.platform === "linux";
 
 /** Our listener on `host`, another process's listener from `other` on its
  * port, then `check`. Both stop whatever happens, even when another process
- * already holds the port `other` asks for (J224). */
+ * already holds the port `other` asks for (J224): a port that was free at our
+ * address may be taken at the other one, so then a new child gets a new port,
+ * ten at most (J272). */
 async function besideOurs(host: string, reusePort: boolean, other: (port: number) => ReturnType<typeof Bun.serve>,
   check: (own: { proc: ChildProcess; port: number }) => void) {
-  const own = await ownListener(host, reusePort);
-  let theirs: ReturnType<typeof Bun.serve> | undefined;
-  try {
-    theirs = other(own.port);
-    check(own);
-  } finally { theirs?.stop(true); await stopRuntime({ proc: own.proc }); }
+  for (let attempt = 1; ; attempt++) {
+    const own = await ownListener(host, reusePort);
+    let theirs: ReturnType<typeof Bun.serve> | undefined;
+    try {
+      try { theirs = other(own.port); }
+      catch (error) {
+        if ((error as { code?: string }).code !== "EADDRINUSE" || attempt === 10) throw error;
+        continue;
+      }
+      return check(own);
+    } finally { theirs?.stop(true); await stopRuntime({ proc: own.proc }); }
+  }
 }
 
 test.if(linux)("another process on our port at another specific address leaves our listener ours", async () => {
@@ -192,11 +200,33 @@ test.if(linux)("an IPv6 loopback listener of ours is not refused for an IPv4 loo
 // J224: on a busy gate the other listener's port may be taken already; our
 // child still stops, so it never outlives the test run.
 test("our listener stops when the other listener cannot start", async () => {
-  const taken = new Error("EADDRINUSE: the port is taken");
-  await expect(besideOurs("127.0.0.1", false, () => { throw taken; }, () => {})).rejects.toBe(taken);
+  const broken = new Error("no listener here"), before = ownListeners.length;
+  await expect(besideOurs("127.0.0.1", false, () => { throw broken; }, () => {})).rejects.toBe(broken);
+  expect(ownListeners).toHaveLength(before + 1);
   const own = ownListeners.at(-1)!;
   expect(own.exitCode !== null || own.signalCode !== null).toBe(true);
 });
+
+test("a port that is taken at the other address leads to another one, ten at most", async () => {
+  // Really taken: the error is the one Bun gives.
+  const holder = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("holder") });
+  const serve = (port: number) => Bun.serve({ hostname: "127.0.0.1", port, fetch: () => new Response("other") });
+  const stopped = (from: number) => ownListeners.slice(from).map(own => own.exitCode !== null || own.signalCode !== null);
+  try {
+    let before = ownListeners.length;
+    const asked: number[] = [], checked: number[] = [];
+    await besideOurs("127.0.0.1", false, port => {
+      asked.push(port);
+      return asked.length === 1 ? serve(holder.port!) : Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("other") });
+    }, own => { checked.push(own.port); });
+    expect(asked).toHaveLength(2);
+    expect(checked).toEqual([asked[1]!]);
+    expect(stopped(before)).toEqual([true, true]);
+    before = ownListeners.length;
+    await expect(besideOurs("127.0.0.1", false, () => serve(holder.port!), () => {})).rejects.toMatchObject({ code: "EADDRINUSE" });
+    expect(stopped(before)).toEqual(Array(10).fill(true));
+  } finally { holder.stop(true); }
+}, 30_000);
 
 test("the address rule: the same address or a wildcard of its family covers ours; another specific address does not", () => {
   const v4 = [127, 0, 0, 1], v6 = [...Array(15).fill(0), 1], any6 = Array(16).fill(0);
