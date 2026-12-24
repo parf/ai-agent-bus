@@ -20,6 +20,8 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A landing that changes an agent runs that agent's [whole suite](#agent-shards) instead of its fast list.
+- The fast lists hold only a few named Go tests, so a green gate says little about a changed Go package. The author runs each changed package in full on the final commit, such as `go test -count=1 ./cmd/agent-bus` in `src/`, and the tests of the packages that import it where that takes seconds.
+  - The hand-over and the reader's verdict name the packages and the commit they ran on. A run of whole packages is a hand-run suite: it takes [the gate lock](#the-gate-lock).
 - Every `*.test.ts` file of `src/launchers` and `src/mcp` runs whole in a fast list, so a change to either runs them all. A file left out has its reason under `not_fast` in that map. `src/check-test-lists.py` fails for a file that is in neither.
 - `src/mcp/face.test.ts` takes 27 s, so it is left out. A landing that changes `src/mcp` runs it as the check `face_tests`, with the whole suites and under the same rules.
 - A fast candidate over 15 seconds fails with a report that names each command it had to stop. It must be narrowed, never given a bigger budget.
