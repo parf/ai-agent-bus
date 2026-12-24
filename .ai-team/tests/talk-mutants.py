@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Break one rule of the Talk agent at a time, and see the test named for it fail on an assertion.
+"""Break one rule of the Talk agent, or of the subscription rules it shares, at a time, and see the test named for it fail
+on an assertion.
 
 Take the lock `slow` on `smoke-gate` first (.claude/docs/testing.md#the-gate-lock); --check needs none. Then:
      python3 .ai-team/tests/talk-mutants.py [id ...]   (every fault, or those named; about 80 s for all)
@@ -21,6 +22,7 @@ import time
 TREE = Path(__file__).resolve().parents[2]
 AGENTS = TREE / 'src/agents'
 P, R, V, I, X = 'parse.test.ts', 'routing.test.ts', 'receive.test.ts', 'api.test.ts', 'agent.test.ts'
+PORT, S = '../shared/subscription-port.ts', '../shared/subscriptions.test.ts'
 FAULTS = []
 
 
@@ -237,6 +239,21 @@ m('unposted-if-parent-gone', 'talk.ts', 'if ("error" in posted && posted.noReply
 m('unconfigured-as-crash', 'talk.ts', 'e instanceof NotReady && e.unconfigured ? 78 : 1', '1', X, 'without its set-up')
 m('reply-not-waiting', 'talk.ts', 'if (m.reply_to) await Promise.all(posting);', '', X, 'quicker than the server')
 m('answers-not-waited-for', 'talk.ts', 'onReply: message => recorded(router.answer(message))', 'onReply: message => router.answer(message)', X, 'quicker than the server')
+# --- which kinds of events a subscription carries (../shared/subscription-port.ts)
+TAKES, FORM, REFUSED, DAMAGED, LIST = 'takes the kinds it names', 'one choice of kinds', 'an unknown kind', 'stored kinds are damaged', 'the list names the kinds'
+m('kinds-unchecked', PORT, 'if (!(Array.isArray(selector.kinds) ? selector.kinds : ["messages"]).includes(event.kind)) return false;', '', S, TAKES)
+m('kinds-none-is-all', PORT, 'selector.kinds : ["messages"]', 'selector.kinds : KINDS as readonly unknown[]', S, TAKES)
+m('kinds-of-delivery-lost', PORT, 'kind: facts.kind ?? "messages"', 'kind: "messages"', S, TAKES)
+m('kinds-of-message-unsaid', PORT, 'kind: facts.kind ?? "messages"', 'kind: facts.kind', S, TAKES)
+m('kinds-messages-stored', PORT, 'only && String(only) !== "messages"', 'only', S, FORM)
+m('kinds-as-typed', PORT, 'kinds && inOrder(kinds)', 'kinds', S, FORM)
+m('kinds-repeated', PORT, '[...new Set(kinds)].sort(', '[...kinds].sort(', S, FORM)
+m('kinds-unknown-left-out', PORT, '[...new Set(kinds)].sort(', '[...new Set(kinds)].filter(k => rank(k) >= 0).sort(', S, REFUSED)
+m('kinds-empty-is-none', PORT, 'only && String(only)', 'only?.length && String(only)', S, REFUSED)
+m('kinds-not-offered-taken', PORT, 'caps.kinds!.includes(k)', 'KINDS.includes(k)', S, REFUSED)
+m('kinds-offered-by-all', PORT, 'this.validate = makeValidateSelector(options.selectors);', 'this.validate = makeValidateSelector({ ...options.selectors, kinds: KINDS });', S, DAMAGED)
+m('kinds-unlisted', PORT, '${named(r.selector, "kinds", "kinds")}', '', S, LIST)
+m('kinds-listed-last', PORT, '${named(r.selector, "kinds", "kinds")} filter=${JSON.stringify(r.filter)}', ' filter=${JSON.stringify(r.filter)}${named(r.selector, "kinds", "kinds")}', S, LIST)
 
 
 def tests(file):
@@ -275,16 +292,20 @@ def broken(fault, scratch, env):
     id, file, old, new, test, name = fault
     root = scratch / id / 'src'
     (root / 'agents').mkdir(parents=True)
-    shutil.copytree(AGENTS / 'talk', root / 'agents/talk')
-    for d in ('shared', 'telegram', 'slack'):
-        (root / 'agents' / d).symlink_to(AGENTS / d)
-    for d in ('clients', 'internal'):
+    for d in ('talk', 'shared', 'telegram', 'slack'):
+        # What reaches a broken shared file through a link would get the checkout's own, so then all are copies.
+        if d == 'talk' or file.startswith('../shared/'):
+            shutil.copytree(AGENTS / d, root / 'agents' / d)
+        else:
+            (root / 'agents' / d).symlink_to(AGENTS / d)
+    for d in ('clients', 'internal', 'testdata'):
         (root / d).symlink_to(TREE / 'src' / d)
     p = root / 'agents/talk' / file
     p.write_text(p.read_text().replace(old, new))
     # The whole agent is started in "a person's Reply", which must then pass; the tests without a set-up start their own.
-    first = "a person's Reply"
-    pattern = f'{first}|{name}' if test == X and not re.search(name, first) and name != 'without its set-up' else name
+    # The shared tests count at their end that every case of the vectors ran.
+    first = {X: "a person's Reply", S: '^case '}.get(test)
+    pattern = f'{first}|{name}' if first and not re.search(name, first) and name != 'without its set-up' else name
     start = time.monotonic()
     out, code = bun(root / 'agents/talk', test, env, pattern)
     failed = re.findall(r'^\(fail\) (.*?)(?: \[[\d.]+ms\])?$', out, re.M)

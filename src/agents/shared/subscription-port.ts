@@ -8,15 +8,22 @@ const validAudience = (value: unknown): value is string[] => Array.isArray(value
 
 export const staff = (e: Caller, source: string) => (!e.original_to || e.original_to.toLowerCase() === source.toLowerCase()) && e.roles.some(r => r === "owner" || r === "maintainer");
 
-/** Which optional audience selectors an agent can actually supply facts for.
+/** What a subscription can carry, in the one order in which it is stored and shown.
+ *  A subscription that names no kind takes messages alone, and a delivery that
+ *  names none is a message. */
+export const KINDS = ["messages", "edits", "deletions", "reactions", "members"] as const;
+export type Kind = (typeof KINDS)[number];
+
+/** Which optional audience selectors an agent can actually supply facts for,
+ *  and the kinds it delivers.
  *  A selector naming one the agent does not offer is refused BY NAME, never
  *  silently ignored: only the agent that delivers the facts may store it. */
-export type SelectorCaps = { mentions?: boolean; thread_reply?: boolean };
+export type SelectorCaps = { mentions?: boolean; thread_reply?: boolean; kinds?: readonly Kind[] };
 const AUDIENCE_LABEL = { mentions: "mentions", thread_reply: "thread-reply" } as const;
 
 /** The chat selector validator for an agent with these capabilities. `channel`
  *  is always required; `from_users` always optional; `mentions`/`thread_reply`
- *  only where the agent can supply them, and named when it cannot. */
+ *  and `kinds` only where the agent can supply them, and named when it cannot. */
 export function makeValidateSelector(caps: SelectorCaps = {}): (selector: Record<string, unknown>) => void {
   return selector => {
     // An unsupported audience key is named before the generic unknown-key check,
@@ -24,18 +31,25 @@ export function makeValidateSelector(caps: SelectorCaps = {}): (selector: Record
     for (const key of ["mentions", "thread_reply"] as const) {
       if (Object.hasOwn(selector, key) && !caps[key]) throw Error(`${AUDIENCE_LABEL[key]}= is not supported by this agent`);
     }
-    const allowed = new Set(["channel", "from_users", ...(caps.mentions ? ["mentions"] : []), ...(caps.thread_reply ? ["thread_reply"] : [])]);
+    if (Object.hasOwn(selector, "kinds") && !caps.kinds) throw Error("kinds= is not supported by this agent");
+    const allowed = new Set(["channel", "from_users", ...(caps.mentions ? ["mentions"] : []), ...(caps.thread_reply ? ["thread_reply"] : []), ...(caps.kinds ? ["kinds"] : [])]);
     for (const key of Object.keys(selector)) if (!allowed.has(key)) throw Error("invalid selector");
     if (typeof selector.channel !== "string" || !selector.channel || selector.channel.length > 256 || /[\x00-\x20\x7f]/.test(selector.channel)) throw Error("invalid channel");
     if (selector.from_users !== undefined && !validAuthors(selector.from_users)) throw Error("invalid authors");
     for (const key of ["mentions", "thread_reply"] as const) {
       if (selector[key] !== undefined && !validAudience(selector[key])) throw Error(`invalid ${AUDIENCE_LABEL[key]}`);
     }
+    if (selector.kinds !== undefined && !(Array.isArray(selector.kinds) && selector.kinds.length > 0 && selector.kinds.every(k => caps.kinds!.includes(k)))) throw Error("invalid kinds");
   };
 }
 
 /** The legacy channel/from_users validator, for callers with no audience selectors. */
 export const validateSelector = makeValidateSelector();
+
+/** Each kind once, in KINDS' order, so that one choice is stored in one form.
+ *  An unknown kind stays in, for the validator to refuse. */
+const rank = (kind: string) => (KINDS as readonly string[]).indexOf(kind);
+const inOrder = (kinds: string[]) => [...new Set(kinds)].sort((a, b) => rank(a) - rank(b));
 
 export class ChatPort implements Port {
   deadline = Infinity;
@@ -104,15 +118,17 @@ export class ChatPort implements Port {
 export type ChatOptions = {
   resolve: (channel: string) => Promise<string | undefined>;
   warning: (code: WarningCode, id?: string) => void;
-  /** The audience selectors this agent supplies facts for; absent means none. */
+  /** The audience selectors this agent supplies facts for, and the kinds it
+   *  delivers; absent means no such selector. */
   selectors?: SelectorCaps;
 };
-/** The facts an audience selector matches against, supplied by the delivering
- *  agent. `parents` is a lazy, memoized supplier: it is asked only when a row
+/** What is delivered, a message unless `kind` says otherwise, and the facts an
+ *  audience selector matches against, supplied by the delivering agent.
+ *  `parents` is a lazy, memoized supplier: it is asked only when a row
  *  for this channel carries a thread_reply selector, so a channel with none
  *  never pays for a parent lookup. undefined from it means the parent could not
  *  be learned (no match, counted by the agent), never a guess. */
-export type DeliveryFacts = { mentioned?: string[]; parents?: () => Promise<string[] | undefined> };
+export type DeliveryFacts = { kind?: Kind; mentioned?: string[]; parents?: () => Promise<string[] | undefined> };
 export class ChatSubscriptions {
   readonly engine: Subscriptions;
   private readonly validate: (selector: Record<string, unknown>) => void;
@@ -121,11 +137,12 @@ export class ChatSubscriptions {
     this.validate = makeValidateSelector(options.selectors);
     this.engine = new Subscriptions(port, port.source, {
       validateSelector: this.validate,
-      // Generic over both audience selectors: channel and from= AND the OR of
-      // mentions and thread-reply. A row only carries an audience key its agent
+      // Generic over both audience selectors: channel, kind and from= AND the OR
+      // of mentions and thread-reply. A row only carries a key its agent
       // supports, so this stays inert for agents that supply no such facts.
       selectorMatches: (selector, event) => {
         if (!(Array.isArray(event.channels) && event.channels.includes(selector.channel))) return false;
+        if (!(Array.isArray(selector.kinds) ? selector.kinds : ["messages"]).includes(event.kind)) return false;
         if (Array.isArray(selector.from_users) && selector.from_users.length > 0 && !selector.from_users.includes(event.author)) return false;
         const mentions = Array.isArray(selector.mentions) && selector.mentions.length > 0 ? (selector.mentions as string[]) : undefined;
         const threads = Array.isArray(selector.thread_reply) && selector.thread_reply.length > 0 ? (selector.thread_reply as string[]) : undefined;
@@ -149,8 +166,10 @@ export class ChatSubscriptions {
     return next;
   }
   ready() { return this.run(() => undefined); }
-  add(caller: Caller, channel: string, target: string, filter = "", from_users?: string[], mentions?: string[], thread_reply?: string[]) {
-    const selector = { channel, ...(from_users?.length ? { from_users } : {}), ...(mentions?.length ? { mentions } : {}), ...(thread_reply?.length ? { thread_reply } : {}) };
+  add(caller: Caller, channel: string, target: string, filter = "", from_users?: string[], mentions?: string[], thread_reply?: string[], kinds?: string[]) {
+    // Messages alone need no word. An empty list is no choice, so it stays in, to be refused.
+    const only = kinds && inOrder(kinds);
+    const selector = { channel, ...(from_users?.length ? { from_users } : {}), ...(mentions?.length ? { mentions } : {}), ...(thread_reply?.length ? { thread_reply } : {}), ...(only && String(only) !== "messages" ? { kinds: only } : {}) };
     // Validate here too: the engine masks a validator message as invalid_selector,
     // so a by-name refusal (an unsupported audience selector) must surface first,
     // as a rejection so callers handle it like any other add failure.
@@ -193,17 +212,17 @@ export class ChatSubscriptions {
       const needParents = !!facts.parents && rows.some(r => "selector" in r && channels.includes(String(r.selector.channel)) &&
         Array.isArray((r.selector as Record<string, unknown>).thread_reply) && ((r.selector as Record<string, unknown>).thread_reply as unknown[]).length > 0);
       const parent_authors = needParents ? (await facts.parents!()) ?? [] : [];
-      return this.engine.deliver({ channels, author, mentioned: facts.mentioned ?? [], parent_authors }, text, body, { topic, tag: channel, deadline: this.port.deadline });
+      return this.engine.deliver({ channels, author, kind: facts.kind ?? "messages", mentioned: facts.mentioned ?? [], parent_authors }, text, body, { topic, tag: channel, deadline: this.port.deadline });
     });
   }
   close() { this.engine.close(); }
 }
 
 export function subscriptionList(rows: Awaited<ReturnType<ChatSubscriptions["list"]>>) {
-  const audience = (sel: Record<string, unknown>, key: "mentions" | "thread_reply", label: string) =>
+  const named = (sel: Record<string, unknown>, key: "mentions" | "thread_reply" | "kinds", label: string) =>
     Array.isArray(sel[key]) && (sel[key] as unknown[]).length ? ` ${label}=${(sel[key] as string[]).join(",")}` : "";
   const text = rows.map(r => "selector" in r
-    ? `${r.id} ${r.selector.channel} ${r.target}${Array.isArray(r.selector.from_users) && r.selector.from_users.length ? ` from=${r.selector.from_users.join(",")}` : ""}${audience(r.selector, "mentions", "mentions")}${audience(r.selector, "thread_reply", "thread-reply")} filter=${JSON.stringify(r.filter)} by=${r.created_by} at=${r.created_at} sent=${r.sent} dropped=${r.dropped}${r.reason ? ` reason=${r.reason}` : ""}`
+    ? `${r.id} ${r.selector.channel} ${r.target}${Array.isArray(r.selector.from_users) && r.selector.from_users.length ? ` from=${r.selector.from_users.join(",")}` : ""}${named(r.selector, "mentions", "mentions")}${named(r.selector, "thread_reply", "thread-reply")}${named(r.selector, "kinds", "kinds")} filter=${JSON.stringify(r.filter)} by=${r.created_by} at=${r.created_at} sent=${r.sent} dropped=${r.dropped}${r.reason ? ` reason=${r.reason}` : ""}`
     : `${r.id} reason=${r.reason}`).join("\n") || "(no subscriptions)";
   return { ok: true as const, text, fields: { subs: rows } };
 }

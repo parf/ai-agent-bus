@@ -3,6 +3,8 @@
 import { afterAll, expect, test } from "bun:test";
 import vectors from "../../testdata/subscriptions.json";
 import { checkText, compileFilter, FilterWorker, MATCH_MS, PATTERN_MS, SubscriptionError, Subscriptions, type Admission, type Options, type Port, type Row, type SendOutcome, type WarningCode } from "./subscriptions.ts";
+import { ChatSubscriptions, KINDS, subscriptionList, type Kind, type SelectorCaps } from "./subscription-port.ts";
+import { caller, fixture, owner, row } from "../slack/b29-fixture.ts";
 
 const code = (fn: () => unknown): string | undefined => {
   try {
@@ -310,4 +312,86 @@ test("unsupported subscription ids refuse the whole reload without writes", asyn
     expect(state.writes).toBe(0);
     expect(store.has(key)).toBe(true);
   }
+});
+
+// The chat agents' port (subscription-port.ts): which kinds of events a subscription carries.
+
+/** The subscriptions of an agent that offers `selectors`, over rows that are stored already. */
+function chat(selectors: SelectorCaps | undefined, stored: Row[] = []) {
+  const f = fixture(Object.fromEntries(stored.map(r => [`json:sub.${r.id}`, r])));
+  const subs = new ChatSubscriptions(f.port, { resolve: async c => c, warning: (w, id) => f.warnings.push(`${id}:${w}`), selectors });
+  return { ...f, subs, add: (kinds?: string[], filter = "") => subs.add(caller, "C1", "#target", filter, undefined, undefined, undefined, kinds) };
+}
+
+test("a subscription takes the kinds it names, and messages alone when it names none", async () => {
+  const { subs, sent } = chat({ kinds: KINDS }, [
+    row("000000000001", { target: "#none" }),
+    row("000000000002", { target: "#edits", selector: { channel: "C1", kinds: ["edits"] } }),
+    row("000000000003", { target: "#both", selector: { channel: "C1", kinds: ["messages", "edits"] } }),
+    row("000000000004", { target: "#all", selector: { channel: "C1", kinds: [...KINDS] } }),
+  ]);
+  const takers = async (kind?: Kind) => {
+    sent.length = 0;
+    await subs.deliver("C1", "U1", "x", "x", "chat", kind && { kind });
+    return sent.map(s => s.target);
+  };
+  expect(await takers()).toEqual(["#none", "#both", "#all"]);
+  expect(await takers("messages")).toEqual(["#none", "#both", "#all"]);
+  expect(await takers("edits")).toEqual(["#edits", "#both", "#all"]);
+  for (const kind of ["deletions", "reactions", "members"] as const) expect({ kind, takers: await takers(kind) }).toEqual({ kind, takers: ["#all"] });
+  subs.close();
+});
+
+test("one choice of kinds is stored in one form, and messages alone as no choice", async () => {
+  const { subs, add, values } = chat({ kinds: KINDS });
+  for (const [given, stored] of [
+    [["edits", "messages", "edits"], ["messages", "edits"]],
+    [[...KINDS].reverse(), [...KINDS]],
+    [["members"], ["members"]],
+    [["messages"], undefined],
+    [["messages", "messages"], undefined],
+    [undefined, undefined],
+  ] as [string[] | undefined, string[] | undefined][]) {
+    const { id } = await add(given);
+    expect({ given, selector: values.get(`json:sub.${id}`).selector }).toStrictEqual({ given, selector: { channel: "C1", ...(stored && { kinds: stored }) } });
+  }
+  subs.close();
+});
+
+test("an unknown kind, one the agent does not offer and an empty list are refused, and nothing is stored", async () => {
+  const { subs, add, writes } = chat({ kinds: ["messages", "edits"] });
+  for (const kinds of [["edits", "renames"], ["edit"], ["members"], ["messages", "members"], [""], []])
+    expect({ kinds, why: await add(kinds).then(() => "stored", e => e.message) }).toEqual({ kinds, why: "invalid kinds" });
+  expect(writes()).toBe(0);
+  subs.close();
+});
+
+test("stored kinds are damaged at an agent that offers none; the others go on, and nothing rewrites them", async () => {
+  const plain = row("000000000001"), edits = row("000000000002", { selector: { channel: "C1", kinds: ["edits"] } });
+  const without = chat(undefined, [plain, edits]);
+  expect(await without.subs.list(caller)).toEqual([plain]);
+  expect(await without.subs.list(owner)).toEqual([plain, { id: edits.id, reason: "invalid_state" }]);
+  expect(await without.subs.deliver("C1", "U1", "x", "x", "chat")).toEqual({ matched: 1, sent: 1, dropped: 0 });
+  without.subs.close();
+  const again = chat({ kinds: KINDS }, [...without.values.values()]);
+  expect(await again.subs.list(caller)).toEqual([{ ...plain, sent: 1 }, edits]);
+  again.subs.close();
+});
+
+test("the list names the kinds of a subscription that has some, and is the same as ever for the rest", () => {
+  const rows = [
+    row("000000000001"),
+    row("000000000002", { selector: { channel: "C1", from_users: ["U1", "U2"] }, filter: "/error/i", sent: 3, dropped: 1 }),
+    row("000000000003", { selector: { channel: "#dev", from_users: [], mentions: ["U9"], thread_reply: ["BBOT", "U8"] }, filter: "kinds=edits" }),
+    row("000000000004", { selector: { channel: "-100123" }, filter: "(a+)+", reason: "invalid_filter" }),
+    { id: "000000000005", reason: "invalid_state" as const },
+    row("000000000006", { selector: { channel: "#team", kinds: ["messages", "edits"] }, filter: "/x/" }),
+  ];
+  expect(subscriptionList(rows).text).toBe(`000000000001 C1 #target filter="" by=author@fixture at=2026-10-30T00:00:00.000Z sent=0 dropped=0
+000000000002 C1 #target from=U1,U2 filter="/error/i" by=author@fixture at=2026-10-30T00:00:00.000Z sent=3 dropped=1
+000000000003 #dev #target mentions=U9 thread-reply=BBOT,U8 filter="kinds=edits" by=author@fixture at=2026-10-30T00:00:00.000Z sent=0 dropped=0
+000000000004 -100123 #target filter="(a+)+" by=author@fixture at=2026-10-30T00:00:00.000Z sent=0 dropped=0 reason=invalid_filter
+000000000005 reason=invalid_state
+000000000006 #team #target kinds=messages,edits filter="/x/" by=author@fixture at=2026-10-30T00:00:00.000Z sent=0 dropped=0`);
+  expect(subscriptionList([]).text).toBe("(no subscriptions)");
 });
