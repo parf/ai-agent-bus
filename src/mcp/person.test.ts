@@ -282,7 +282,8 @@ test("person mode takes the first of the CLI's places that passes, and says why 
 });
 
 /** A command in a root of its own, as this account, with `installed` where the installed daemon's sockets are: this
- *  machine's own bus is not in it. A reason instead where that cannot be made. */
+ *  machine's own bus is not in it. A reason instead where the host has no such root to give; anything else that goes
+ *  wrong is a failure. */
 function withInstalled(installed: string, own: string): { command: string; args: string[] } | { why: string } {
   if (process.platform !== "linux") return { why: "needs Linux" };
   const bwrap = Bun.which("bwrap");
@@ -291,9 +292,12 @@ function withInstalled(installed: string, own: string): { command: string; args:
   const read = ["/usr", "/bin", "/lib", ...(existsSync("/lib64") ? ["/lib64"] : []), "/etc", repo, modules, bun];
   const args = ["--unshare-user", "--die-with-parent", ...read.flatMap(path => ["--ro-bind", path, path]), "--dev", "/dev", "--proc", "/proc",
     "--bind", own, own, "--bind", installed, "/run/agent-bus", "--"];
-  const probe = Bun.spawnSync([bwrap, ...args, "/bin/sh", "-c", 'test "$(id -un)" = "$1" && ls -A /run/agent-bus', "sh", account], { stdout: "pipe", stderr: "pipe" });
-  const listed = readdirSync(installed).join("\n");
-  if (probe.exitCode !== 0 || probe.stdout.toString().trim() !== listed) return { why: `bwrap could not put a folder over /run/agent-bus: ${probe.stderr.toString().trim()}` };
+  const probe = Bun.spawnSync([bwrap, ...args, "/bin/sh", "-c", "id -un; ls -A /run/agent-bus"], { stdout: "pipe", stderr: "pipe" });
+  const said = probe.stderr.toString().trim(), [name, ...listed] = probe.stdout.toString().trim().split("\n");
+  if (/No permissions to create|(namespace|uid map).*(not permitted|denied)/i.test(said)) return { why: `this host permits no user namespaces: ${said}` };
+  if (probe.exitCode !== 0) throw new Error(`bwrap could not put a folder over /run/agent-bus: ${said}`);
+  if (name !== account) throw new Error(`the account is ${account}, and ${name} in the test's own root`);
+  expect(listed).toEqual(readdirSync(installed));
   return { command: bwrap, args: [...args, process.execPath, `${import.meta.dir}/server.ts`] };
 }
 

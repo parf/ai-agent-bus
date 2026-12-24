@@ -3,11 +3,13 @@
 //
 // AB_TEST_BUS names what the test started: addresses, or folders for every socket below them, one to a line. The
 // launcher takes its own AGENT_BUS_ settings out of a session's environment and leaves this one in, so a program
-// started inside the session is checked too. The guard runs in the program's own environment, before it and without
-// connecting to anything: `bun --preload bus-guard.ts launcher.ts …`, or `bun bus-guard.ts` ahead of a built program.
-import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+// started inside the session is checked too, by its path in the guarded copy of a build or by its name: the commands
+// that a launcher finds on PATH get the guard before them as well (guardedPath). The guard runs in the program's own
+// environment, before it and without connecting to anything: `bun --preload bus-guard.ts launcher.ts …`, or
+// `bun bus-guard.ts` ahead of a built program.
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import { DARWIN_SYSTEM_RUNTIME_DIR, SYSTEM_RUNTIME_DIR, socketDirs } from "../mcp/bus.ts";
 import { localAddress } from "./local.ts";
 
@@ -26,10 +28,13 @@ const isSocket = (path: string) => { try { return statSync(path).isSocket(); } c
 
 /** The buses that a program started with `env` could reach; none when it finds none. A launcher goes by its environment
  *  and takes the first socket it finds. `agent-bus` takes the address from the session's file, asks the system and not
- *  `id` for the account, and passes over a socket where nobody listens, so each one that is there counts. */
-export function reaches(env: Env, program = "launcher"): string[] {
+ *  `id` for the account, and passes over a socket where nobody listens, so each one that is there counts. Its --addr
+ *  before the command is the address, and `agent-bus cli` drops the session and goes on as the person. */
+export function reaches(env: Env, program = "launcher", args: string[] = []): string[] {
   if (program !== "agent-bus") return [localAddress(env as NodeJS.ProcessEnv)].filter(a => a !== undefined);
-  if (env.AGENT_BUS_SESSION_FILE) {
+  const named = args[0] === "--addr" ? args[1] : args[0]?.match(/^--addr=(.*)$/)?.[1];
+  if (named) return [named];
+  if (env.AGENT_BUS_SESSION_FILE && args[0] !== "cli") {
     try {
       const own = JSON.parse(readFileSync(env.AGENT_BUS_SESSION_FILE, "utf8"));
       if (own.AGENT_BUS_ADDR) return [own.AGENT_BUS_ADDR];
@@ -40,8 +45,8 @@ export function reaches(env: Env, program = "launcher"): string[] {
 }
 
 /** Why a program started with `env` must not run, or undefined. */
-export function refusal(env: Env, program = "launcher", machine = machineDirs()): string | undefined {
-  for (const address of reaches(env, program)) {
+export function refusal(env: Env, program = "launcher", machine = machineDirs(), args: string[] = []): string | undefined {
+  for (const address of reaches(env, program, args)) {
     const why = unfit(address, env, program, machine);
     if (why) return why;
   }
@@ -68,7 +73,33 @@ const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** The command for a built program, the guard first: the program keeps its pid, input and terminal. */
 export const guarded = (program: string, ...args: string[]): string[] =>
-  ["/bin/sh", "-c", `${quoted(process.execPath)} ${quoted(HERE)} "$0" || exit ${REFUSED}; exec "$0" "$@"`, program, ...args];
+  ["/bin/sh", "-c", `PATH=$(${quoted(process.execPath)} ${quoted(HERE)} "$0" "$@") || exit ${REFUSED}; exec "$0" "$@"`, program, ...args];
+
+const COMMANDS = /^(agent-bus|ab-(claude|codex|opencode|agy))$/;
+
+// Asking for the version or the help reaches no bus.
+const shim = (name: string, program: string) =>
+  `#!/bin/sh\ncase "\${1:-}" in --version|--help) ;; *) ${quoted(process.execPath)} ${quoted(HERE)} ${name} "$@" >/dev/null || exit ${REFUSED};; esac\nexec ${quoted(program)} "$@"\n`;
+
+/** `path` with the same commands first, each with the guard before it, so that a session's shell that starts one by its
+ *  name does not leave the guard out. The folder is the checkout's own, and one for each set of programs. */
+export function guardedPath(path = ""): string {
+  const root = resolve(dirname(HERE), "../../tmp/guarded"), rest = path.split(delimiter).filter(dir => !below(dir, root)).join(delimiter);
+  const found = ["agent-bus", "ab-claude", "ab-codex", "ab-opencode", "ab-agy"].flatMap(name => {
+    const program = Bun.which(name, { PATH: rest });
+    return program ? [[name, shim(name, program)] as const] : [];
+  });
+  if (!found.length) return rest;
+  const dir = join(root, new Bun.CryptoHasher("sha256").update(JSON.stringify(found)).digest("hex").slice(0, 16));
+  mkdirSync(dir, { recursive: true });
+  for (const [name, text] of found) {
+    const own = join(dir, name), made = `${own}.${process.pid}`;
+    if (existsSync(own)) continue;
+    writeFileSync(made, text, { mode: 0o700 });
+    renameSync(made, own);
+  }
+  return dir + delimiter + rest;
+}
 
 /** A copy of a directory of built programs in which every launcher and `agent-bus` has the guard before it. What
  *  starts them from there, a command in a session's shell too, cannot leave the guard out. */
@@ -76,22 +107,26 @@ export function guardedBuild(build: string, copy: string): string {
   mkdirSync(copy, { recursive: true });
   for (const name of readdirSync(build)) {
     const program = join(build, name), own = join(copy, name);
-    if (name !== "agent-bus" && !/^ab-(claude|codex|opencode|agy)$/.test(name)) { symlinkSync(program, own); continue; }
-    // Asking for the version or the help reaches no bus.
-    writeFileSync(own, `#!/bin/sh\ncase "\${1:-}" in --version|--help) ;; *) ${quoted(process.execPath)} ${quoted(HERE)} ${name} || exit ${REFUSED};; esac\nexec ${quoted(program)} "$@"\n`);
+    if (!COMMANDS.test(name)) { symlinkSync(program, own); continue; }
+    writeFileSync(own, shim(name, program));
     chmodSync(own, 0o700);
   }
   return copy;
 }
 
 /** Ends this process, in words, when it would reach another bus than the test's. */
-export function enforce(program = "launcher"): void {
-  const why = refusal(process.env, program);
+export function enforce(program = "launcher", args: string[] = []): void {
+  const why = refusal(process.env, program, machineDirs(), args);
   if (!why) return;
   console.error(`test guard: ${why}; not started (src/launchers/bus-guard.ts)`);
   process.exit(REFUSED);
 }
 
 const main = process.argv[1] ?? "";
-if (import.meta.main) enforce(basename(process.argv[2] ?? "launcher"));
-else if (real(main) === join(dirname(HERE), "launcher.ts")) enforce(); // preloaded
+if (import.meta.main) {
+  enforce(basename(process.argv[2] ?? "launcher"), process.argv.slice(3));
+  console.log(guardedPath(process.env.PATH));
+} else if (real(main) === join(dirname(HERE), "launcher.ts")) { // preloaded
+  enforce();
+  process.env.PATH = guardedPath(process.env.PATH);
+}

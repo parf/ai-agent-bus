@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
-import { REFUSED, guardedBuild, machineDirs, refusal } from "./bus-guard.ts";
+import { REFUSED, guardedBuild, guardedPath, machineDirs, refusal } from "./bus-guard.ts";
 import { launcherCommand } from "./launcher-under-test.ts";
 
 // J13: without a bus, a restart after the first session's transcript exists
@@ -192,6 +192,17 @@ test("the guard goes by the address a program would really reach, and never lets
   expect(asked("agent-bus").exitCode).toBe(REFUSED);
   const beyond = asked("agent-bus", { AB_TEST_BUS: join(dir, "run/agent-bus/bus.sock") });
   expect([beyond.exitCode, beyond.stderr.toString().includes(`would reach ${socket}`)]).toEqual([REFUSED, true]);
+  // A launcher in a launcher's session finds the guarded commands already there: they are not guarded twice.
+  writeFileSync(join(bin, "agent-bus"), "#!/bin/sh\n", { mode: 0o700 });
+  const once = guardedPath(`${bin}:/usr/bin`);
+  expect(once).toEndWith(`:${bin}:/usr/bin`);
+  expect(guardedPath(once)).toBe(once);
+  // agent-bus takes --addr before the command, and cli leaves the session.
+  const address = (...args: string[]) => refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1" }, "agent-bus", other, args);
+  expect(address("status")).toBeUndefined();
+  expect(address("send", "--addr=http://127.0.0.1:3")).toBeUndefined(); // the command's own word
+  for (const args of [["--addr", "http://127.0.0.1:3", "status"], ["--addr=http://127.0.0.1:3", "status"]]) expect(address(...args) ?? "passed").toContain("would reach http://127.0.0.1:3");
+  expect(address("cli") ?? "passed").toContain(join(dir, "run/agent-bus"));
   for (const own of ["/run/agent-bus/bus.sock", `/run/user/${process.getuid!()}/agent-bus/bus.sock`])
     expect(refusal({ ...env, AGENT_BUS_ADDR: own, AB_TEST_BUS: own }, "launcher", machineDirs())).toContain("this machine's own bus");
 }));
@@ -210,6 +221,8 @@ test("a launcher or agent-bus started in a test session's shell without the addr
 [ "$1" = conversations ] && exit 0
 echo "\${AGENT_BUS_SESSION_FILE:-none}" > '${kept}'
 for x in ab-claude ab-codex ab-opencode ab-agy 'agent-bus status'; do ${lost} ${copy}/$x >> '${typed}' 2>&1; echo "$x $?" >> '${typed}'; done
+for x in ab-claude 'agent-bus status' 'agent-bus cli'; do ${lost} $x >> '${typed}' 2>&1; echo "by name: $x $?" >> '${typed}'; done
+env -u AGENT_BUS_ADDR agent-bus cli >> '${typed}' 2>&1; echo "with the session's file: agent-bus cli $?" >> '${typed}'
 ${copy}/agent-bus kept; ${lost} ${copy}/agent-bus --version
 exit 0
 `, { mode: 0o700 });
@@ -226,13 +239,14 @@ exit 0
   } });
   try {
     const address = `http://127.0.0.1:${bus.port}`, proc = Bun.spawn(launcherCommand("agy"), { cwd: dir, stdin: "ignore", stdout: "ignore", stderr: "pipe",
-      env: { ...env, AGY_BIN: join(dir, "shell"), AGENT_BUS_ADDR: address, AB_TEST_BUS: address, AGENT_BUS_TOKEN: "caller" } });
+      env: { ...env, AGY_BIN: join(dir, "shell"), AGENT_BUS_ADDR: address, AB_TEST_BUS: address, AGENT_BUS_TOKEN: "caller", PATH: `${build}:${env.PATH}` } });
     const timer = setTimeout(() => proc.kill("SIGKILL"), 40_000), text = await new Response(proc.stderr).text();
     clearTimeout(timer);
     expect(await proc.exited, text).toBe(0);
     const said = readFileSync(typed, "utf8");
-    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "agent-bus status"].map(x => `${x} ${REFUSED}`));
-    expect(said.split("would reach").length).toBe(6);
+    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "agent-bus status",
+      "by name: ab-claude", "by name: agent-bus status", "by name: agent-bus cli", "with the session's file: agent-bus cli"].map(x => `${x} ${REFUSED}`));
+    expect(said.split("would reach").length).toBe(10);
     // With the session's file it is the test's bus; the version needs none.
     expect(readFileSync(kept, "utf8")).not.toBe("none\n");
     expect(readFileSync(done, "utf8")).toBe("kept\n--version\n");

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Bus, BusError, defaultName } from "../mcp/bus.ts";
-import { guardedBuild, refusal } from "./bus-guard.ts";
+import { guardedBuild, guardedPath, refusal } from "./bus-guard.ts";
 import { hash } from "./sessions.ts";
 import { rowsIn } from "./smoke-rows.ts";
 import { startPush } from "../mcp/push.ts";
@@ -16,6 +16,7 @@ process.env.AB_TEST_BUS = process.env.AGENT_BUS_ADDR;
 const wrong = refusal(process.env);
 if (wrong) throw new Error(`test guard: ${wrong}`);
 const build = guardedBuild(process.env.LAUNCHER_BUILD || import.meta.dir, join(dir, "guarded"));
+process.env.PATH = `${build}:${guardedPath(process.env.PATH)}`; // by name too
 const owner = new Bus();
 const first = await owner.status();
 const me = first.you;

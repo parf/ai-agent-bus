@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,6 +27,62 @@ func init() {
 	api.BlockHostSocketsForTests()
 	if os.Getenv("AB_SESSION_FILE_FIXTURE") != "1" {
 		os.Unsetenv("AGENT_BUS_SESSION_FILE")
+	}
+}
+
+// TestMain gives the whole run, and every CLI that a test starts with this environment, a home of its own: a CLI keeps
+// locks, logs and work folders there. A child has its parent's.
+func TestMain(m *testing.M) {
+	account, err := user.Current()
+	if err != nil {
+		panic(err)
+	}
+	if home, _ := os.UserHomeDir(); home != account.HomeDir {
+		os.Exit(m.Run())
+	}
+	// The Go tool that some tests run keeps its caches.
+	kept, err := exec.Command("go", "env", "GOCACHE", "GOPATH", "GOMODCACHE").Output()
+	if err != nil {
+		panic(err)
+	}
+	for i, value := range strings.Split(strings.TrimSpace(string(kept)), "\n") {
+		os.Setenv([]string{"GOCACHE", "GOPATH", "GOMODCACHE"}[i], value)
+	}
+	home, err := os.MkdirTemp("", "ab-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	for key, dir := range map[string]string{"XDG_STATE_HOME": ".local/state", "XDG_CACHE_HOME": ".cache", "XDG_CONFIG_HOME": ".config", "XDG_RUNTIME_DIR": "run"} {
+		os.Setenv(key, filepath.Join(home, dir))
+	}
+	code := m.Run()
+	os.RemoveAll(home)
+	os.Exit(code)
+}
+
+// `agent-bus run` keeps its state in the home, here the run's own and never the person's.
+func TestNoStateGoesToThePersonsHome(t *testing.T) {
+	account, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "{}", http.StatusForbidden) }))
+	defer server.Close()
+	name := fmt.Sprintf("#home-probe-%d@h", os.Getpid())
+	out, _ := cliRun(t, map[string]string{"AGENT_BUS_ADDR": server.URL, "AGENT_BUS_TOKEN": "t"}, "run", name, "--", "true")
+	places := []string{os.Getenv("XDG_STATE_HOME"), filepath.Join(account.HomeDir, ".local/state")}
+	for i, place := range places {
+		found, _ := filepath.Glob(filepath.Join(place, "agent-bus", "*", name+"*"))
+		if i == 0 && len(found) == 0 {
+			t.Errorf("the run left nothing in %s, so this test shows nothing: %s", place, out)
+		}
+		if i == 1 && len(found) > 0 {
+			t.Errorf("the person's home has %v", found)
+			for _, path := range found {
+				os.Remove(path)
+			}
+		}
 	}
 }
 
