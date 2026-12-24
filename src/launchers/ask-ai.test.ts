@@ -8,6 +8,7 @@ import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
 import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools, askAITabLabel } from "./ask-ai.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
+import { askAISession } from "../mcp/session-marks.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
 const root = resolve(import.meta.dir, "../plugin");
@@ -297,6 +298,11 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     // T-96: the session is the person's one Ask AI name, reachable only by the person.
     expect(env.AGENT_BUS_NAME).toBe(ASK_NAME);
     expect(bus.records.get(ASK_NAME)?.allow).toEqual([]);
+
+    // Its next start finds the session's mark, which refuses only an ordinary start (J263).
+    expect(askAISession(join(dir, "ask", "state", "agent-bus", "sessions"), "claude", session)).toBe(true);
+    const again = await launch(join(dir, "ask"), bus.addr, bridge);
+    expect([again.args[again.args.indexOf("--session-id") + 1], again.env.AGENT_BUS_NAME]).toEqual([session, ASK_NAME]);
 
     // An ordinary start is unchanged: the bus face, the bus tools, no bridge.
     const plain = await launch(join(dir, "plain"), bus.addr, undefined);

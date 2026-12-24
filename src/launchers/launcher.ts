@@ -484,6 +484,7 @@ ${COPYRIGHT}`);
     const newID = option(["--session-id"]);
     if (newID) {
       if (!/^[0-9a-f-]{36}$/i.test(newID)) throw new Error("invalid session ID");
+      if (!askAI) ordinary([{ id: newID }], newID); // Ask AI's own start names its session so, and a restart finds its mark
       if (!bindings.lock(`${runtime}:${newID}`)) throw new Error("session already has a launcher");
       session = { id: newID };
     } else {

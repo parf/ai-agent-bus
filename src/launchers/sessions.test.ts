@@ -148,12 +148,13 @@ test("ab-claude passes over the sessions Ask AI opened, and refuses one that is 
     [[ask, mine], [], `resume ${mine}`], [[ask, mine], ["-c"], `resume ${mine}`], [[ask, mine], [], `resume ${mine}`, "#claude/new"],
     [[ask], [], "new"], [[ask], ["-c"], "new"], [[ask], [], "new", "#claude/new"],
     [[ask, mine], ["--resume", "asked"], theirs], [[mine, ask], ["-r", ask], theirs], [[ask, mine], ["--resume", "mine"], `resume mine`],
+    [[ask], ["--session-id", ask], theirs], [[], [`--session-id=${ask}`], theirs], [[ask], ["--session-id", mine], "new"],
     // Another session's broken mark is not this start's trouble.
     [[ask, mine, broken], [], `resume ${mine}`],
   ];
   const got = await Promise.all(cases.map(([transcripts, args, , name]) => run(transcripts, args, name)));
   expect(got).toEqual(cases.map(([, , took]) => ({ took, asked: [] })));
-  expect((await run([broken, mine], [])).took).toContain("invalid session binding");
+  for (const args of [[], ["--session-id", broken]]) expect((await run([broken, mine], args)).took).toContain("invalid session binding");
 }, 60_000);
 
 // A start the launcher cannot bind to one session is refused in words, before Claude runs or a name is taken.
