@@ -24,6 +24,10 @@ export class FakeTalk {
   mostHeld = 0;
   /** The id of the newest message. */
   ids = 100;
+  /** For so long the server remembers of each conversation the last id after which it had nothing. Meanwhile it
+   *  answers for that very id without a look, and only an added reaction does not make it forget. */
+  memoryMs = 30_000;
+  private readonly nothingAfter = new Map<string, { id: number; until: number }>();
   private waiting = new Set<() => void>();
   /** Messages the server counts and does not give, such as an expired one. */
   private hidden = new Set<number>();
@@ -69,7 +73,7 @@ export class FakeTalk {
     if (o.hidden) this.hidden.add(id);
     // The list notices ordinary messages only.
     if (!o.system) room.activity = Math.max(room.activity, row.timestamp);
-    if (!o.unnoticed) for (const wake of [...this.waiting]) wake();
+    if (!o.unnoticed) { this.nothingAfter.delete(token); for (const wake of [...this.waiting]) wake(); }
     return row;
   }
   private person(id: string) { return { type: "user", id, name: this.accounts.get(id)?.name ?? id }; }
@@ -90,7 +94,7 @@ export class FakeTalk {
     Object.assign(row, { message: "Message deleted by author", messageParameters: {}, messageType: "comment_deleted", isReplyable: false, deleted: true });
     this.note(token, who ?? row.actorId, "message_deleted", id);
   }
-  /** React to a message. A poll that is held does not notice it: only its end or another row brings it. */
+  /** React to a message. A poll that is held does not notice it until the server forgets or another row comes. */
   react(token: string, id: number, who: string, emoji: string): Row {
     const row = this.note(token, who, "reaction", id, { parameters: {}, unnoticed: true });
     return Object.assign(row, { message: emoji });
@@ -159,7 +163,14 @@ export class FakeTalk {
 
   private async chat(room: FakeRoom, p: Record<string, string>, signal: AbortSignal): Promise<Response> {
     const from = Number(p.lastKnownMessageId ?? 0), limit = Math.min(200, Math.max(1, Number(p.limit ?? 100))), future = p.lookIntoFuture === "1";
-    const pick = () => (future ? room.messages.filter(m => m.id > from) : room.messages.filter(m => from === 0 || m.id < from).reverse()).slice(0, limit);
+    const pick = (): Row[] => {
+      if (!future) return room.messages.filter(m => from === 0 || m.id < from).reverse().slice(0, limit);
+      const known = this.nothingAfter.get(room.token);
+      if (known?.id === from && Date.now() < known.until) return [];
+      const rows = room.messages.filter(m => m.id > from).slice(0, limit);
+      if (rows.length === 0) this.nothingAfter.set(room.token, { id: from, until: Date.now() + this.memoryMs });
+      return rows;
+    };
     const waitS = Math.min(30, Number(p.timeout ?? 30));
     let rows = pick();
     if (rows.length === 0 && future && waitS > 0) {
@@ -168,7 +179,7 @@ export class FakeTalk {
       while (rows.length === 0 && Date.now() < until && !signal.aborted) {
         await new Promise<void>(done => {
           const wake = () => { clearTimeout(timer); this.waiting.delete(wake); signal.removeEventListener("abort", wake); done(); };
-          const timer = setTimeout(wake, until - Date.now());
+          const timer = setTimeout(wake, Math.min(until, this.nothingAfter.get(room.token)?.until ?? until) - Date.now());
           this.waiting.add(wake);
           signal.addEventListener("abort", wake);
         });

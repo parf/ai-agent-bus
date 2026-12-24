@@ -1,11 +1,18 @@
 // The points of Talk's answers that the agent relies on, stated once and run against the fake server in
 // the tests and, by hand, against a real one in a conversation made for it. It writes a few messages as
 // both accounts and leaves removing them to the caller, who gets their ids. The first account has to be a
-// moderator there. The agent itself neither removes nor edits, so the caller brings both.
+// moderator there, and the second one is taken out of the conversation and put back. The agent itself does
+// nothing of that kind, so the caller brings it.
 import { chatPath, capabilitiesPath, mePath, roomPath, talkCall, type Answer, type Login } from "./talkapi.ts";
 
 export type Written = { by: Login; id: number };
-export async function shapeFaults(a: Login, b: Login, token: string, written: Written[], remove: (w: Written) => Promise<unknown>, edit: (w: Written, message: string) => Promise<unknown>): Promise<string[]> {
+/** What `w.by` does to the message `w.id`, and what the first account does to the people there. */
+export type Acts = {
+  remove: (w: Written) => Promise<unknown>; edit: (w: Written, message: string) => Promise<unknown>;
+  react: (w: Written, emoji: string) => Promise<unknown>; unreact: (w: Written, emoji: string) => Promise<unknown>;
+  takeOut: (who: Login) => Promise<unknown>; putIn: (who: Login) => Promise<unknown>;
+};
+export async function shapeFaults(a: Login, b: Login, token: string, written: Written[], acts: Acts): Promise<string[]> {
   const faults: string[] = [];
   const check = (what: string, good: boolean) => { if (!good) faults.push(what); };
   const get = (path: string, params = {}, waitS = 0) => talkCall(a, { method: "GET", path, params, waitS });
@@ -64,18 +71,46 @@ export async function shapeFaults(a: Login, b: Login, token: string, written: Wr
   check("an ordinary message is a comment without a system name", next.data?.[0]?.messageType === "comment" && next.data[0].systemMessage === "" && Number.isInteger(next.data[0].timestamp));
 
   const gone = await say(b, "shape: gone");
-  await remove({ by: b, id: gone.row?.id });
+  await acts.remove({ by: b, id: gone.row?.id });
   const after = await ahead(plain.row?.id), kinds = after.data?.map?.((m: any) => `${m.messageType}:${m.systemMessage}`) ?? [];
   check("a deleted message is another kind, and a system message says so", kinds[0] === "comment_deleted:" && kinds.includes("system:message_deleted"));
   const late = await say(a, "shape: too late", { replyTo: gone.row?.id });
   check("a reply to a deleted message is 400 reply-to", late.answer.status === 400 && late.answer.data?.error === "reply-to");
   const theirs = (await ahead(Number(plain.row?.id) - 1, { limit: 1 })).data?.[0];
-  await edit({ by: a, id: plain.row?.id }, "shape: changed by a moderator");
+  await acts.edit({ by: a, id: plain.row?.id }, "shape: changed by a moderator");
   const changed = (await ahead(Number(plain.row?.id) - 1, { limit: 1 })).data?.[0];
   check("a message nobody edited names no editor", theirs?.id === plain.row?.id && !Object.keys(theirs).some(k => k.startsWith("lastEdit") && theirs[k]));
   check("a message changed by a moderator keeps its author and names the moderator", changed?.id === plain.row?.id && changed?.message === "shape: changed by a moderator" && changed?.actorId === plain.row?.actorId && changed?.lastEditActorType === "users" && changed?.lastEditActorId === id);
   const answer = await say(b, "shape: to the changed one", { replyTo: plain.row?.id }), carried = (await ahead(Number(answer.row?.id) - 1, { limit: 1 })).data?.[0]?.parent;
   check("a reply carries the message it answers as it is now, with who changed it", carried?.id === plain.row?.id && carried?.lastEditActorType === "users" && carried?.lastEditActorId === id);
+
+  // What is done besides writing: a row of its own each, about a message as it is now.
+  const last = async (): Promise<number> => (await get(chatPath(token), { lookIntoFuture: 0, limit: 1, setReadMarker: 0, noStatusUpdate: 1 })).data?.[0]?.id;
+  const done = async (act: () => Promise<unknown>): Promise<any[]> => { const from = await last(); await act(); return (await ahead(from)).data ?? []; };
+  const about = (row: any, kind: string, who: Login, on: unknown): boolean => row?.messageType === "system" && row.systemMessage === kind && row.actorType === "users" && row.actorId === who.user && Number.isInteger(row.timestamp) && row.parent?.id === on;
+  const said = await say(b, "shape: said"), theirs_now = said.row?.id, from_b = (row: any) => row?.parent?.actorType === "users" && row.parent.actorId === b.user;
+  const [own_edit] = await done(() => acts.edit({ by: b, id: theirs_now }, "shape: other words"));
+  check("an edit has the words and names who changed them", about(own_edit, "message_edited", b, theirs_now) && from_b(own_edit) && own_edit.parent.message === "shape: other words" && own_edit.parent.lastEditActorType === "users" && own_edit.parent.lastEditActorId === b.user);
+  const [others_edit] = await done(() => acts.edit({ by: a, id: theirs_now }, "shape: a moderator's words"));
+  check("a moderator's edit names both", about(others_edit, "message_edited", a, theirs_now) && from_b(others_edit) && others_edit.parent.lastEditActorId === id);
+  const [removal] = await done(() => acts.remove({ by: a, id: theirs_now })), before_it = (await ahead(own_edit?.id - 1, { limit: 1 })).data?.[0];
+  check("a deletion names who did it and whose message it was", about(removal, "message_deleted", a, theirs_now) && from_b(removal) && removal.parent.deleted === true && removal.parent.messageType === "comment_deleted");
+  check("an earlier edit shows then that the message is gone", about(before_it, "message_edited", b, theirs_now) && before_it.parent.deleted === true);
+  const [reaction] = await done(() => acts.react({ by: b, id: own }, "👍"));
+  check("a reaction is the emoji, and a post of the account is its own", about(reaction, "reaction", b, own) && reaction.message === "👍" && reaction.parent.actorType === "users" && reaction.parent.actorId === id);
+  const [back] = await done(() => acts.unreact({ by: b, id: own }, "👍"));
+  check("a reaction taken back names the post", about(back, "reaction_revoked", b, own));
+  const pair = await done(async () => { await acts.react({ by: b, id: own }, "🎉"); await acts.unreact({ by: b, id: own }, "🎉"); });
+  check("one taken back unread leaves both rows", pair.length === 2 && about(pair[0], "reaction_deleted", b, own) && about(pair[1], "reaction_revoked", b, own));
+  const end = await last(), nothing = await ahead(end);
+  await acts.react({ by: b, id: own }, "👍");
+  const around = await ahead(end - 1);
+  check("asked for one message more, the server does not answer from memory", nothing.status === 304 && around.data?.length === 2 && around.data[0].id === end && about(around.data[1], "reaction", b, own));
+  await acts.unreact({ by: b, id: own }, "👍");
+  const person = (row: any, kind: string) => row?.systemMessage === kind && row.actorId === id && row.messageParameters?.user?.type === "user" && row.messageParameters.user.id === b.user;
+  const [out] = await done(() => acts.takeOut(b)), [into] = await done(() => acts.putIn(b));
+  check("people who are removed and added are named", person(out, "user_removed") && person(into, "user_added"));
+
   check("a text over the limit is 413", (await say(a, "x".repeat(32001))).answer.status === 413);
   check("an unknown conversation is 404", (await get(chatPath("zzzz0000zzzz"), { lookIntoFuture: 0 })).status === 404);
   return faults;
