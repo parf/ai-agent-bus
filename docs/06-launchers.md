@@ -227,8 +227,8 @@ its collision suffix, even after a crash or long idle period.
 
 Resume the old conversation by its ID with `--resume <id>` (or the runtime's own selector).
 
-- With the bus configured, a Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused. A start with no bus configured continues the runtime's own latest session.
-- A saved session binding that cannot be read refuses the start and names its file; remove the file to go on.
+- With the bus configured, a Claude, Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused. A start with no bus configured continues the runtime's own latest session.
+- A saved session binding that cannot be read refuses a start that needs it, and names its file; remove the file to go on.
 
 ## Reset
 

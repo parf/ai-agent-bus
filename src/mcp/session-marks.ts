@@ -29,7 +29,9 @@ export function readSessionMark(dir: string, runtime: string, id: string): Sessi
   return saved;
 }
 
-/** Whether Ask AI opened this session. */
+/** Whether Ask AI opened this session: its Codex and OpenCode sessions carry the label, its Claude sessions the
+ *  person's one Ask AI name (askai.SessionName). */
 export function askAISession(dir: string, runtime: string, id: string): boolean {
-  return readSessionMark(dir, runtime, id)?.name === ASK_AI_LABEL;
+  const name = readSessionMark(dir, runtime, id)?.name;
+  return name === ASK_AI_LABEL || !!name?.startsWith("#bus/ask-ai-");
 }

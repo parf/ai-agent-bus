@@ -88,12 +88,73 @@ test("a session mark says whether Ask AI opened the session, and a corrupt one r
     const bindings = new Bindings(dir, "codex");
     bindings.save("ask", ASK_AI_LABEL, ASK_AI_LABEL);
     bindings.save("mine", "#codex/mine@h", "#codex/mine@h");
-    expect([askAISession(dir, "codex", "ask"), askAISession(dir, "codex", "mine"), askAISession(dir, "codex", "none")]).toEqual([true, false, false]);
+    bindings.save("claude", "#bus/ask-ai-owner@h", "#bus/ask-ai-owner@h");
+    expect(["ask", "claude", "mine", "none"].map(id => askAISession(dir, "codex", id))).toEqual([true, true, false, false]);
     writeFileSync(bindings.file("bad"), "{\"name\":");
     expect(() => askAISession(dir, "codex", "bad")).toThrow(`invalid session binding ${bindings.file("bad")}`);
     expect(() => bindings.saved({ id: "bad" })).toThrow(`invalid session binding ${bindings.file("bad")}`);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// J263: Ask AI's Claude sessions carry its bus name. An ordinary ab-claude in their folder passes over them, refuses
+// one that is asked for, and leaves Ask AI's record alone.
+test("ab-claude passes over the sessions Ask AI opened, and refuses one that is asked for", async () => {
+  const root = resolve(import.meta.dir, "../../tmp");
+  mkdirSync(root, { recursive: true });
+  const [ask, mine, broken] = ["a", "b", "c"].map(x => [8, 4, 4, 4, 12].map(n => x.repeat(n)).join("-")) as [string, string, string];
+  const ASK = "#bus/ask-ai-owner@test", theirs = "that session was opened by Ask AI";
+  const run = async (transcripts: string[], args: string[], name?: string) => {
+    const dir = mkdtempSync(join(root, "launcher-ask-")), cwd = join(dir, "work"), home = join(dir, "claude"), state = join(dir, "state"), calls = join(dir, "calls"), fake = join(dir, "claude-fake");
+    let session = "";
+    const asked: string[] = [];
+    const bus = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+      const path = new URL(req.url).pathname, body = await req.text();
+      if (body.includes(ASK)) asked.push(path);
+      switch (path) {
+        case "/identity": return Response.json({ protocol: CLIENT_PROTOCOL, protocol_min: CLIENT_PROTOCOL });
+        case "/status": return Response.json({ you: req.headers.get("x-agent-bus-token") === "session" ? session : "owner@test", realm: "test" });
+        case "/ls": return Response.json([{ name: ASK, kind: "agent", readers: 0 }]);
+        case "/register": session = JSON.parse(body).name; return new Response(body);
+        case "/token": return Response.json({ token: "session" });
+      }
+      return Response.json({ error: "not in this bus" }, { status: 404 });
+    } });
+    try {
+      const projects = join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-")), marks = new Bindings(join(state, "agent-bus/sessions"), "claude");
+      mkdirSync(cwd);
+      mkdirSync(projects, { recursive: true });
+      transcripts.forEach((id, i) => {
+        writeFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "custom-title", customTitle: id === ask ? "asked" : "mine" }) + "\n");
+        utimesSync(join(projects, `${id}.jsonl`), 9000 - i, 9000 - i); // the newest first
+      });
+      marks.save(ask, ASK, ASK);
+      writeFileSync(marks.file(broken), "{");
+      writeFileSync(fake, `#!/bin/sh\n[ "$1" = plugin ] || echo "$@" >>'${calls}'\n`, { mode: 0o700 });
+      const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_"))) as Record<string, string>;
+      const plugins = join(home, "plugins");
+      mkdirSync(plugins);
+      writeFileSync(join(plugins, "known_marketplaces.json"), JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: resolve(import.meta.dir, "..") } } }));
+      writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
+      const env = { ...base, HOME: dir, XDG_STATE_HOME: state, CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, AB_TAB_TITLE: "", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller", ...(name ? { AGENT_BUS_NAME: name } : {}) };
+      const proc = Bun.spawn(launcherCommand("claude", ...args), { cwd, env, stdout: "ignore", stderr: "pipe" });
+      const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
+      const said = await new Response(proc.stderr).text(), code = await proc.exited;
+      clearTimeout(timer);
+      const claude = existsSync(calls) ? readFileSync(calls, "utf8") : "";
+      return { took: code ? said.includes(theirs) ? theirs : said : /--(resume|session-id) (\S+)/.exec(claude)?.slice(1).join(" ").replace(/^session-id .*/, "new") ?? claude, asked };
+    } finally { bus.stop(true); rmSync(dir, { recursive: true, force: true }); }
+  };
+  const cases: [string[], string[], string, string?][] = [
+    [[ask, mine], [], `resume ${mine}`], [[ask, mine], ["-c"], `resume ${mine}`], [[ask, mine], [], `resume ${mine}`, "#claude/new"],
+    [[ask], [], "new"], [[ask], ["-c"], "new"], [[ask], [], "new", "#claude/new"],
+    [[ask, mine], ["--resume", "asked"], theirs], [[mine, ask], ["-r", ask], theirs], [[ask, mine], ["--resume", "mine"], `resume mine`],
+    // Another session's broken mark is not this start's trouble.
+    [[ask, mine, broken], [], `resume ${mine}`],
+  ];
+  const got = await Promise.all(cases.map(([transcripts, args, , name]) => run(transcripts, args, name)));
+  expect(got).toEqual(cases.map(([, , took]) => ({ took, asked: [] })));
+  expect((await run([broken, mine], [])).took).toContain("invalid session binding");
+}, 60_000);
 
 // A start the launcher cannot bind to one session is refused in words, before Claude runs or a name is taken.
 test("ab-claude refuses a start it cannot bind to one session, and leaves nothing behind", async () => {

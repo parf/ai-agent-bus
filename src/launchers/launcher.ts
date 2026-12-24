@@ -455,7 +455,8 @@ ${COPYRIGHT}`);
   // Claude's does under the runner's new id, and never takes one of the person's (J185). An ordinary start, in turn,
   // never takes one Ask AI opened: not as the newest, and not by its id or name.
   const ordinary = (sessions: Session[], requested?: string) => {
-    const theirs = sessions.filter(s => !askAISession(state, runtime, s.id));
+    // A mark that cannot be read refuses the start that takes its session (bindings.saved below), not every start here.
+    const theirs = sessions.filter(s => { try { return !askAISession(state, runtime, s.id); } catch { return true; } });
     if (requested && !theirs.some(s => s.id === requested || s.name === requested) && sessions.some(s => s.id === requested || s.name === requested))
       throw new Error("that session was opened by Ask AI; an ordinary start does not resume it");
     return theirs;
@@ -486,7 +487,7 @@ ${COPYRIGHT}`);
       if (!bindings.lock(`${runtime}:${newID}`)) throw new Error("session already has a launcher");
       session = { id: newID };
     } else {
-      session = bindings.select(requested ? sessions : bindings.candidates(sessions, explicit, startFresh), requested);
+      session = bindings.select(requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
       if (!has("-r", "--resume", "-c", "--continue")) runtimeArgs = [...claudeStart(session), ...args];
       // Resolve continue ourselves so a simultaneous launch cannot select the same session.
       else if (has("-c", "--continue")) runtimeArgs = [...claudeStart(session), ...args.filter(a => a !== "-c" && a !== "--continue")];
