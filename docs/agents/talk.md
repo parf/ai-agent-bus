@@ -20,7 +20,7 @@
 ## You'll need
 
 - The [host runner](README.md#runner-helpers) and permission to manage it.
-- A Nextcloud server with Talk, and an account there that belongs to the agent alone, never to a person.
+- A Nextcloud server with Talk 16 or later, which Nextcloud 26 brought, and an account there that belongs to the agent alone, never to a person.
 - An AI session on the bus that may receive your replies.
 
 ## Try this first
@@ -264,6 +264,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 |---|---|
 | “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both. To try the same login again, restart the agent: `agent-bus call '#runner@node.example' 'restart talk/office'` |
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
+| “the server's Talk is too old” | Update Nextcloud: receiving needs Talk 16 or later |
 | “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
 | “the account is not in #team” | Add the account to that conversation |
 | “we do not know you” | The owner runs `refused` and adds the user id to `users` |

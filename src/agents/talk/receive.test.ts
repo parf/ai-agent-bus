@@ -519,6 +519,15 @@ test("of too many positions the unread ones are stored first, then those in use,
   expect(fake.asked(/chat\/quiet(222|333)/)).toEqual([]);
 });
 
+test("a Talk that does not say when it made the list is named as too old, and anything else as not Talk", async () => {
+  begin();
+  const r = await agent().start(), list = /v4\/room$/;
+  const says = async (rules: typeof fake.rules) => { fake.rules = rules; await r.looks(2); return r.receiver.status(); };
+  expect(await says([{ path: list, answer: () => ocs(200, []) }])).toBe("nothing arrives now: the server's Talk is too old: 16 or later is needed");
+  expect(await says([{ path: list, answer: () => ocs(200, { rooms: [] }) }])).toBe("nothing arrives now: the server's answer was not Nextcloud Talk's; check server in the Configuration");
+  expect(await says([])).toBe("ok");
+});
+
 test("the warning about positions left out comes once an hour", async () => {
   begin();
   for (const token of ["team1234", "team5678"]) { fake.room(token, ["agentbus", "ann"]); fake.say(token, "ann", "old"); }
