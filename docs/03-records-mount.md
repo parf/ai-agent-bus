@@ -131,6 +131,7 @@ $ agent-bus call '#g:echo@a' hello --wait 5s
 
 - ⏱️ **The remote has the caller's wait less one second**, so its answer still arrives in time; with no more left, the call fails at once as `upstream` and nothing is sent.
 - 🙈 **The remote hears the mount's user**, the caller's topic and the mount's own tag; never the caller's name, message id or tag.
+- 🏷️ **A message goes marked as [relayed](09-daemon-api.md#send-and-consume)**, and agents on a remote of the same version open no bigfile it names. On an older remote the mark has no effect; when it can't take it at all, the journal says so. A remote that is too old and hides its version refuses the message.
 - ↩️ **Remote agents answer as they always do.** Each call names its own reply route on the remote, and only an answer on that route reaches this bus, straight into the caller's inbox.
 - 👤 **Give each mount its own remote user.** Another reader of that user's inbox could take an answer first, and the caller would time out.
 - 🔄 **Changing a mount ends the calls waiting through it:** a new token, pin, address or Configuration, or deleting it; their callers time out.

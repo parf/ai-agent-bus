@@ -1801,8 +1801,9 @@
           "./internal/protocol",
           "./internal/envfile",
           "./internal/api",
+          "./internal/upstream",
           "-run",
-          "^(TestEmptyACLRestrictsUseAndVisibilityOnNewAndRestoredRecords|TestMintHandsOutNothingItCouldNotWrite|TestKVRoundTripsAndSurvivesAReopen|TestSigilsAreFreeOfNames|TestENVConformanceCases|TestEmptyACLIsHiddenAndRefusesOtherCallersOverHTTP|TestEveryRegisteredRouteHasAContractRow|TestEveryStableRoutePathIsInTheClientContract|TestARelayedFieldIsKept|TestARelayedFieldIsHandedToAWaitingReader|TestTheDaemonsOwnMessagesHaveNoRelayedField|TestARelayedFieldOfAnotherTypeIsMalformed|TestARelayedMessageInStoredDataIsKept)$"
+          "^(TestEmptyACLRestrictsUseAndVisibilityOnNewAndRestoredRecords|TestMintHandsOutNothingItCouldNotWrite|TestKVRoundTripsAndSurvivesAReopen|TestSigilsAreFreeOfNames|TestENVConformanceCases|TestEmptyACLIsHiddenAndRefusesOtherCallersOverHTTP|TestEveryRegisteredRouteHasAContractRow|TestEveryStableRoutePathIsInTheClientContract|TestARelayedFieldIsKept|TestARelayedFieldIsHandedToAWaitingReader|TestTheDaemonsOwnMessagesHaveNoRelayedField|TestARelayedFieldOfAnotherTypeIsMalformed|TestARelayedMessageInStoredDataIsKept|TestEveryForwardIsMarkedRelayed|TestAnOlderRemoteGetsTheMessageOnceWithoutRelayed|TestACallToAnOlderRemoteIsAnsweredOnce|TestARefusalOfANewEnoughRemoteGoesBack|TestARemoteThatHidesItsReleaseRefusesTheMessage|TestAMountThatIsGoneSaysNothingOfItsRemote|TestNoOtherOutcomeIsSentAgain|TestBothTriesHaveTheTimeOfOne|TestWaitingForItsTurnCostsAMessageNoTime|TestTheJournalSaysOnceWhatBecomesOfRelayed|TestAskingForTheReleaseHoldsNoAnswerUp|TestAnAnswerNeverOvertakesTheSecondTry|TestReleasesAreComparedAsNumbers)$"
         ]
       },
       {

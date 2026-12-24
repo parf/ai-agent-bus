@@ -24,14 +24,14 @@ type Upstream interface {
 	// State is a held mount's connection, by prefix; offline for any other.
 	State(prefix string) MountState
 	// Forward sends one message to a held mount's remote as the mount's
-	// user, and returns once the remote accepted it, refused it, or ctx
-	// ended. A mount that is not held, or whose connection is down, fails at
-	// once and sends nothing. accepted is called with the remote's id for
-	// the message before any answer to it is handed on (Options.Answered of
-	// the adapter), so an answer never arrives ahead of its question; an
-	// error from accepted is Forward's. Any other error wraps ErrNotSent,
-	// ErrRefused or ErrOutcomeUnknown, in this daemon's words, never the
-	// remote's. Never called holding core's lock.
+	// user, marked as relayed, and returns once the remote accepted it,
+	// refused it, or ctx ended. A mount that is not held, or whose connection
+	// is down, fails at once and sends nothing. accepted is called with the
+	// remote's id for the message before any answer to it is handed on
+	// (Options.Answered of the adapter), so an answer never arrives ahead of
+	// its question; an error from accepted is Forward's. Any other error
+	// wraps ErrNotSent, ErrRefused or ErrOutcomeUnknown, in this daemon's
+	// words, never the remote's. Never called holding core's lock.
 	Forward(ctx context.Context, m Mount, out Outbound, accepted func(id string) error) error
 	// KV does one key-value operation on a held mount's remote record, and
 	// Lock one lock operation, as the mount's user, through the remote's

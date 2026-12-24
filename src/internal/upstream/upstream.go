@@ -19,6 +19,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +51,8 @@ const (
 	consumePath = "/consume"
 	// statusPath is where a mount asks its user's own remote name.
 	statusPath = "/status"
+	// identityPath is where the remote says its release; it needs no token.
+	identityPath = "/identity"
 )
 
 // maxAnswer bounds what one read of an answer, or of a send's acceptance,
@@ -126,6 +130,8 @@ type link struct {
 	cancel context.CancelFunc
 	rt     *http.Transport
 	online atomic.Bool
+	// marks is what the journal last said of "relayed" at this remote.
+	marks atomic.Int32
 	// wake asks the probe to run now rather than at its next turn (down).
 	wake chan struct{}
 	// conns are the connections this mount dialled and has not closed; a
@@ -150,6 +156,9 @@ func (l *link) stop() {
 		c.Conn.Close()
 	}
 }
+
+// up says whether the mount is still held and online.
+func (l *link) up() bool { return l.life.Err() == nil && l.online.Load() }
 
 // down marks the link offline at once and wakes its probe, which then says
 // whether it is: once a call could not reach the remote, the next ones fail
@@ -532,6 +541,7 @@ type sent struct {
 	TTL     string   `json:"ttl,omitempty"`
 	Wait    string   `json:"wait,omitempty"`
 	ReplyTo *replyTo `json:"reply_to,omitempty"`
+	Relayed bool     `json:"relayed,omitempty"`
 }
 
 // replyTo is where a call's answer goes on the remote (docs/09-daemon-api.md).
@@ -553,19 +563,27 @@ func (f forwardFailure) Error() string   { return string(f.why) + "; " + f.class
 func (f forwardFailure) Unwrap() []error { return []error{f.why, f.class} }
 
 // Forward sends one message to a held mount's remote as its user
-// (ports.Upstream). A mount that is not held as m, or whose connection is
-// down, fails at once, and nothing is dialled for it. It is one round trip,
-// bounded by ctx and the probe timeout. A failure before the request is
-// written sent nothing; a 4xx is the remote refusing it; anything after the
-// request went out, a 5xx included, leaves the outcome unknown.
+// (ports.Upstream), marked as relayed whatever the caller stated. A mount
+// that is not held as m, or whose connection is down, fails at once, and
+// nothing is dialled for it. A failure before the request is written sent
+// nothing; a 4xx is the remote refusing it; anything after the request went
+// out, a 5xx included, leaves the outcome unknown.
+//
+// It is one round trip, bounded by ctx and the probe timeout, and nothing is
+// sent twice, with one exception. A remote older than firstRelayed refuses
+// every message that has the field, unread. After that refusal the remote is
+// asked for its release, and an older one is sent the message once more,
+// without the field. All of it has the time of the one round trip, the second
+// try's wait for its turn included.
 func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outbound, accepted func(id string) error) error {
 	u.mu.Lock()
 	l := u.links[m.Prefix]
 	u.mu.Unlock()
+	started := time.Now()
 	if l == nil || l.m != m || l.send == nil {
 		return forwardFailure{failNotHeld, ports.ErrNotSent}
 	}
-	msg := sent{To: out.To, Body: out.Body, Topic: out.Topic, Tag: l.tag, Ask: out.Ask, TTL: out.TTL}
+	msg := sent{To: out.To, Body: out.Body, Topic: out.Topic, Tag: l.tag, Ask: out.Ask, TTL: out.TTL, Relayed: true}
 	if out.Reply != "" {
 		you, err := u.you(ctx, l)
 		if err != nil {
@@ -573,11 +591,57 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 		}
 		msg.ReplyTo = &replyTo{Name: you, Topic: out.Reply, Tag: l.tag}
 	}
-	l.flight.RLock()
-	defer l.flight.RUnlock()
 	if out.Wait > 0 {
 		msg.Wait = out.Wait.String()
 	}
+	var over time.Time // when the time of the first try ends, and of all that follows it
+	err := l.inFlight(func() error {
+		over = time.Now().Add(u.opt.Timeout)
+		return u.post(ctx, m, msg, accepted)
+	})
+	var no ports.Refusal
+	switch {
+	case err == nil:
+		u.say(l, marked)
+		return nil
+	case !errors.As(err, &no) || no != ports.Refusal{Status: http.StatusBadRequest, Kind: "malformed"}:
+		return err
+	}
+	ctx, cancel := context.WithDeadline(ctx, over)
+	defer cancel()
+	switch v, read := u.release(ctx, l); {
+	case !read && (ctx.Err() != nil || !l.up()):
+		return err // the question was cut short, which says nothing of the remote
+	case !read:
+		u.say(l, hidden)
+		return err
+	case !older(v):
+		return err
+	}
+	u.say(l, unmarked)
+	msg.Relayed = false
+	return l.inFlight(func() error {
+		// The clock decides: a context that ran out may not have heard of it.
+		if end, _ := ctx.Deadline(); ctx.Err() != nil || !time.Now().Before(end) {
+			return err
+		}
+		if out.Wait > 0 {
+			msg.Wait = (out.Wait - time.Since(started)).String()
+		}
+		return u.post(ctx, m, msg, accepted)
+	})
+}
+
+// inFlight runs one try to send: the remote's answers wait until its id is
+// recorded.
+func (l *link) inFlight(try func() error) error {
+	l.flight.RLock()
+	defer l.flight.RUnlock()
+	return try()
+}
+
+// post is one try to send msg.
+func (u *Upstream) post(ctx context.Context, m ports.Mount, msg sent, accepted func(id string) error) error {
 	body, err := u.call(ctx, m, http.MethodPost, sendPath, nil, msg, maxAnswer)
 	if err != nil {
 		return err
@@ -589,6 +653,80 @@ func (u *Upstream) Forward(ctx context.Context, m ports.Mount, out ports.Outboun
 		return forwardFailure{failProtocol, ports.ErrOutcomeUnknown}
 	}
 	return accepted(took.ID)
+}
+
+// firstRelayed is the first release that takes "relayed" on a send. It is no
+// version of ours: it stays when that rises.
+const firstRelayed = "1.1.27"
+
+// numbers reads a release, which is three plain numbers and nothing else.
+func numbers(release string) (v [3]int, ok bool) {
+	parts := strings.Split(release, ".")
+	if len(parts) != len(v) {
+		return v, false
+	}
+	for i, p := range parts {
+		n, err := strconv.ParseUint(p, 10, 31)
+		if err != nil {
+			return v, false
+		}
+		v[i] = int(n)
+	}
+	return v, true
+}
+
+func older(v [3]int) bool {
+	first, _ := numbers(firstRelayed)
+	return slices.Compare(v[:], first[:]) < 0
+}
+
+// What becomes of a mount's messages at its remote, as the journal says it.
+const (
+	marked int32 = iota
+	unmarked
+	hidden
+)
+
+var marksLine = [...]string{
+	marked:   "mount %s: the remote takes the relayed field again",
+	unmarked: "mount %s: the remote is older than " + firstRelayed + ", so its messages go without the relayed field; update the remote",
+	hidden:   "mount %s: the remote refused a message and its version cannot be read; if it is older than " + firstRelayed + ", update it",
+}
+
+// say journals what becomes of the mount's messages, once at each change.
+func (u *Upstream) say(l *link, now int32) {
+	if l.marks.Swap(now) != now {
+		u.report(ports.Warning, fmt.Sprintf(marksLine[now], l.m.Prefix))
+	}
+}
+
+// release asks the remote for its release. The question carries no token, and
+// its failure says nothing of the link: a send finds that out. It has half
+// the time of a try, so that a remote which never answers it can be told from
+// a message whose time is over.
+func (u *Upstream) release(ctx context.Context, l *link) (v [3]int, read bool) {
+	if !l.up() {
+		return v, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, u.opt.Timeout/2)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.base.JoinPath(identityPath).String(), nil)
+	if err != nil {
+		return v, false
+	}
+	resp, err := l.rt.RoundTrip(req)
+	if err != nil {
+		return v, false
+	}
+	defer resp.Body.Close()
+	var said struct {
+		Version string `json:"version"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRefusal))
+	if err != nil || resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &said) != nil {
+		return v, false
+	}
+	return numbers(said.Version)
 }
 
 // you is the mount's user's own name on the remote, which a call's answer is
