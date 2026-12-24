@@ -553,6 +553,10 @@ func TestAnAutomaticNameIsTodays(t *testing.T) {
 			t.Errorf("a fork of %s: %s, want %s", c.Base, got, c.Fork)
 		}
 	}
+	// A realm that leaves no room: too long for the bus, which refuses it.
+	if long := NumberedName("#claude/ab@"+strings.Repeat("r", 70), 2); len(long) <= maxName {
+		t.Errorf("%s fits", long)
+	}
 	if len(e.Names) == 0 || len(e.Parts) == 0 {
 		t.Error("no examples")
 	}

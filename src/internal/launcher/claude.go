@@ -16,8 +16,10 @@ import (
 // for each call. FILE_TOOLS in mcp/tool-access.ts says why.
 var fileTools = []string{"ab_bigfile_get", "ab_bigfile_put"}
 
-// BusArgs opens Claude's arguments: the bus tools that it may call without a
-// question, and the channel that brings messages into the session.
+// BusArgs opens Claude's arguments in an ordinary start: the bus tools that it
+// may call without a question, and the channel that brings messages into the
+// session. Ask AI's start has tools of its own, some of these denied, and
+// --no-chrome.
 func BusArgs() []string {
 	var tools []string
 	for _, name := range mcp.Names() {
@@ -31,9 +33,12 @@ func BusArgs() []string {
 // quiet turns off what would ask or tell the person something at the start.
 var quiet = []string{"CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1", "DISABLE_COST_WARNINGS=1", "CLAUDE_CODE_AUTO_CONNECT_IDE=false", "CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL=1"}
 
-// ClaudeEnv is Claude's environment, made from the person's: without the
-// launcher's own settings, a token among them, and quiet where the person has
-// not said otherwise. Even an empty value is the person's.
+// ClaudeEnv is Claude's environment in an ordinary start, made from the
+// person's: without the launcher's own settings, a token among them, and quiet
+// where the person has not said otherwise. Even an empty value is the person's.
+// args are those before "--". Ask AI's start is not made quiet. The caller adds
+// what the start itself decides: the session's bus settings, CLAUDE_CONFIG_DIR
+// for another account, and the title variables when it has a terminal.
 func ClaudeEnv(env, args []string) []string {
 	env = slices.DeleteFunc(slices.Clone(env), func(set string) bool {
 		return strings.HasPrefix(set, "AGENT_BUS_") || strings.HasPrefix(set, "AB_TAB_TITLE=")
@@ -54,10 +59,13 @@ func ClaudeEnv(env, args []string) []string {
 
 type settings map[string]json.RawMessage
 
-// LaunchSettings approves the MCP servers of the project, so that Claude does
-// not ask about them. Claude takes only the last --settings, whole: all that
-// the person gave are merged over ours into one, later keys winning. A file is
-// read and never written.
+// LaunchSettings approves the MCP servers of the project in an ordinary start,
+// so that Claude does not ask about them; Ask AI's start has a settings file of
+// its own. args are those before "--". Claude takes only the last --settings,
+// whole: all that the person gave are merged over ours into one, later keys
+// winning, and the caller merges the hooks for the tab's state in later. A file
+// is read and never written. Numbers stay as they were written, where the
+// TypeScript launcher rounds a long one and makes null of 1e999.
 func LaunchSettings(args []string) ([]string, error) {
 	all := settings{"enableAllProjectMcpServers": json.RawMessage("true")}
 	rest := []string{}
