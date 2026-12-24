@@ -28,10 +28,14 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - Normal retains its regression and security checks; slow-set moves require proving the same production mutant fails a faster normal check.
 - Documentation-only changes run `python3 -B src/smoke-fast.py go_checks --docs`, about 2 s, without a version bump, a lock or a runtime gate. The gate runs the same for a Markdown-only branch.
   - It runs the `go_checks` commands marked `"docs": true` in that map: those that read the pages of this tree. Every `go_checks` command there says `true` or `false`.
-  - Left out, because they read no page of this tree: `check_links_test`, `check_markers_test` and `release-verify.test.sh` read their own fixtures; `git-install-agents.test.sh` builds agent packages, which hold copies of the licence files.
-  - Not covered, because they are outside `go_checks`. Run them by hand after a change to their page:
+  - Four `go_checks` tests open Markdown and are left out, because they read no page of this tree:
+    - In the fast list, marked `false`: `check_links_test` and `check_markers_test` read their own fixtures.
+    - In the normal set only, so without a mark: `release-verify.test.sh` reads its own fixtures; `git-install-agents.test.sh` builds agent packages, which hold copies of the licence files.
+  - Not covered, because their readers are outside `go_checks`: a Markdown-only branch can still turn main red through these files. Run the command by hand after a change to one:
     - `docs/09-daemon-api.md`: `go test ./internal/api ./internal/capabilities` in `src/` (`route_contract_test.go`, `capabilities_test.go`).
     - `docs/runner/configuration.md`: `bun test test/runners.test.ts` in `src/web/`.
+    - `src/plugin/skills/*/SKILL.md`: `bun test admin-mcp.test.ts` in `src/mcp/`. The admin MCP serves these files as its prompts, and the test refuses a tool name that does not exist.
+    - A skill file added, renamed or removed; `LICENSE.md`, `licenses/NOTICE.md` or `src/clients/LICENSE.md` moved or removed: `go test ./cmd/agent-bus-setup -run 'Build|Package'` in `src/`. The packages hold copies of these files.
 
 ### The environment of a run
 
