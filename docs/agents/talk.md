@@ -242,6 +242,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 - A session can edit and delete **only what it posted itself**, its answers to people included. Everybody else is refused, the owner too: “message 4711 in #team is not on record as your post”.
 - The record of a post ends after seven days, or earlier when very much is posted. Later, delete the message in Talk.
 - An edit replaces the whole text, and the session's tag stays under it. Talk allows it for 24 hours, from Talk 19 on, and shows people that the message was edited.
+- Talk before version 19 deletes a message only within 6 hours after it was posted.
 - A reaction stays: the agent cannot take it back.
 
 ### How messages arrive

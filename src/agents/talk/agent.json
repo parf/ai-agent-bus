@@ -132,7 +132,7 @@
       "returns": "Conversation and message ID"
     },
     "delete": {
-      "help": "Delete a message that your session posted, within seven days.",
+      "help": "Delete a message that your session posted, within seven days (6 hours on Talk before version 19).",
       "args": [
         {
           "name": "channel",
