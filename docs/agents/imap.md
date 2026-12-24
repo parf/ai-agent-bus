@@ -186,6 +186,7 @@ Use the IMAP package included with the bus installation. Enable one instance per
 | A UID reported as skipped | It was oversized, malformed or refused repeatedly; `read` it to retry |
 | A UID refused as expunged | The mail is gone from the server; it was removed from the cache |
 | `bigfile access refused: the caller and this #imap instance must both be able to read …` | Put the file on your own record and add this `#imap` instance to its allow list, or ask that record's Owner to admit you both |
+| `bigfile access refused: a relayed request can't name a bigfile; …` | Send the request to this `#imap` instance directly, not through a webhook or a mount |
 | A publish failed or its outcome is unknown | Check the destination before publishing again; nothing retries |
 | Mail you expected is missing from `list` | Run `sync`; `list` and `search` show only cached mail |
 

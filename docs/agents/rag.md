@@ -204,6 +204,7 @@ RAG downloads the file as itself and names the caller, so the daemon checks [bot
 - **The caller must be able to read the bigfile:** as the record's Owner, a Maintainer, the record's own Agent, or through its allow list.
 - The record's allow list must also admit RAG.
 - **Refused** `bigfile_forbidden`, with no download, when either may not read it.
+- **Refused** `bigfile_forbidden`, with no download, when the request came through a webhook or a mount: send it to `#rag` directly.
 - **Refused** `bigfile download refused (400)`, with no download, when the daemon cannot check the caller: upgrade the daemon.
 
 An inline `upsert` uses the same batched storage when its text needs more than eight chunks. It uses the text already in the request and keeps the inline deadline.

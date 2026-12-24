@@ -266,7 +266,7 @@ zero. The [count](04-messaging.md#verbs) belongs to the response only.
 | `reply_to` | the caller | `{name, topic?, tag?}`: where an answer goes when it is not the sender; `name` must be registered |
 | `ttl` | the caller | how long the message is worth delivering, a duration; the receiver's bound caps it; invalid is `400` |
 | `wait` | the caller | how long the caller will wait for an answer, a duration; travels as `deadline`; invalid is `400` |
-| `relayed` | the caller | `true` says the text is passed on from somebody else, not the caller's own. It is accepted and not kept: neither the receiver nor the answer to the send has it. Anything but a boolean or `null` is `400` |
+| `relayed` | the caller | `true` says the text is passed on from somebody else, not the caller's own. The message and its copies keep it, and `#ai`, `#bedrock`, `#imap` and `#rag` open no bigfile that such a message names. `false` and `null` are the same as leaving it out; anything but a boolean or `null` is `400` |
 | `message_id`, `from`, `at`, `roles`, `original_to`, `forwards`, `expires`, `deadline` | the daemon | `from` is the authenticated caller and replaces any value sent; `roles` are what the caller holds toward `to` and a caller stating any is refused; the rest are set at accept |
 
 - **Refusals:** `400 malformed` (bad name, `ttl`, `wait`, `receipt` or `ask`), `401 credential`, `403 acl` or `suspended`, `404 not_found`, `429 full` when the receiver's queue is at its bound, `502 upstream` when a mounted name's remote bus could not carry the message; its text says whether a retry is safe ([refusals](05-discovery.md#refusals)).

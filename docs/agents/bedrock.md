@@ -88,6 +88,7 @@ Configuration refuses any other key, and any `AWS_…` name: keys belong in the 
 | `Configuration region must be an AWS region …` | Set `region` to a region name such as `us-east-2` |
 | A timeout | The outcome is uncertain; do not repeat it automatically |
 | `bigfile_forbidden: the caller and this agent must both be able to read …` | Put the file on your own record and add `#bedrock` to its allow list, or ask that record's Owner to admit you both |
+| `bigfile_forbidden: a relayed request can't name a bigfile; …` | Send the request to `#bedrock` directly, not through a webhook or a mount |
 | `bigfile read refused (400)` | The daemon cannot check your right to the file: ask the administrator to upgrade it |
 | `bigfile_unavailable` or `bigfile_mismatch` | Put the file again and send the `size` and `sha256` that put printed |
 | `too_many_files`, `file_too_large` or `files_too_large` | Send at most 5 files, 32 MiB together: a document at most 4.5 MB, an image 3.75 MB, a recording 25 MiB |

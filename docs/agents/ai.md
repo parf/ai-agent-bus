@@ -214,6 +214,7 @@ agent-bus manage '#ai@node.example' --remove-allow '*'
 | A job ends `interrupted` | The provider no longer has the batch; start a new job |
 | `cannot store images (<status>: ...)` | The bigfile store refused or is unavailable; see the daemon's bigfile status |
 | `bigfile_forbidden: the caller and this agent must both be able to read …` | Put the file on your own record and add `#ai` to its allow list, or ask that record's Owner to admit you both |
+| `bigfile_forbidden: a relayed request can't name a bigfile; …` | Send the request to `#ai` directly, not through a webhook or a mount |
 | `bigfile read refused (400)` | The daemon cannot check your right to the file: ask the administrator to upgrade it |
 | `bigfile_unavailable` or `bigfile_mismatch` | Put the file again and send the `size` and `sha256` that put printed |
 | `too_many_files`, `file_too_large` or `files_too_large` | Send at most 5 files, each at most 25 MiB, 32 MiB together |

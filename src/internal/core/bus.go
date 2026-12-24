@@ -1720,8 +1720,6 @@ func (b *Bus) sendHere(e protocol.Envelope, o sendOpts) (protocol.Envelope, *out
 	// Provenance is the daemon's: a caller stating where a message came
 	// through, or how far it travelled, grants it nothing.
 	e.OriginalTo, e.Forwards = "", 0
-	// Accepted from a sender and not kept, before any queue, copy or answer.
-	e.Relayed = false
 	// A schedule stamp is the daemon's alone: only a scheduled send carries one.
 	e.Schedule = nil
 	if o.stamp != nil && from == DaemonAgent {

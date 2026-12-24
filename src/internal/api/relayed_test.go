@@ -104,11 +104,12 @@ func member(t *testing.T, message string) string {
 	return "absent"
 }
 
-// A sender may state relayed as a boolean or null. It is not kept: the answer,
-// the stored message and the delivered one are those of a send without it.
-func TestARelayedFieldIsAcceptedAndNotKept(t *testing.T) {
+// A sender may state relayed as a boolean or null. true is kept: the answer to
+// the send, the stored message and the delivered one have it, on through a
+// Deliver-To and in every copy too. false and null are a send without it.
+func TestARelayedFieldIsKept(t *testing.T) {
 	inboxes := map[string][]string{"direct@h": {"direct@h"}, "source@h": {"behind@h"}, "feed@h": {"#one@h", "#two@h"}}
-	for _, value := range []string{"true", "false", "null"} {
+	for value, kept := range map[string]string{"true": "true", "false": "absent", "null": "absent"} {
 		t.Run(value, func(t *testing.T) {
 			n := relayedNode(t)
 			var want []string
@@ -117,7 +118,7 @@ func TestARelayedFieldIsAcceptedAndNotKept(t *testing.T) {
 				if code != 200 {
 					t.Fatalf("to %s: %d %s", to, code, answer)
 				}
-				if got := member(t, answer); got != "absent" {
+				if got := member(t, answer); got != kept {
 					t.Errorf("the answer of a send to %s has relayed %s", to, got)
 				}
 				want = append(want, inboxes[to]...)
@@ -127,7 +128,7 @@ func TestARelayedFieldIsAcceptedAndNotKept(t *testing.T) {
 			for _, row := range waiting(t, n.path) {
 				queue, body, _ := strings.Cut(row, " ")
 				held = append(held, queue)
-				if got := member(t, body); got != "absent" {
+				if got := member(t, body); got != kept {
 					t.Errorf("the message stored for %s has relayed %s", queue, got)
 				}
 			}
@@ -142,7 +143,7 @@ func TestARelayedFieldIsAcceptedAndNotKept(t *testing.T) {
 				if code != 200 {
 					t.Fatalf("reading %s: %d %s", inbox, code, message)
 				}
-				if got := member(t, message); got != "absent" {
+				if got := member(t, message); got != kept {
 					t.Errorf("the message delivered from %s has relayed %s", inbox, got)
 				}
 			}
@@ -151,7 +152,7 @@ func TestARelayedFieldIsAcceptedAndNotKept(t *testing.T) {
 }
 
 // A reader that already waits is handed the message without passing a queue.
-func TestARelayedFieldIsNotHandedToAWaitingReader(t *testing.T) {
+func TestARelayedFieldIsHandedToAWaitingReader(t *testing.T) {
 	n := relayedNode(t)
 	defer n.st.Close()
 	type answer struct {
@@ -174,8 +175,43 @@ func TestARelayedFieldIsNotHandedToAWaitingReader(t *testing.T) {
 	if code, body := n.as("admin@h", "POST", "/send", `{"to":"direct@h","body":"work","relayed":true}`); code != 200 {
 		t.Fatalf("the send: %d %s", code, body)
 	}
-	if got := <-read; got.code != 200 || member(t, got.body) != "absent" {
+	if got := <-read; got.code != 200 || member(t, got.body) != "true" {
 		t.Fatalf("the waiting reader got %d %s", got.code, got.body)
+	}
+}
+
+// What the daemon writes itself is its own text: its answer to a message with
+// the field has none, and neither has the copy of a log line that such a
+// message wrote, nor what a schedule sends.
+func TestTheDaemonsOwnMessagesHaveNoRelayedField(t *testing.T) {
+	n := relayedNode(t)
+	defer n.st.Close()
+	if err := n.bus.EstablishDaemonAgent("node.example"); err != nil {
+		t.Fatal(err)
+	}
+	defer n.srv.ServeDaemonAgent(context.Background())()
+	for _, ask := range []string{`"body":"version"`, `"ask":"help"`, `"body":"sub add direct@h #one@h"`, `"body":"write #one@h alert words","wait":"5s"`} {
+		if code, body := n.as("admin@h", "POST", "/send", `{"to":"#bus",`+ask+`,"relayed":true}`); code != 200 {
+			t.Fatalf("%s: %d %s", ask, code, body)
+		}
+		code, message := n.as("admin@h", "GET", "/consume?wait=5s", "")
+		if code != 200 || member(t, message) != "absent" {
+			t.Errorf("the answer to %s: %d %s", ask, code, message)
+		}
+	}
+	if code, message := n.as("admin@h", "GET", "/consume?wait=0s&inbox=direct@h", ""); code != 200 || !strings.Contains(message, "words") || member(t, message) != "absent" {
+		t.Errorf("the copy of a log line: %d %s", code, message)
+	}
+	code, body := n.as("admin@h", "POST", "/schedule/add", `{"record":"direct@h","in":"1h","target":"behind@h","body":"work"}`)
+	var added struct{ Schedule struct{ ID string } }
+	if json.Unmarshal([]byte(body), &added); code != 200 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if code, body := n.as("admin@h", "POST", "/schedule/run", `{"id":"`+added.Schedule.ID+`"}`); code != 200 || !strings.Contains(body, `"sent"`) {
+		t.Fatalf("run: %d %s", code, body)
+	}
+	if code, message := n.as("admin@h", "GET", "/consume?wait=0s&inbox=behind@h", ""); code != 200 || member(t, message) != "absent" {
+		t.Errorf("a schedule's message: %d %s", code, message)
 	}
 }
 
