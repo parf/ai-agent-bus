@@ -188,6 +188,9 @@ func main() {
 		die("unknown verb %q\n\n%s", verb, usage)
 	}
 	if err != nil {
+		if hint := sessionHint(verb, err); hint != "" {
+			die("%v\n%s", err, hint)
+		}
 		die("%v", err)
 	}
 }
@@ -840,7 +843,9 @@ func callCtx(ctx context.Context, method, path string, q url.Values, body any) (
 	if err != nil {
 		return nil, 0, err
 	}
-	return c.Do(ctx, method, path, q, body)
+	out, code, err := c.Do(ctx, method, path, q, body)
+	answered.Store(int64(code))
+	return out, code, err
 }
 
 // whoami is this client's name, and the daemon is the only one who knows it:
@@ -926,6 +931,7 @@ func connect() (*http.Client, string) {
 // socket beside it, as it always did.
 func useToken(token string) {
 	os.Setenv("AGENT_BUS_TOKEN", token)
+	sessionName = "" // the agent's from here on
 	addr := explicitAddress()
 	if addr == "" {
 		addr = api.ClientSocket()

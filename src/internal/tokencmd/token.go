@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/display"
 	"github.com/parf/ai-agent-bus/internal/keyproof"
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -245,7 +246,7 @@ func askAs(name string, rotate bool, token string) (string, error) {
 		return "", err
 	}
 	if code >= 400 {
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(out)))
+		return "", refusal(out, code)
 	}
 	return tokenIn(out)
 }
@@ -259,7 +260,7 @@ func prove(name, key string) (string, error) {
 		return "", err
 	}
 	if code >= 400 {
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(out)))
+		return "", refusal(out, code)
 	}
 	var ask keyproof.Challenge
 	if err := json.Unmarshal(out, &ask); err != nil {
@@ -277,9 +278,15 @@ func prove(name, key string) (string, error) {
 		return "", err
 	}
 	if code >= 400 {
-		return "", fmt.Errorf("%s", strings.TrimSpace(string(out)))
+		return "", refusal(out, code)
 	}
 	return tokenIn(out)
+}
+
+// refusal says what the daemon answered, as it wrote it.
+func refusal(out []byte, code int) error {
+	body := strings.TrimSpace(string(out))
+	return &busclient.Refusal{Status: code, Text: body, Body: body}
 }
 
 func tokenIn(out []byte) (string, error) {

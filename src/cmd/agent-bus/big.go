@@ -170,6 +170,7 @@ func bigDo(method, path string, q url.Values, body io.Reader, size int64, header
 	resp, err := c.Stream(context.Background(), method, path, q, body, size, header, bigBudget(size))
 	var refused *busclient.Refusal
 	if errors.As(err, &refused) {
+		answered.Store(int64(refused.Status))
 		return nil, errors.New(refused.Body)
 	}
 	return resp, err

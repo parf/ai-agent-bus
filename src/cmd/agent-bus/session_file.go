@@ -2,8 +2,15 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
+	"slices"
+	"strings"
+	"sync/atomic"
+
+	"github.com/parf/ai-agent-bus/internal/busclient"
 )
 
 // sessionKeys are what a launcher's session file decides for the CLI: who is
@@ -62,7 +69,42 @@ func loadSessionFile() error {
 			os.Unsetenv(key)
 		}
 	}
+	sessionName, _ = env["AGENT_BUS_NAME"].(string)
 	return nil
+}
+
+// sessionName is whom the session file made this process, or "" when it acts
+// as somebody else.
+var sessionName string
+
+// answered is the status of the daemon's last answer.
+var answered atomic.Int64
+
+// hidesNoRights are the verbs that answer "no such name" for a record that is
+// there and that the caller may not see.
+var hidesNoRights = []string{"config", "ls", "manage", "schedule", "secret", "unsubscribe"}
+
+// sessionHint is the line after a refusal for lack of rights of a call made
+// under a session's name. Its reader is mostly the session's agent: it says
+// whom the shell acts as, and that acting as the User is the User's to want.
+func sessionHint(verb string, err error) string {
+	if sessionName == "" {
+		return ""
+	}
+	code := answered.Load()
+	var refused *busclient.Refusal
+	if errors.As(err, &refused) {
+		code = int64(refused.Status)
+	}
+	why := ""
+	switch {
+	case code == http.StatusForbidden:
+	case code == http.StatusNotFound && slices.Contains(hidesNoRights, verb) && strings.Contains(err.Error(), "no such name"):
+		why = ": the name may not exist, or this session may not see it"
+	default:
+		return ""
+	}
+	return fmt.Sprintf("This shell acts as its session, %s%s. Only if your User wants this done as themselves: %s", sessionName, why, withoutSession)
 }
 
 // sessionBus says which bus the session file names, its address as written.
