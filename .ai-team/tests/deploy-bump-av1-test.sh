@@ -52,6 +52,8 @@ P
   git add -A && git commit -q -m seed && echo 1.0.5 >src/internal/version/VERSION && git commit -q -am "Version 1.0.5 boundary" --allow-empty
   git commit -q --allow-empty -m "boundary marker"
 }
+deploy() { echo "$1" >src/internal/version/VERSION; git commit -qam "Version $1"; }
+plan() { .ai-team/deploy-bump.sh --plan "$@" 2>&1 | sed '/^  note/d; s/^  draft: /< /' | tr '\t\n' '  '; } # rows with their drafts, on one line
 touch_commit() { local f=$1; echo "x$RANDOM" >>"$f"; git add "$f"; git commit -q -m "change $f"; }
 ver() { python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(d.get('version','-'),d.get('released','-'))" "$1"; }
 run() { # a note for every agent the plan bumps, under the same --seed and --accept-missed
@@ -160,6 +162,34 @@ touch_commit src/agents/shared/sn.py; echo "1.0.5 " >src/internal/version/VERSIO
 check "w1 a file that no agent ships was missed by nobody" "$(.ai-team/deploy-bump.sh --plan | wc -l)" "0"
 sed -i 's/metadata.py sa.py/metadata.py sa.py sn.py/' src/agents/a/package.sh; git commit -qam "a takes sn.py up"
 check "w1 the agent that takes it up is bumped, not refused" "$(.ai-team/deploy-bump.sh --plan | grep -v '^  ' | tr '\t' ' ')" "bump a 1.0.0 1.0.1"
+# (v1) an agent whose folder was renamed since the last deploy counts from that deploy, by whichever order it was changed and
+# moved in, and its draft tells what came before the move too
+moved() { git mv src/agents/b src/agents/$1; git commit -qam "b moves to $1"; }
+mkrepo $base/v1; deploy 1.0.7; touch_commit src/agents/b/x.py; touch_commit src/agents/b/README.md; moved e; touch_commit src/agents/e/x.py
+check "v1 changed, moved, changed again" "$(plan)" "bump e 1.0.0 1.0.1 < change src/agents/e/x.py < b moves to e < change src/agents/b/x.py "
+mkrepo $base/v1; deploy 1.0.7; touch_commit src/agents/b/x.py; moved e
+check "v1 changed, then moved" "$(plan)" "bump e 1.0.0 1.0.1 < b moves to e < change src/agents/b/x.py "
+mkrepo $base/v1; deploy 1.0.7; echo "print(2)" >src/agents/b/x.py; moved e
+check "v1 changed and moved in one" "$(plan)" "bump e 1.0.0 1.0.1 < b moves to e "
+mkrepo $base/v1; deploy 1.0.7; moved standalone/e
+check "v1 only moved: a package under another name" "$(plan)" "bump standalone/e 1.0.0 1.0.1 < b moves to standalone/e "
+# (v2) a new agent beside it is still new; when an agent went and none that came has its files, each that came counts as changed
+newer() { mkdir src/agents/$1; echo 'cp "$here/n.py" "$here/agent.json" "$dest/"' >src/agents/$1/package.sh; echo "$1 = 7" >src/agents/$1/n.py
+  printf '# %s\n\n## 2.0.0\n' $1 >src/agents/$1/CHANGELOG.md; printf '{\n  "released": "2026-07-07",\n  "version": "2.0.0"\n}\n' >src/agents/$1/agent.json; git add src/agents/$1; git commit -qm "$1 is new"; }
+mkrepo $base/v2; deploy 1.0.7; moved e; newer f
+check "v2 one renamed, one new" "$(plan)" "bump e 1.0.0 1.0.1 < b moves to e "
+mkrepo $base/v2; deploy 1.0.7; git rm -rq src/agents/b; git commit -qm "b goes"; newer f
+check "v2 one gone, one that could be it" "$(plan)" "bump f 2.0.0 2.0.1 < f is new "
+# (v3) a rename does not hide a bump that the previous deploy window missed, and is none itself
+mkrepo $base/v3; deploy 1.0.6; touch_commit src/agents/b/x.py; moved e; deploy 1.0.7
+check "v3 missed before the move: refused by its new name" "$(plan | sed 's/in .* with/in RANGE with/')" "refuse e missed bump: shipped files changed in RANGE with no version or released change; --accept-missed bumps it now "
+check "v3 --accept-missed bumps it, with the draft of that window" "$(plan --accept-missed)" "bump e 1.0.0 1.0.1 < b moves to e < change src/agents/b/x.py "
+mkrepo $base/v3; deploy 1.0.6; sed -i 's/"1.0.0"/"1.0.1"/; s/2026-01-01/2026-02-02/' src/agents/b/agent.json; git commit -qam "b is bumped"; moved e; deploy 1.0.7
+check "v3 bumped before the move: nothing was missed" "$(plan)" ""
+mkrepo $base/v3; deploy 1.0.6; git rm -rq src/agents/b; git commit -qm "b goes"; newer f; deploy 1.0.7
+check "v3 one that could be a renamed one counts as changed, not as missed" "$(plan)" "bump f 2.0.0 2.0.1 < f is new "
+mkrepo $base/v3; deploy 1.0.6; git rm -rq src/agents/b; git commit -qm "b goes"; newer f; sed -i 's/"2.0.0"/"2.0.1"/; s/2026-07-07/2026-08-08/' src/agents/f/agent.json; git commit -qam "f is bumped"; deploy 1.0.7
+check "v3 unless it was bumped since it came" "$(plan)" ""
 # (r1) a commit that changes released without version refuses, except the first stamp that adds it
 mkrepo $base/r1; python3 - <<'P'
 import json

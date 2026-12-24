@@ -13,7 +13,9 @@
 # same commit, measured from the newest deploy commit (the `Version X.Y.Z` commit that changed src/internal/version/VERSION):
 # what an agent shipped up to it is deployed already. An agent that deploy did not hold yet has no release: it
 # missed nothing, and counts from the landing that brought it, which main's own log here shows as one step; until
-# something changes after that it ships at the version it was written with.
+# something changes after that it ships at the version it was written with. One whose folder was renamed since is no new
+# agent: git's rename detection finds the folder it had, and it counts from the deploy. When an agent went and git cannot say
+# which of those that came it is, each of them counts as changed.
 # An agent ships what the packagers name, and nothing else counts: "$here/..." in its own package.sh and <agent dir>/... in the
 # list of src/agents/package.sh, with agent.json's picture and what a TypeScript bundle, or a standalone script, imports,
 # the client included. A test, a README or a fake server in its folder does not count; nor do the licences, the VERSION files, protocol.json and
@@ -104,7 +106,7 @@ own=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 [[ -z ${DEPLOY_REPO+x} ]] || refuse "DEPLOY_REPO no longer chooses the checkout: call the script of the one that is meant, inside it"
 
 read -r -d '' AV_PY <<'PYEOF' || true
-import ast, datetime, functools, json, os, re, subprocess, sys
+import ast, collections, datetime, functools, json, os, re, subprocess, sys
 from pathlib import Path
 repo, mode, seed, today = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == '1', sys.argv[4]
 AG = repo / 'src/agents'
@@ -194,19 +196,43 @@ def shipped_names(paths, a, b):
     package but decides what is: it counts when its commands change."""
     names = [n for n in git('diff', '--name-only', a, b, '--', *paths).splitlines() if Path(n).name != 'CHANGELOG.md'] if paths else []
     return [n for n in names if Path(n).name != 'package.sh' or commands(at(a, n)) != commands(at(b, n))]
+@functools.lru_cache(None)
+def agents(commit):
+    """The folders below src/agents that hold an agent as of a commit."""
+    names = git('ls-tree', '-r', '--name-only', commit, '--', 'src/agents/').splitlines()
+    return {os.path.dirname(name).removeprefix('src/agents/') for name in names if os.path.basename(name) == 'agent.json'}
+@functools.lru_cache(None)
+def moves(a, b):
+    """Where the agents that b holds and a does not come from: the folder most of their files had at a, by git's rename
+    detection, or None when no file tells and an agent of a is gone without a trace: it may be this one. A new agent has no entry."""
+    gone, came, votes = agents(a) - agents(b), agents(b) - agents(a), collections.Counter()
+    if gone and came:
+        for line in git('diff', '--find-renames', '--diff-filter=R', '--name-status', a, b, '--', 'src/agents/').splitlines():
+            old, new = line.split('\t')[1:]
+            votes.update((now, was) for now in came for was in gone if new.startswith(f'src/agents/{now}/') and old.startswith(f'src/agents/{was}/'))
+    found = {}
+    for (now, was), _ in votes.most_common():
+        found.setdefault(now, was)
+    return {now: None for now in came if gone - set(found.values())} | found
+def before(rel, a, b='HEAD'):
+    """The folder that an agent of b had at a: its own, another when it was renamed, '' when it is new, None when nobody can tell."""
+    return rel if rel in agents(a) else moves(a, b).get(rel, '')
+def release(rel, commit):
+    """An agent's version and released lines as of a commit, as they are written there: a reformat counts as a change too."""
+    return re.findall(r'^\s*"(?:version|released)"\s*:.*', at(commit, f'src/agents/{rel}/agent.json') or '', re.M)
 def last_bump(rp, window='HEAD'):
     """The newest commit of the window that changed an agent's version or released; its first commit is one."""
     return git('log', '-1', '--format=%H', '-G^\\s*"(version|released)"\\s*:', window, '--', rp).strip()
-def counted_from(rp, deploy):
-    """The commit an agent's changes count from: the newest deploy or, when that did not hold the agent yet, the landing that
-    brought it: the first state of main with it, by main's log. A log that does not reach back to a main without it cannot
-    tell, so then every commit since the agent's first counts."""
-    held = lambda commit: git('ls-tree', commit, '--', rp).strip()
-    if held(deploy):
+def counted_from(rel, deploy):
+    """The commit an agent's changes count from: the newest deploy or, when the agent is new since, the landing that brought it:
+    the first state of main with it, by main's log. Only this checkout has that log, and its entries expire (after 90 days
+    unless git is told otherwise). When it does not reach back to a main without the agent, every commit since the agent's
+    first counts: too many rather than too few."""
+    if before(rel, deploy) != '':
         return deploy
-    landing = ''
+    rp, landing = f'src/agents/{rel}/agent.json', ''
     for tip in git('reflog', 'show', '--format=%H', 'main').split():
-        if not held(tip):
+        if rel not in agents(tip):
             return landing and last_bump(rp, f'{landing}..HEAD') or landing or last_bump(rp)
         landing = tip
     return last_bump(rp)
@@ -222,10 +248,12 @@ def subjects(rel):
     deploys = deploy_commits()
     if not deploys:
         return
-    paths, rp = shipped(rel), f'src/agents/{rel}/agent.json'
     # A bump missed in the previous deploy window (--accept-missed) has its commits there, not after the newest deploy.
-    start = counted_from(rp, deploys[0])
+    start = counted_from(rel, deploys[0])
     for start in [start] if start != deploys[0] else deploys[:2]:
+        # What a renamed agent shipped from its old folder is part of its story.
+        was = before(rel, start)
+        paths = shipped(rel) + (shipped(was, start) if was and was != rel else [])
         found = [line.split(' ', 1) for line in git('log', '--format=%H %s', f'{start}..HEAD', '--', *paths).splitlines()]
         found = [subject for commit, subject in found if shipped_names(paths, f'{commit}~1', commit)]
         if found:
@@ -263,16 +291,20 @@ def plan():
             print(f'refuse\t{rel}\tcommit {last[:8]} changed version without released: the pair must move together'); continue
         if changed('released') and not changed('version') and not first_stamp:
             print(f'refuse\t{rel}\tcommit {last[:8]} changed released without version: the pair must move together'); continue
-        paths, start = shipped(rel), counted_from(rp, baseline)
+        paths, start = shipped(rel), counted_from(rel, baseline)
         if not paths:
             print(f'refuse\t{rel}\tno package.sh names its agent.json, so what it ships is unknown'); continue
         names = shipped_names(paths, start, 'HEAD')
         # A bump must never be missed silently: shipped changes in the previous deploy window without a version or
         # released change in that same window (an older script, a hand-made Version commit) were lost to the baseline.
         # What the agent shipped then is what counts: one that did not exist missed nothing, nor did one that took a file
-        # up later miss that file's change.
-        missed = bool(previous and shipped_names(shipped(rel, baseline), previous, baseline) and not last_bump(rp, f'{previous}..{baseline}'))
-        if missed and not accept:
+        # up later miss that file's change. One renamed there keeps the release it had under its old name. When nobody can tell
+        # where it came from, it went into that window with the release it was brought with, and it counts as changed.
+        was = before(rel, previous, baseline) if previous else ''
+        brought = was is None and git('log', '-1', '--diff-filter=A', '--format=%H', f'{previous}..{baseline}', '--', rp).strip()
+        entered = release(was, previous) if was else release(rel, brought) if brought else []
+        missed = bool(entered and entered == release(rel, baseline) and shipped_names(shipped(rel, baseline), previous, baseline))
+        if missed and was and not accept:
             print(f'refuse\t{rel}\tmissed bump: shipped files changed in {previous[:8]}..{baseline[:8]} with no version or released change; --accept-missed bumps it now'); continue
         if missed:
             names = names or ['(missed in the previous deploy window)']
