@@ -23,19 +23,37 @@ const ask = (command, directory) => new Promise((resolve) => {
   guard.stdin.end(JSON.stringify({ tool_input: { command } }))
 })
 
+// A model may send an object as JSON text. OpenCode reads that first, but nothing promises that order.
+const read = (value) => {
+  while (typeof value === 'string') value = JSON.parse(value)
+  return value
+}
+
+// The commands in a call. By the field, not the tool's name: OpenCode has several tools that run a command, and other
+// names for one. A scheduled job has its command in `action`, and OpenCode runs it later without this hook.
+const commands = (input) => {
+  const call = read(input)
+  let action
+  try { action = read(call?.action) } catch {} // an ordinary word, as other tools have there
+  return [call?.command, action?.command].filter((command) => typeof command === 'string')
+}
+
 export default {
   id: 'ab-dvp.rm-guard',
   async setup(ctx) {
     await ctx.tool.hook('execute.before', async (event) => {
-      // By the field, not the tool's name: OpenCode has several tools that run a command, and other names for one.
-      const command = event.input?.command
-      if (typeof command !== 'string') return
-      const answer = await ask(command, ctx.location.directory)
-      if (answer.code === 2) throw new Error(answer.said.trim())
-      if (!answer.failed) return
-      const why = `rm-guard: the guard itself failed: ${answer.failed}; the command was not checked`
-      if (ctx.options?.onFailure === 'block') throw new Error(`${why} and is blocked. The off switch is in .ai-team/hooks/README.md.`)
-      console.error(`${why} and runs`)
+      const unchecked = (reason) => {
+        const why = `rm-guard: the guard itself failed: ${reason}; the command was not checked`
+        if (ctx.options?.onFailure === 'block') throw new Error(`${why} and is blocked. The off switch is in .ai-team/hooks/README.md.`)
+        console.error(`${why} and runs`)
+      }
+      let found
+      try { found = commands(event.input) } catch { return unchecked('the call is not readable') }
+      for (const command of found) {
+        const answer = await ask(command, ctx.location.directory)
+        if (answer.code === 2) throw new Error(answer.said.trim() || 'rm-guard refused this command')
+        if (answer.failed) unchecked(answer.failed)
+      }
     })
   },
 }

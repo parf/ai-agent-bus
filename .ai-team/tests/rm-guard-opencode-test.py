@@ -41,11 +41,20 @@ process.exit(0) // at once: a process the guard left behind would keep this one 
 '''
 
 MUTANTS = [
-    ('other-name', "typeof command !== 'string'", "typeof command !== 'string' || event.tool !== 'shell'"),
-    ('other-tool', "if (typeof command !== 'string') return", ''),
+    ('other-name', 'found = commands(event.input)', "found = event.tool === 'shell' ? commands(event.input) : []"),
+    ('text-input', 'const call = read(input)', 'const call = input'),
+    ('text-twice', "while (typeof value === 'string')", "if (typeof value === 'string')"),
+    ('scheduled', 'action?.command]', ']'),
+    ('scheduled-text', 'action = read(call?.action)', 'action = call?.action'),
+    ('action-word', 'try { action = read(call?.action) } catch {}', 'action = read(call?.action)'),
+    ('unreadable', "catch { return unchecked('the call is not readable') }", 'catch { return }'),
+    ('both', 'for (const command of found) {', 'for (const command of found.slice(0, 1)) {'),
+    ('no-words', " || 'rm-guard refused this command'", ''),
+    ('long-words', "guard.on('close'", "guard.on('exit'"),
+    ('other-tool', ".filter((command) => typeof command === 'string')", ''),
     ('own', 'CLAUDE_PROJECT_DIR: directory', ''),
-    ('relative', 'if (answer.code === 2) throw new Error(answer.said.trim())', ''),
-    ('relative', 'throw new Error(answer.said.trim())', "throw new Error('refused')"),
+    ('relative', "if (answer.code === 2) throw new Error(answer.said.trim() || 'rm-guard refused this command')", ''),
+    ('relative', 'answer.said.trim() ||', ''),
     ('missing', 'console.error(`${why} and runs`)', ''),
     ('missing', "ctx.options?.onFailure === 'block'", 'true'),
     ('missing-block', "ctx.options?.onFailure === 'block'", 'false'),
@@ -89,20 +98,34 @@ def suite(plugin):
         cases = [(name, why, call(text)) for name, why, text in guard.REFUSED] + [(name, None, call(text)) for name, text in guard.ALLOWED]
         own = 'rm -rf {R}/tmp/ab-w2b-x'
         unknown = 'not in a tmp/ folder known to be yours'
+        relative = 'relative path "tmp"'
+
+        def given(value, tool='shell', **more):
+            return {**call('', tool=tool, **more), 'input': value}
         cases += [
             ('own', None, call(own)),
             ('own-below', None, call(own, start='.ai-team/ab-w2b/notes')),
             ('no-role', unknown, call(own, start='src')),
             ('other-start', unknown, call(own, start='.ai-team/tests')),
             ('outside', unknown, call(own, start='/')),
-            ('other-name', 'relative path "tmp"', call('rm -rf tmp', tool='bash')),
+            ('other-name', relative, call('rm -rf tmp', tool='bash')),
             ('hint', '.ai-team/clean.sh', call('rm -rf tmp')),
+            ('text-input', relative, given(json.dumps({'command': 'rm -rf tmp'}))),
+            ('text-twice', relative, given(json.dumps(json.dumps({'command': 'rm -rf tmp'})))),
+            ('scheduled', relative, given({'name': 'a', 'action': {'type': 'shell', 'command': 'rm -rf tmp'}}, 'automation_create')),
+            ('scheduled-text', relative, given({'name': 'a', 'action': json.dumps({'type': 'shell', 'command': 'rm -rf tmp'})}, 'automation_create')),
+            ('scheduled-fine', None, given({'name': 'a', 'action': {'type': 'shell', 'command': 'echo'}}, 'automation_create')),
+            ('both', relative, given({'command': 'echo', 'action': {'command': 'rm -rf tmp'}})),
+            ('action-word', None, given({'action': 'click'}, 'browser')),
+            ('no-input', None, given(None, 'list')),
         ]
         for (name, why, _), got in zip(cases, ask(*(case for _, _, case in cases))):
             expect(name, got, why)
 
         (hooks / 'off.local').touch()
         expect('off-switch', ask(call('rm -rf tmp'))[0])
+        expect('unreadable', ask(given('no JSON'))[0], said='the call is not readable')
+        expect('unreadable-block', ask(given('no JSON', options={'onFailure': 'block'}))[0], 'is blocked. The off switch is in')
         (hooks / 'off.local').unlink()
 
         broken = hooks / 'rm-guard'
@@ -110,11 +133,17 @@ def suite(plugin):
         broken.unlink()
         expect('missing', ask(call('rm -rf tmp'))[0], said=unchecked)
         expect('missing-block', ask(call('rm -rf tmp', options={'onFailure': 'block'}))[0], 'is blocked. The off switch is in')
-        expect('other-tool', ask({'directory': str(root), 'tool': 'read', 'input': {'filePath': 'a'}})[0])
+        expect('other-tool', ask(given({'filePath': 'a', 'command': 7}, 'read'))[0])
 
         def stand(script):
             broken.write_text('#!/bin/bash\n' + script)
             broken.chmod(0o755)
+        stand('exit 2\n')
+        expect('no-words', ask(call('echo'))[0], 'rm-guard refused this command')
+        # The end of what the guard says arrives after it has ended.
+        stand('(sleep 0.3; head -c 200000 /dev/zero | tr "\\0" x; echo " the end") >&2 &\nprintf "the start " >&2\nexit 2\n')
+        got = ask(call('echo'))[0]
+        expect('long-words', {**got, 'refused': got['refused'] and got['refused'].replace('x' * 200000, 'all of it')}, 'the start all of it the end')
         stand('exit 1\n')
         expect('crash', ask(call('rm -rf tmp'))[0], said='it ended with exit 1')
         # It closes its input unread and answers later, so the failed write comes first.
