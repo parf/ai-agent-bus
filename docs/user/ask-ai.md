@@ -98,6 +98,7 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - Your thread is saved per person in this browser. It holds up to 20 exchanges and 200 KB, survives reloads and restarts, and is cleared when you sign out, when a page loads after your sign-in ended, or when you choose **Clear history**.
 - A question the runner does not take shows the refusal as its reply, and you can ask again at once. If the runner's reply to the Web Face is lost, the question stays pending: reopen Ask AI to see what came of it.
 - After a reload, the panel checks still-pending questions with the runner. If a job is missing, its reply is marked lost. The panel never sends the question again.
+- If the Web Face or your runner goes away, the open panel says so and keeps asking, about every 30 s at most. When it is back, the panel works again without a reload, and a question sent meanwhile is checked in the same way. After a [restart of the bus](../04-messaging.md#administrative-crash-recovery) you sign in again.
 - An answer can contain a secret, such as a token Ask AI issued. It stays in browser storage until you clear the history, sign out, open a page signed out, or the exchange is dropped from the saved thread.
 - Nothing restarts on its own.
 - A question is at most 4,000 characters.
@@ -209,6 +210,7 @@ A refusal names the program and the first unsafe path:
 | `Ask AI is available only to this user-account runner's owner.` | Use the account that owns this runner, or ask the node administrator to set up a runner for your own login. [User-account runner setup][ask-ai-runner-setup] |
 | `Ask AI is not available for the login <name>. It needs a login name of …` | Use an eligible local login and ask the node administrator to set up its user-account runner. [User-account runner setup][ask-ai-runner-setup] |
 | `Ask AI is not enabled on this runner.` | Use your own user-account runner on Linux or macOS. [User-account runner setup][ask-ai-runner-setup] |
+| `This page cannot reach Agent Bus. Trying again…` | Your browser gets no answer from the Web Face. Wait: the panel goes on by itself. If it lasts, check your connection, then ask the node administrator |
 | `Your user-account runner is not running.` | Start your user-account runner on its host. On a Mac, log in at the desktop. [User-account runner setup][ask-ai-runner-setup] |
 | `Your user-account runner could not be reached.` or `Your user-account runner did not answer.` | Check that your user-account runner is running on its host, then try again. If the CLI says the request may have been accepted, check Ask AI in the panel. [User-account runner setup][ask-ai-runner-setup] |
 | `Your user-account runner did not return a usable Ask AI status.` | Ask the node administrator to check the runner logs and make sure the runner and the client use the same release. [User-account runner setup][ask-ai-runner-setup] |

@@ -1,20 +1,35 @@
 import { expect, test } from "bun:test";
 import type { AskAIReply } from "../ask-ai.ts";
-import { ASK_AI_START_TIMEOUT, ASK_AI_START_WAIT_MS, checkAskAIReadiness } from "../client/ask-ai-readiness.ts";
+import { ASK_AI_CHECK_MS, ASK_AI_START_TIMEOUT, ASK_AI_START_WAIT_MS, checkAskAIReadiness } from "../client/ask-ai-readiness.ts";
 
 function clock() {
   let t = 0;
   return { now: () => t, sleep: async (ms: number) => { t += ms; } };
 }
 
-test("the panel offers setup help when it cannot reach the runner", async () => {
+test("a check without an answer blames neither the runner nor its session", async () => {
   const replies: AskAIReply[] = [];
   await checkAskAIReadiness(false, reply => replies.push(reply), new AbortController().signal, async () => {
     throw new Error("fixture connection failure");
   });
-  expect(replies).toEqual([{ state: "failed", message: "Your user-account runner could not be reached.\n" +
-    "Check that your user-account runner is running on its host, then try again.\n" +
-    "https://github.com/parf/ai-agent-bus/blob/main/docs/runner/setup.md#a-persons-user-account-runner" }]);
+  expect(replies).toEqual([{ state: "unreachable", message: "This page cannot reach Agent Bus. Trying again…" }]);
+});
+
+test("a check has a deadline: it aborts the request, and the late answer changes nothing", async () => {
+  for (const slow of ["status", "renew"]) {
+    const replies: AskAIReply[] = [], aborted: string[] = [];
+    let late = () => {};
+    await checkAskAIReadiness(true, reply => replies.push(reply), new AbortController().signal, ({ action }, signal) => action !== slow
+      ? Promise.resolve({ state: "ready" }) : new Promise((resolve, reject) => {
+        late = () => resolve({ state: "ready" });
+        signal!.addEventListener("abort", () => { aborted.push(action!); reject(signal!.reason); });
+      }), undefined, undefined, undefined, 20);
+    late();
+    await Bun.sleep(5);
+    expect(aborted).toEqual([slow]);
+    expect(replies.map(reply => reply.state)).toEqual(["unreachable"]);
+  }
+  expect(ASK_AI_CHECK_MS).toBe(20_000);
 });
 
 // The runner bounds its own start and then says why it failed: the panel must

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { AskAIReply } from "../ask-ai.ts";
 import { initAskAI } from "../client/ask-ai.ts";
+import { askAIPollWait } from "../client/ask-ai-controls.ts";
 
 const ALICE = "askai-history:alice";
 const BOB = "askai-history:bob";
@@ -133,6 +134,9 @@ async function panel(storage: Map<string, string>, run: (page: {
       calls,
     });
   } finally {
+    // Nothing the page still does reaches the next one.
+    dialog.open = false;
+    dialog.dispatchEvent(new Event("close"));
     if (dialog.open) dialog.dispatchEvent(new Event("close"));
     for (const [key, original] of originals) {
       if (original) Object.defineProperty(globalThis, key, original);
@@ -380,7 +384,7 @@ test("a question with no reply at all stays pending, since the runner may have t
     page.submit("What can I do?");
     await Bun.sleep(5);
     expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
-    expect(page.status()).toContain("did not confirm");
+    expect(page.status()).toBe("This page cannot reach Agent Bus. It will check what came of your question.");
     expect(page.sendDisabled()).toBe(true);
   }, undefined, () => { throw new Error("connection lost"); });
 });
@@ -524,14 +528,16 @@ const withPosts = (posts: () => ReturnType<typeof told>[], session = "s1", also:
 const seen = (text: string, part: string) => text.split(part).length - 1;
 
 // The panel's poll waits, run at once and recorded; every other timer keeps its time.
+const POLLS = [5_000, 10_000, 15_000, 20_000, 30_000];
 async function quickPolls(run: (waits: number[]) => Promise<void>) {
-  const real = globalThis.setTimeout, waits: number[] = [];
+  const real = globalThis.setTimeout, chance = Math.random, waits: number[] = [];
+  Math.random = () => 0.5; // each wait at its middle
   globalThis.setTimeout = ((f: () => void, ms?: number) => {
-    const poll = ms === 5_000 || ms === 15_000;
+    const poll = ms !== undefined && POLLS.includes(ms);
     if (poll) waits.push(ms);
     return real(f, poll ? 10 : ms);
   }) as typeof setTimeout;
-  try { await run(waits); } finally { globalThis.setTimeout = real; }
+  try { await run(waits); } finally { globalThis.setTimeout = real; Math.random = chance; }
 }
 
 test("a message the AI posts shows in the open panel within one poll, once, by its time and marked as the AI's own", async () => {
@@ -673,4 +679,276 @@ test("signing out deletes the posts with the thread, and a history reply without
     page.signOut();
     expect([...storage.keys()]).toEqual(["theme"]);
   }, undefined, undefined, "panel", { state: "ready", latest_post: 7 }); // named, but the jobs reply carries none
+});
+
+// ── An outage of the page's server, of the daemon behind it, or of the runner ──
+const DOWN = "This page cannot reach Agent Bus. Trying again…";
+const hide = (hidden: boolean) => {
+  (document as unknown as { hidden: boolean }).hidden = hidden;
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+// While down() names something, requests meet it instead of the panel's fixture.
+function outage(down: () => "nothing" | object | undefined) {
+  const up = globalThis.fetch;
+  globalThis.fetch = (async (url: string, options: { body: URLSearchParams }) => {
+    const answer = down();
+    if (!answer) return up(url, options as never);
+    asked.push(options.body.get("action")!);
+    if (answer === "nothing") throw new TypeError("Failed to fetch");
+    return Response.json(answer);
+  }) as unknown as typeof fetch;
+  const asked: string[] = [];
+  return asked;
+}
+
+test("the waits after failures grow to 30 s, and are 30 s in a hidden tab", () => {
+  const waits = (hidden: boolean, chance: number) => [0, 1, 2, 3, 4, 99].map(failures => askAIPollWait(failures, hidden, () => chance));
+  expect(waits(false, 0.5)).toEqual([5_000, 5_000, 10_000, 20_000, 30_000, 30_000]);
+  expect(waits(true, 0.5)).toEqual([15_000, 30_000, 30_000, 30_000, 30_000, 30_000]);
+  // Up to a fifth to either side, after a failure only.
+  expect(waits(false, 0)).toEqual([5_000, 4_000, 8_000, 16_000, 24_000, 24_000]);
+  expect(waits(false, 1)).toEqual([5_000, 6_000, 12_000, 24_000, 36_000, 36_000]);
+  expect(new Set(Array.from({ length: 50 }, () => askAIPollWait(4, false))).size).toBeGreaterThan(1);
+});
+
+test("an open panel finds back by itself after the page was away, and says meanwhile what is wrong", async () => {
+  await quickPolls(async waits => {
+    await panel(new Map(), async page => {
+      let down: "nothing" | undefined;
+      const asked = outage(() => down);
+      page.open();
+      await Bun.sleep(5);
+      expect(page.sendDisabled()).toBe(false);
+      waits.length = 0;
+      down = "nothing";
+      await Bun.sleep(150);
+      expect(page.status()).toBe(DOWN);
+      expect(page.statusLinks()).toEqual([]);
+      expect(page.health()).toBe("");
+      expect(page.settingsOpen()).toBe(false);
+      expect(page.visibleControls()).toEqual([]);
+      expect(page.sendDisabled()).toBe(true);
+      // Each wait counts from the end of the check before it.
+      expect([...new Set(waits)]).toEqual([5_000, 10_000, 20_000, 30_000]);
+      expect(new Set(asked)).toEqual(new Set(["status"]));
+      down = undefined;
+      await Bun.sleep(40);
+      expect(page.status()).toBe("");
+      expect(page.health()).toBe("Running");
+      expect(page.sendDisabled()).toBe(false);
+      expect(waits.at(-1)).toBe(5_000);
+    });
+  });
+});
+
+test("a closed panel asks nothing, offline or not", async () => {
+  for (const down of ["nothing", undefined] as const) {
+    await quickPolls(async () => {
+      await panel(new Map(), async page => {
+        const asked = outage(() => down);
+        page.open();
+        await Bun.sleep(40);
+        const dialog = document.querySelector("#ask-ai") as unknown as Element;
+        dialog.open = false;
+        dialog.dispatchEvent(new Event("close"));
+        await Bun.sleep(5);
+        const before = [asked.length, page.calls.length];
+        expect(before[0]! + before[1]!).toBeGreaterThan(1);
+        hide(true);
+        hide(false);
+        await Bun.sleep(60);
+        expect([asked.length, page.calls.length]).toEqual(before);
+      });
+    });
+  }
+});
+
+test("another failure does not start the waits again; only a good answer does", async () => {
+  await quickPolls(async waits => {
+    await panel(new Map(), async page => {
+      let n = 0;
+      outage(() => ++n % 2 ? "nothing" : { state: "failed", message: `Failure ${n}` });
+      page.open();
+      await Bun.sleep(150);
+      const long = waits.indexOf(30_000);
+      expect(long).toBeGreaterThan(0);
+      expect(new Set(waits.slice(long))).toEqual(new Set([30_000]));
+    });
+  });
+});
+
+test("a runner that is not running is asked again quietly: its words stay, and so do settings that were closed", async () => {
+  await quickPolls(async () => {
+    await panel(new Map(), async page => {
+      let down: object | undefined = { state: "disabled", message: "Your user-account runner is not running." };
+      const asked = outage(() => down);
+      page.open();
+      await Bun.sleep(5);
+      expect(page.status()).toBe("Your user-account runner is not running.");
+      expect(page.settingsOpen()).toBe(true);
+      page.toggleSettings();
+      await Bun.sleep(60);
+      expect(asked.length).toBeGreaterThan(2);
+      expect(page.status()).toBe("Your user-account runner is not running.");
+      expect(page.settingsOpen()).toBe(false);
+      down = undefined;
+      await Bun.sleep(40);
+      expect(page.status()).toBe("");
+      expect(page.sendDisabled()).toBe(false);
+    });
+  });
+});
+
+test("the words of a start that failed outlast the checks that find what they found before", async () => {
+  await quickPolls(async () => {
+    const act = (action: string) => action === "status" ? { state: "failed", message: "No session." }
+      : action === "open" ? { state: "failed", message: "Claude Code is not installed." } : undefined;
+    await panel(new Map(), async page => {
+      page.open();
+      await Bun.sleep(5);
+      page.clickStart();
+      await Bun.sleep(60);
+      expect(page.calls.filter(action => action === "status").length).toBeGreaterThan(2);
+      expect(page.status()).toBe("Claude Code is not installed.");
+    }, undefined, undefined, "panel", undefined, act);
+  });
+});
+
+test("after the sign-in ended the panel asks no more, until it is opened again", async () => {
+  await quickPolls(async () => {
+    await panel(new Map(), async page => {
+      let down: object | undefined = { state: "failed", message: "Sign in to use Ask AI." };
+      const asked = outage(() => down);
+      page.open();
+      await Bun.sleep(60);
+      hide(true);
+      hide(false);
+      await Bun.sleep(30);
+      expect(asked).toEqual(["status"]);
+      down = undefined;
+      (document.querySelector("#ask-ai") as unknown as { open: boolean }).open = false;
+      page.open();
+      await Bun.sleep(5);
+      expect(page.sendDisabled()).toBe(false);
+    });
+  });
+});
+
+// Here the waits keep their length: whatever is asked at once was not waited for.
+test("coming back to a hidden tab asks at once, and only when the panel is offline", async () => {
+  await panel(new Map(), async page => {
+    let down: "nothing" | undefined;
+    const asked = outage(() => down);
+    page.open();
+    await Bun.sleep(5);
+    const before = page.calls.length;
+    hide(true);
+    hide(false);
+    await Bun.sleep(5);
+    expect(page.calls).toHaveLength(before);
+    down = "nothing";
+    page.submit("Lost?");
+    await Bun.sleep(5);
+    expect(page.status()).toBe(DOWN);
+    down = undefined;
+    asked.length = 0;
+    hide(true);
+    await Bun.sleep(5);
+    expect(page.status()).toBe(DOWN);
+    hide(false);
+    await Bun.sleep(5);
+    expect(page.status()).toBe("");
+    expect(page.sendDisabled()).toBe(true); // the question is still looked for
+  });
+});
+
+test("a question sent while the page was away is looked up afterwards, not sent again", async () => {
+  for (const arrived of [false, true]) {
+    await quickPolls(async () => {
+      const storage = new Map<string, string>(), now = Date.now;
+      let known: object[] = [];
+      try {
+        await panel(storage, async page => {
+          let down: "nothing" | undefined;
+          outage(() => down);
+          page.open();
+          await Bun.sleep(5);
+          down = "nothing";
+          page.submit("Did it arrive?");
+          await Bun.sleep(30);
+          const { id: job, question } = JSON.parse(storage.get(ALICE)!)[0];
+          if (arrived) known = [{ id: job, question, owner: "alice", state: "answer", message: "It did.", session: "s1", sequence: 2, started: now() }];
+          down = undefined;
+          await Bun.sleep(40);
+          // It may still be on its way.
+          expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
+          expect(page.calls).not.toContain("jobs");
+          Date.now = () => now() + 6_000;
+          await Bun.sleep(40);
+          expect(page.text()).toContain(arrived ? "It did." : "This reply was lost.");
+          expect(page.sendDisabled()).toBe(false);
+          expect(page.calls).not.toContain("prompt");
+          expect(page.calls.filter(action => action === "jobs")).toHaveLength(1);
+        }, undefined, undefined, "panel", undefined, action => action === "jobs" ? { state: "jobs", jobs: known } : undefined);
+      } finally { Date.now = now; }
+    });
+  }
+});
+
+test("a question lost in a gap too short for any check to fail is looked up as well", async () => {
+  await quickPolls(async () => {
+    const now = Date.now;
+    try {
+      await panel(new Map(), async page => {
+        page.open();
+        await Bun.sleep(5);
+        page.submit("Lost?");
+        await Bun.sleep(5);
+        Date.now = () => now() + 6_000;
+        await Bun.sleep(40);
+        expect(page.text()).toContain("This reply was lost.");
+        expect(page.status()).toBe("");
+        expect(page.sendDisabled()).toBe(false);
+      }, undefined, () => { throw new TypeError("Failed to fetch"); });
+    } finally { Date.now = now; }
+  });
+});
+
+test("a check that fails leaves a running question alone: its answer still comes", async () => {
+  await quickPolls(async () => {
+    const storage = new Map<string, string>();
+    await panel(storage, async page => {
+      const up = globalThis.fetch;
+      let stream!: ReadableStreamDefaultController<Uint8Array>, statusDown = false, cancelled = false;
+      const send = (state: string, sequence: number, message?: string) => {
+        const { id: job, question } = JSON.parse(storage.get(ALICE)!)[0];
+        stream.enqueue(new TextEncoder().encode(JSON.stringify({ state: "job", job: { id: job, question, owner: "alice", session: "s1", started: Date.now(), state, sequence, message } }) + "\n"));
+      };
+      globalThis.fetch = (async (url: string, options: { body: URLSearchParams; signal?: AbortSignal }) => {
+        const action = options.body.get("action");
+        if (action === "watch-job") {
+          return new Response(new ReadableStream({ start(c) { stream = c; }, cancel() { cancelled = true; } }), { headers: { "content-type": "application/x-ndjson" } });
+        }
+        if (action === "prompt") {
+          expect(options.signal).toBeUndefined();
+          return Response.json({ state: "job", job: { id: options.body.get("job_id"), question: "Long?", owner: "alice", session: "s1", started: Date.now(), state: "accepted", sequence: 1 } });
+        }
+        if (action === "status" && statusDown) throw new TypeError("Failed to fetch");
+        return up(url, options as never);
+      }) as unknown as typeof fetch;
+      page.open();
+      await Bun.sleep(5);
+      page.submit("Long?");
+      await Bun.sleep(5);
+      send("accepted", 1);
+      statusDown = true;
+      await Bun.sleep(40);
+      expect(page.status()).toBe(DOWN);
+      expect(page.text()).toContain("Working…");
+      expect(cancelled).toBe(false);
+      send("answer", 2, "Here it is.");
+      await Bun.sleep(5);
+      expect(page.text()).toContain("Here it is.");
+    });
+  });
 });

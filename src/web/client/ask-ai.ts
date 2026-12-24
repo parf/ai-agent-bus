@@ -1,12 +1,12 @@
 import { askAIMarkdownNodes } from "./ask-ai-markdown.ts";
 import type { AskAIJob, AskAIReply as Reply } from "../ask-ai.ts";
 import { askAIRuntimes, isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runtime.ts";
-import { ASK_AI_HIDDEN_POLL_MS, ASK_AI_NO_ANSWER_MS, ASK_AI_VISIBLE_POLL_MS, askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAIRestartWarning, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
+import { ASK_AI_ARRIVAL_MS, ASK_AI_NO_ANSWER_MS, askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAIPollWait, askAIRestartWarning, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { openAskAIPosts } from "./ask-ai-posts.ts";
 import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
-import { checkAskAIReadiness } from "./ask-ai-readiness.ts";
-import { runnerContact, runnerSetupURL, runnerUnreachable } from "../ask-ai-availability.ts";
+import { ASK_AI_UNREACHABLE, checkAskAIReadiness } from "./ask-ai-readiness.ts";
+import { runnerSetupURL } from "../ask-ai-availability.ts";
 
 function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Response> {
   return fetch("/ask-ai", { method: "POST", body: new URLSearchParams(fields), signal });
@@ -32,6 +32,8 @@ function setStatus(target: HTMLElement, message: string) {
   target.replaceChildren(lines[0]!, document.createElement("br"), lines[1]!, document.createElement("br"), guide);
   return true;
 }
+
+const QUESTION_IN_DOUBT = `${ASK_AI_UNREACHABLE} It will check what came of your question.`;
 
 function pageSelection(): { text: string; anchor: string } | undefined {
   const selection = window.getSelection();
@@ -101,6 +103,13 @@ export function initAskAI() {
   let noAnswer: ReturnType<typeof setTimeout> | undefined;
   let hasStarted = false;
   let enabledRuntimes: AskAIRuntime[] = [];
+  // Status checks since the last good answer that found no usable session, and what the last one said.
+  let failures = 0;
+  let heard = "";
+  // The sign-in is over: only the person's own reopening asks again.
+  let signedOut = false;
+  // Whether a pending question arrived is not known: the next good answer has it looked up.
+  let doubt = false;
 
   function setSettingsOpen(open: boolean) {
     if (!settings || !gear) return;
@@ -187,17 +196,41 @@ export function initAskAI() {
     setSettingsOpen(true);
   }
 
-  // A visible panel shows a new post within the shorter wait.
+  // A visible panel shows a new post within the shorter wait. The wait starts when a check has ended.
   function poll() {
     clearTimeout(clock);
+    if (!dialog?.open || signingOut || signedOut) return;
     clock = setTimeout(() => {
       // One request at a time: a slow runner's answer is waited for, not cut off by the next question.
-      if (current?.state === "ready" && !busy && !observing) observe("status", true);
+      if (!busy && !observing) observe("status", true);
       poll();
-    }, document.hidden ? ASK_AI_HIDDEN_POLL_MS : ASK_AI_VISIBLE_POLL_MS);
+    }, askAIPollWait(failures, document.hidden));
   }
 
-  document.addEventListener("visibilitychange", () => { if (dialog.open) poll(); });
+  document.addEventListener("visibilitychange", () => {
+    if (!dialog.open) return;
+    // Somebody who comes back to a panel that is offline does not wait out the long pause.
+    if (!document.hidden && failures && !signedOut) observe("status", true);
+    poll();
+  });
+
+  // What a check said beyond the last one. The same failure again changes nothing: the panel may show the words
+  // of the person's own action by now, or settings they closed.
+  function news(reply: Reply) {
+    const now = `${reply.state}\n${reply.message ?? ""}`;
+    const changed = now !== heard;
+    heard = now;
+    return changed;
+  }
+
+  // After an outage: a question that was sent meanwhile either runs or never arrived.
+  async function settle() {
+    if (!doubt || exchanges.some(row => row.status === "pending" && Date.now() - row.time < ASK_AI_ARRIVAL_MS)) return;
+    doubt = false;
+    if (!await recoverJobs()) { doubt = true; return; }
+    reportJobs("");
+    if (status?.textContent === QUESTION_IN_DOUBT) status.textContent = "";
+  }
 
   // The status names the newest post; the history reply holds it. Trouble here leaves the posts for the next status.
   async function readPosts(latest: number) {
@@ -222,14 +255,25 @@ export function initAskAI() {
     }
     observing++;
     void checkAskAIReadiness(action === "reopen", reply => {
+      const back = reply.state === "ready" && failures > 0;
+      const changed = news(reply);
+      if (reply.state === "ready") failures = 0;
+      else if (reply.state !== "starting") failures++;
+      if (failures && jobPending()) doubt = true;
+      signedOut = reply.message === "Sign in to use Ask AI.";
       if (reply.state === "starting" || reply.state === "ready") hasStarted = true;
       if (reply.state === "ready") restarting = false;
       if (restarting && (reply.state === "failed" || reply.state === "disabled")) return restartFailed(reply);
+      if (quiet && !changed && failures && current?.state !== "ready") return;
       showReady(reply);
-      if (!quiet || reply.state !== "ready" || reply.message) {
+      if (!quiet || back || reply.state !== "ready" || reply.message) {
         showStatus(reply.message ?? (reply.state === "ready" ? "" : "Waiting for Ask AI to start…"));
       }
-    }, readiness.signal, request).finally(() => { observing--; });
+      if (reply.state === "ready") void settle();
+    }, readiness.signal, request).finally(() => {
+      observing--;
+      poll();
+    });
   }
   button.addEventListener("click", () => {
     // The `a` key clicks this button, also while the panel is open.
@@ -272,7 +316,7 @@ export function initAskAI() {
 
   async function recoverJobs() {
     const pending = new Set(exchanges.filter(row => row.status === "pending").map(row => row.id));
-    if (!pending.size) return;
+    if (!pending.size) return true;
     watching?.abort();
     watching = new AbortController();
     const { signal } = watching;
@@ -281,12 +325,12 @@ export function initAskAI() {
       // saved IDs, so old runner history cannot come back after clearing.
       const response = await post({ action: "jobs" }, signal);
       const snapshot = response.ok ? await response.json() as Reply : undefined;
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       // This Web Face answers the jobs read with 200, or 401 and 403 with a message. A 404 comes only from a Web Face
       // that has no Ask AI route, where no saved job can still exist: it reads as an empty list.
       if (response.status !== 404 && (snapshot?.state !== "jobs" || !Array.isArray(snapshot.jobs))) {
         reportJobs(snapshot?.message ?? "Ask AI job updates are unavailable. Reopen Ask AI to check again.");
-        return;
+        return false;
       }
       const found = (snapshot?.jobs ?? []).filter(job => job.owner === principal && pending.has(job.id));
       const ids = new Set(found.map(job => job.id));
@@ -295,8 +339,10 @@ export function initAskAI() {
       showJobs(found);
       const active = exchanges.findLast(row => row.status === "pending" && ids.has(row.id));
       if (active) watchJobs(active.id);
+      return true;
     } catch {
       if (!signal.aborted) reportJobs("Ask AI job updates are unavailable. Reopen Ask AI to check again.");
+      return false;
     }
   }
 
@@ -445,7 +491,7 @@ export function initAskAI() {
           if (dialog.open) observe("status");
         }
       } catch {
-        showStatus(runnerContact(runnerUnreachable));
+        showStatus(ASK_AI_UNREACHABLE);
       } finally {
         setBusy(false);
       }
@@ -491,6 +537,7 @@ export function initAskAI() {
       if (reply.state !== "starting" && reply.state !== "ready") {
         // The reply does not say whether the old session lives; its status does.
         const now = await request({ action: "status" });
+        news(now);
         if (now.state === "ready" || now.state === "starting") {
           showReady(now);
           showStatus(reply.message ?? "The session could not apply the request.");
@@ -506,7 +553,7 @@ export function initAskAI() {
       setBusy(false);
       if (dialog.open) observe("status");
     } catch {
-      showStatus(runnerContact(runnerUnreachable));
+      showStatus(ASK_AI_UNREACHABLE);
     } finally {
       setBusy(false);
     }
@@ -526,7 +573,7 @@ export function initAskAI() {
         status.textContent = "";
       } else showStatus(reply.message ?? "The question could not be stopped.");
     } catch {
-      showStatus(runnerContact(runnerUnreachable));
+      showStatus(ASK_AI_UNREACHABLE);
     } finally {
       setBusy(false);
     }
@@ -580,7 +627,8 @@ export function initAskAI() {
         if (reply.state === "disabled") showReady(reply);
       }
     } catch {
-      status.textContent = "The runner did not confirm the question. Reopen Ask AI to see its result.";
+      doubt = true;
+      status.textContent = QUESTION_IN_DOUBT;
     } finally {
       setBusy(false);
       if (dialog.open && current?.state === "ready") observe("status", true);

@@ -64,6 +64,18 @@ export const ASK_AI_POSTED = "Message from Ask AI";
 /** How often an open panel asks for the session's state, which also names a new post. */
 export const ASK_AI_VISIBLE_POLL_MS = 5_000;
 export const ASK_AI_HIDDEN_POLL_MS = 15_000;
+const RETRY_MS = [5_000, 10_000, 20_000, 30_000];
+
+/** The wait before the next status check. After failures in a row it grows, so a page that is down is not flooded,
+ *  and is up to a fifth shorter or longer, so many open panels do not all ask in the second it comes back. */
+export function askAIPollWait(failures: number, hidden: boolean, chance: () => number = Math.random): number {
+  if (!failures) return hidden ? ASK_AI_HIDDEN_POLL_MS : ASK_AI_VISIBLE_POLL_MS;
+  const wait = hidden ? RETRY_MS.at(-1)! : RETRY_MS[Math.min(failures, RETRY_MS.length) - 1]!;
+  return Math.round(wait * (0.8 + 0.4 * chance()));
+}
+
+/** How old a question must be before a runner that does not know it means that it never arrived. */
+export const ASK_AI_ARRIVAL_MS = 5_000;
 
 export interface AskAILine { who: "You" | "Ask AI" | typeof ASK_AI_POSTED | ""; text: string; at?: number }
 

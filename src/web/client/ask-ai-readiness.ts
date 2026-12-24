@@ -1,5 +1,4 @@
 import type { AskAIReply as Reply } from "../ask-ai.ts";
-import { runnerContact, runnerUnreachable } from "../ask-ai-availability.ts";
 
 /**
  * How long the panel follows a start. The runner bounds its own start: the
@@ -9,6 +8,12 @@ import { runnerContact, runnerUnreachable } from "../ask-ai-availability.ts";
  * a runner that never answers at all.
  */
 export const ASK_AI_START_WAIT_MS = 150_000;
+
+/** How long one status request may take. The Web Face itself waits 5 s for the runner. */
+export const ASK_AI_CHECK_MS = 20_000;
+
+/** The browser got no answer: it says nothing about the runner or its session. */
+export const ASK_AI_UNREACHABLE = "This page cannot reach Agent Bus.";
 
 /** The panel's line while a start runs: what it waits on, and for how long. */
 export function askAIStartingText(elapsedMs: number): string {
@@ -20,18 +25,21 @@ export const ASK_AI_START_TIMEOUT = "Ask AI did not start within 150 s and the r
 /**
  * Follows the runner's state until it is no longer starting, showing each
  * reply: a failure carries the runner's own reason to the panel. A start the
- * runner still calls starting after the deadline is shown as failed.
+ * runner still calls starting after the deadline is shown as failed. A request
+ * without an answer ends it as "unreachable", which is the panel's own state.
  */
 export async function checkAskAIReadiness(renewLive: boolean, update: (reply: Reply) => void, signal: AbortSignal,
   ask: (fields: Record<string, string>, signal?: AbortSignal) => Promise<Reply>,
-  waitMs = ASK_AI_START_WAIT_MS, now: () => number = Date.now, sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))) {
+  waitMs = ASK_AI_START_WAIT_MS, now: () => number = Date.now, sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms)), checkMs = ASK_AI_CHECK_MS) {
   const started = now();
+  // Past its deadline a request is aborted, so its answer can never arrive late.
+  const check = (action: string) => ask({ action }, AbortSignal.any([signal, AbortSignal.timeout(checkMs)]));
   try {
     while (!signal.aborted) {
-      let reply = await ask({ action: "status" }, signal);
+      let reply = await check("status");
       if (signal.aborted) return;
       // Renew can only extend a ready session, even if it stopped after status.
-      if (renewLive && reply.state === "ready") reply = await ask({ action: "renew" }, signal);
+      if (renewLive && reply.state === "ready") reply = await check("renew");
       renewLive = false;
       if (signal.aborted) return;
       if (reply.state === "starting" && !reply.message) reply = { ...reply, message: askAIStartingText(now() - started) };
@@ -42,7 +50,7 @@ export async function checkAskAIReadiness(renewLive: boolean, update: (reply: Re
       await sleep(750);
     }
   } catch {
-    if (!signal.aborted) update({ state: "failed", message: runnerContact(runnerUnreachable) });
+    if (!signal.aborted) update({ state: "unreachable", message: `${ASK_AI_UNREACHABLE} Trying again…` });
     return;
   }
   if (!signal.aborted) update({ state: "failed", message: ASK_AI_START_TIMEOUT });
