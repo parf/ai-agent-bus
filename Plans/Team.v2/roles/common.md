@@ -155,7 +155,7 @@ change, wherever its files are, that touches:
 
 Anything else needs one reader. An author never counts as a reader.
 
-When a bundled agent changed, its author and every reader run that agent's whole test suite, not a chosen part, one
-suite at a time, and the verdict says so. The landing's fast set runs only a fixed part of most agents' tests: on
-2026-12-23 a failing Telegram test reached main because the author, both readers and the fast set all left it out.
-When a shared file changed, run the suites of the agents whose behaviour the change can alter, and name them.
+The author runs a changed agent's whole suite once before asking for readers; a reader runs what they need for their
+own doubts. When a shared file changed, the author does this for each agent whose behaviour the change can alter. Run
+one suite at a time. The author's request and each reader's verdict name the suites they ran, or say none. The landing
+[runs a changed agent's suite again](../../../.claude/docs/testing.md#agent-shards).
