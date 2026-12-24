@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""The mutants of deploy-bump-core-test.sh (from T-44): each must make the suite fail on an assertion (a FAIL line), never on a crash.
-Run: python3 .ai-team/tests/deploy-bump-core-mutants.py [script]   (default .ai-team/deploy-bump.sh). Exit 1 when a mutant survives,
-its pattern is not found exactly once, or it does not parse."""
+"""The mutants of deploy-bump.sh, by the test that must catch them: each must make it fail on an assertion (a FAIL line), never on a crash.
+Run under your own slow hold on smoke-gate: python3 -B .ai-team/tests/deploy-bump-mutants.py [script]   (default .ai-team/deploy-bump.sh;
+under a minute). Exit 1 when a mutant survives, its pattern is not found exactly once, or it does not parse."""
 import os, subprocess, sys, tempfile
+from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, '..', 'deploy-bump.sh')
-TEST = os.path.join(HERE, 'deploy-bump-core-test.sh')
 TMP = '/usr/local/src/ai-agent-bus/tmp'
-D = [('main not required', 'refuse "$REPO is not on main"', 'true'),
+# The bus and the pack: deploy-bump-core-test.sh.
+CORE = [('main not required', 'refuse "$REPO is not on main"', 'true'),
      ('dirty file accepted', 'clean() { [[ -z $(g status --porcelain -- "$1") ]] || refuse', 'clean() { true || refuse'),
      ('missing changelog accepted', '[[ -f $REPO/$cl ]] || refuse', 'true || refuse'),
      ('empty window accepted', '((count > 0)) || refuse', '((1)) || refuse'),
@@ -27,21 +28,33 @@ D = [('main not required', 'refuse "$REPO is not on main"', 'true'),
      ('window-set pack VERSION bumped again', 'if [[ -n $agents && -n $(g diff --name-only "$last" HEAD -- "$AV") ]]; then', 'if false; then'),
      ('missing pack changelog accepted', '[[ -f $REPO/$ACL ]] || refuse', 'true || refuse'),
      ('success exits 1 when no agent is bumped', 'if ((${#agent_line[@]})); then printf \'deploy-bump agent: %s\\n\' "${agent_line[@]}"; fi\nexit 0', '((${#agent_line[@]})) && printf \'deploy-bump agent: %s\\n\' "${agent_line[@]}"')]
-base = open(SCRIPT).read(); bad = 0
-for name, a, b in D:
+# Which agents are bumped, and from where: deploy-bump-av1-test.sh.
+AGENTS = [('a new agent refused as missed', 'bool(previous and start == baseline and', 'bool(previous and'),
+     ('an agent that was there not refused', 'bool(previous and start == baseline and', 'bool(False and'),
+     ('a new agent counted from the deploy before it', '    if held(deploy):\n        return deploy', '    return deploy'),
+     ('a new agent counted from its first commit', '        landing = tip\n', '        pass\n'),
+     ('a hand bump after the landing counted again', "landing and last_bump(rp, f'{landing}..HEAD') or landing", 'landing'),
+     ('a log that starts too late counts nothing', '        landing = tip\n    return last_bump(rp)', '        landing = tip\n    return landing'),
+     ('the draft of a new agent starts too early', 'for start in [start] if start != deploys[0] else deploys[:2]:', 'for start in deploys[:2]:')]
+SUITES = {'deploy-bump-core-test.sh': CORE, 'deploy-bump-av1-test.sh': AGENTS}
+base = open(SCRIPT).read()
+def run(test, name, a, b):
     if base.count(a) != 1:
-        print(f'{name}: PATTERN found {base.count(a)} times, want 1'); bad += 1; continue
+        return f'{name}: PATTERN found {base.count(a)} times, want 1'
     fd, path = tempfile.mkstemp(prefix='deploy-bump-mutant.', dir=TMP)
     try:
         with os.fdopen(fd, 'w') as f: f.write(base.replace(a, b))
         os.chmod(path, 0o755)
         if subprocess.run(['bash', '-n', path], capture_output=True).returncode:
-            print(f'{name}: DOES NOT PARSE'); bad += 1; continue
-        r = subprocess.run(['bash', TEST, path], capture_output=True, text=True, timeout=300)
+            return f'{name}: DOES NOT PARSE'
+        r = subprocess.run(['bash', os.path.join(HERE, test), path], capture_output=True, text=True, timeout=300)
         fails = [l for l in r.stdout.splitlines() if l.startswith('FAIL')]
-        killed = r.returncode != 0 and bool(fails)
-        bad += not killed
-        print(f'{name}: {"killed" if killed else "SURVIVED"} rc={r.returncode} fails={len(fails)} {fails[0][:110] if fails else ""}')
+        # A crash of the embedded Python also makes FAIL lines; only a mutant that runs shows that the test looks.
+        crashed = 'Traceback' in r.stdout + r.stderr
+        return f'{name}: {"CRASHED" if crashed else "killed" if r.returncode and fails else "SURVIVED"} rc={r.returncode} fails={len(fails)} {fails[0][:110] if fails else ""}'
     finally:
         os.unlink(path)
-print(f'{len(D)} mutants, {bad} not killed'); sys.exit(1 if bad else 0)
+with ThreadPoolExecutor(8) as pool:
+    told = list(pool.map(lambda m: run(*m), [(test, *m) for test, mutants in SUITES.items() for m in mutants]))
+bad = sum(': killed ' not in line for line in told)
+print('\n'.join(told)); print(f'{len(told)} mutants, {bad} not killed'); sys.exit(1 if bad else 0)

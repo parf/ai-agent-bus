@@ -133,6 +133,24 @@ p='src/agents/a/agent.json'; d=json.load(open(p)); d['version']='1.0.1'; d['rele
 P
 git commit -qam "seed-like bump of A"; touch_commit src/agents/shared/sa.py; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 check "x2 --plan prints nothing: the window holds A's version change" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
+# (n1) an agent that no deploy has held yet missed nothing, and only what changed after the landing that brought it bumps it; an
+# agent that was there is still refused for the same shared file
+mkrepo $base/n1; echo "1.0.4 " >src/internal/version/VERSION; git commit -qam "Version 1.0.4"
+touch_commit src/agents/shared/sa.py; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
+rows() { DEPLOY_REPO=$PWD "$script" --plan | awk -F'\t' '/^[^ ]/ {on = $2 == "new"} on && !/^  note/' | sed 's/^  draft: change src.agents.new./ /' | tr '\t\n' '  '; }
+git checkout -qb landing; mkdir src/agents/new; cp src/agents/b/{agent.json,CHANGELOG.md} src/agents/new/; echo "print(1)" >src/agents/new/x.py
+echo 'cp "$here/x.py" "$here/agent.json" "$here/../shared/sa.py" "$dest/"' >src/agents/new/package.sh
+git add src/agents/new; git commit -qm "the new agent"; touch_commit src/agents/new/x.py
+check "n1 before it lands every commit after its first counts" "$(rows)" "bump new 1.0.0 1.0.1  x.py "
+git checkout -q main; git merge -q --ff-only landing
+check "n1 landed, the new agent has no row: it ships at the version it was written with" "$(rows)" ""
+check "n1 the agent that was there is refused for the same file" "$(DEPLOY_REPO=$PWD "$script" --plan | grep -c '^refuse.a.missed bump')" "1"
+echo "print(2)" >src/agents/new/x.py; git commit -qam "change src/agents/new/two"
+check "n1 a change after the landing bumps it, and the draft starts there" "$(rows)" "bump new 1.0.0 1.0.1  two "
+sed -i 's/"1.0.0"/"1.1.0"/; s/2026-01-01/2026-02-02/' src/agents/new/agent.json; sed -i 's/^## 1.0.0/## 1.1.0/' src/agents/new/CHANGELOG.md; git commit -qam "a bump by hand"
+check "n1 a bump by hand after the landing is where it counts from" "$(rows)" ""
+git reflog expire --expire=all refs/heads/main; touch_commit src/agents/new/x.py
+check "n1 when main's log does not reach back to the landing, everything since its last bump counts" "$(rows)" "bump new 1.1.0 1.1.1  x.py "
 # (h1) deploy commits are recognised by subject only: a hand fix whose BODY says "Version 1.0.2" is not a baseline
 mkrepo $base/h1; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 touch_commit src/agents/shared/sa.py

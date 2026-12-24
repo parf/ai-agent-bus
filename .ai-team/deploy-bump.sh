@@ -10,7 +10,10 @@
 # AV.1: every bundled agent has its own version and released (agent.json). Besides the bus and pack bumps below,
 # each agent whose shipped files changed since the last deploy gets PATCH+1 and released=<today UTC>, written together into its agent.json inside the
 # same commit, measured from the newest deploy commit (the `Version X.Y.Z` commit that changed src/internal/version/VERSION):
-# what an agent shipped up to it is deployed already. An agent ships its folder (not CHANGELOG.md, help.golden.json or test files), the files its smoke-map checks list beside that
+# what an agent shipped up to it is deployed already. An agent that deploy did not hold yet has no release: it
+# missed nothing, and counts from the landing that brought it, which main's own log here shows as one step; until
+# something changes after that it ships at the version it was written with.
+# An agent ships its folder (not CHANGELOG.md, help.golden.json or test files), the files its smoke-map checks list beside that
 # folder (its agent_<name> paths), and src/clients/python/agent_bus/ when its package.sh bundles the client.
 # --seed is the first per-agent bump: an agent.json without version gets 1.0.0 and without released the day;
 # an agent that has both is bumped as usual. Without --seed, a bundled agent lacking either refuses, naming it.
@@ -165,6 +168,22 @@ def deploy_commits():
 def shipped_names(paths, a, b):
     return [n for n in git('diff', '--name-only', a, b, '--', *paths).split('\n')
             if n and Path(n).name not in ('CHANGELOG.md', 'help.golden.json') and not TESTFILE.search(Path(n).name)]
+def last_bump(rp, window='HEAD'):
+    """The newest commit of the window that changed an agent's version or released; its first commit is one."""
+    return git('log', '-1', '--format=%H', '-G^\\s*"(version|released)"\\s*:', window, '--', rp).strip()
+def counted_from(rp, deploy):
+    """The commit an agent's changes count from: the newest deploy or, when that did not hold the agent yet, the landing that
+    brought it: the first state of main with it, by main's log. A log that does not reach back to a main without it cannot
+    tell, so then every commit since the agent's first counts."""
+    held = lambda commit: git('ls-tree', commit, '--', rp).strip()
+    if held(deploy):
+        return deploy
+    landing = ''
+    for tip in git('reflog', 'show', '--format=%H', 'main').split():
+        if not held(tip):
+            return landing and last_bump(rp, f'{landing}..HEAD') or landing or last_bump(rp)
+        landing = tip
+    return last_bump(rp)
 def changelog_head(rel):
     """The top version heading of the agent's own CHANGELOG.md: None without the file, '' without a heading."""
     path = AG / rel / 'CHANGELOG.md'
@@ -178,8 +197,10 @@ def subjects(rel):
     if not deploys:
         return
     _, paths = shipped(rel)
+    rp = f'src/agents/{rel}/agent.json'
     # A bump missed in the previous deploy window (--accept-missed) has its commits there, not after the newest deploy.
-    for start in deploys[:2]:
+    start = counted_from(rp, deploys[0])
+    for start in [start] if start != deploys[0] else deploys[:2]:
         found = [line.split(' ', 1) for line in git('log', '--format=%H %s', f'{start}..HEAD', '--', *paths).splitlines()]
         found = [subject for commit, subject in found if shipped_names(paths, f'{commit}~1', commit)]
         if found:
@@ -202,7 +223,7 @@ def plan():
             print(f'stamp\t{rel}\t{data["version"]}\t{data["version"]}'); continue
         rp = str(path.relative_to(repo))
         # The pair moves together: the last bump is the newest commit that changed either line.
-        last = git('log', '-1', '--format=%H', '-G^\\s*"(version|released)"\\s*:', '--', rp).strip()
+        last = last_bump(rp)
         if not last:
             print(f'refuse\t{rel}\tno commit changed its version'); continue
         if not baseline:
@@ -218,13 +239,13 @@ def plan():
         if changed('released') and not changed('version') and not first_stamp:
             print(f'refuse\t{rel}\tcommit {last[:8]} changed released without version: the pair must move together'); continue
         folder, paths = shipped(rel)
+        start = counted_from(rp, baseline)
         # Bookkeeping and fixtures never ship: an agent's own CHANGELOG.md (added or edited, at any depth), its reviewed
         # help.golden.json and every test file by pattern.
-        names = shipped_names(paths, baseline, 'HEAD')
+        names = shipped_names(paths, start, 'HEAD')
         # A bump must never be missed silently: shipped changes in the previous deploy window without a version or
         # released change in that same window (an older script, a hand-made Version commit) were lost to the baseline.
-        missed = bool(previous and shipped_names(paths, previous, baseline) and not git(
-            'log', '-1', '--format=%H', '-E', '-G^\\s*"(version|released)"\\s*:', f'{previous}..{baseline}', '--', rp).strip())
+        missed = bool(previous and start == baseline and shipped_names(paths, previous, baseline) and not last_bump(rp, f'{previous}..{baseline}'))
         if missed and not accept:
             print(f'refuse\t{rel}\tmissed bump: shipped files changed in {previous[:8]}..{baseline[:8]} with no version or released change; --accept-missed bumps it now'); continue
         if missed:
