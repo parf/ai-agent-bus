@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
 """The mutants of deploy-bump.sh, by the test that must catch them: each must make it fail on an assertion (a FAIL line), never on a crash.
 Run under your own slow hold on smoke-gate: python3 -B .ai-team/tests/deploy-bump-mutants.py [script]   (default .ai-team/deploy-bump.sh;
-about a minute). Exit 1 when a mutant survives, its pattern is not found exactly once, it does not parse, or the script itself fails a test."""
+about two minutes). Exit 1 when a mutant survives, its pattern is not found exactly once, it does not parse, or the script itself fails
+a test. --check looks only for the patterns and the parsing, runs no test and needs no hold. No mutant may name a real checkout by its path."""
 import os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCRIPT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(HERE, '..', 'deploy-bump.sh')
-TMP = '/usr/local/src/ai-agent-bus/tmp'
-# The bus and the pack: deploy-bump-core-test.sh.
-CORE = [('main not required', 'refuse "$REPO is not on main"', 'true'),
+CHECK, ARGS = '--check' in sys.argv, [a for a in sys.argv[1:] if a != '--check']
+SCRIPT = os.path.abspath(ARGS[0]) if ARGS else os.path.join(HERE, '..', 'deploy-bump.sh')
+TMP = os.path.join(HERE, '..', '..', 'tmp')
+os.makedirs(TMP, exist_ok=True)
+# The bus, the pack and the checkout it works on: deploy-bump-core-test.sh.
+CORE = [('works on the checkout the script lies in', 'REPO=$(git rev-parse', 'REPO=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse'),
+     ('another checkout\'s script accepted', '[[ $REPO == "$own" ]] ||', 'true ||'),
+     ('a copy takes the checkout around it', 'own=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)', 'own=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)'),
+     ('git\'s variables choose the checkout', 'unset $(git rev-parse --local-env-vars)', ':'),
+     ('the old variable passed over', '[[ -z ${DEPLOY_REPO+x} ]] ||', 'true ||'),
+     ('main not required', 'refuse "$REPO is not on main"', 'true'),
      ('dirty file accepted', 'clean() { [[ -z $(g status --porcelain -- "$1") ]] || refuse', 'clean() { true || refuse'),
      ('missing changelog accepted', '[[ -f $REPO/$cl ]] || refuse', 'true || refuse'),
      ('empty window accepted', '((count > 0)) || refuse', '((1)) || refuse'),
@@ -61,12 +69,20 @@ base = open(SCRIPT).read()
 def run(test, name, a, b):
     if base.count(a) != 1:
         return f'{name}: PATTERN found {base.count(a)} times, want 1'
+    if '/usr/' in b:
+        return f'{name}: NAMES A PATH'
     fd, path = tempfile.mkstemp(prefix='deploy-bump-mutant.', dir=TMP)
     try:
         with os.fdopen(fd, 'w') as f: f.write(base.replace(a, b))
         os.chmod(path, 0o755)
         if subprocess.run(['bash', '-n', path], capture_output=True).returncode:
             return f'{name}: DOES NOT PARSE'
+        try:
+            compile(base.replace(a, b).split("<<'PYEOF' || true\n")[1].split('\nPYEOF\n')[0], name, 'exec')
+        except SyntaxError as error:
+            return f'{name}: DOES NOT PARSE: {error}'
+        if CHECK:
+            return f'{name}: in place'
         r = subprocess.run(['bash', os.path.join(HERE, test), path], capture_output=True, text=True, timeout=300)
         fails = [l for l in r.stdout.splitlines() if l.startswith('FAIL')]
         # A crash of the embedded Python also makes FAIL lines; only a mutant that runs shows that the test looks.
@@ -76,9 +92,10 @@ def run(test, name, a, b):
         os.unlink(path)
 with ThreadPoolExecutor(12) as pool:
     # A test that fails on the script itself would "kill" every mutant.
-    for test, r in zip(SUITES, pool.map(lambda t: subprocess.run(['bash', os.path.join(HERE, t), SCRIPT], capture_output=True, text=True), SUITES)):
+    for test, r in () if CHECK else zip(SUITES, pool.map(lambda t: subprocess.run(['bash', os.path.join(HERE, t), SCRIPT], capture_output=True, text=True), SUITES)):
         if r.returncode or 'FAIL' in r.stdout:
             sys.exit(f'{test} fails on the script itself, so its mutants would tell nothing')
     told = list(pool.map(lambda m: run(*m), [(test, *m) for test, mutants in SUITES.items() for m in mutants]))
-bad = sum(': killed ' not in line for line in told)
-print('\n'.join(told)); print(f'{len(told)} mutants, {bad} not killed'); sys.exit(1 if bad else 0)
+good = ': in place' if CHECK else ': killed '
+bad = sum(good not in line for line in told)
+print('\n'.join(line for line in told if not CHECK or good not in line)); print(f'{len(told)} mutants, {bad} not {"in place; none was run" if CHECK else "killed"}'); sys.exit(1 if bad else 0)

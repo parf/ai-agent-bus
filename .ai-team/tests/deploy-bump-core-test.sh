@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
 # deploy-bump.sh, the bus and pack bump (T-44 cases, from T-44): summary rules, refusals that change
-# nothing, the commit and its restore, the pack trigger. Run: bash .ai-team/tests/deploy-bump-core-test.sh [script]   (default .ai-team/deploy-bump.sh)
+# nothing, the commit and its restore, the pack trigger, the checkout it works on. Run: bash .ai-team/tests/deploy-bump-core-test.sh [script]   (default .ai-team/deploy-bump.sh)
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-script=$(realpath "${1:-$here/../deploy-bump.sh}")
-d=$(mktemp -d "/usr/local/src/ai-agent-bus/tmp/deploy-bump-test.XXXXXX")
+. "$(dirname "$0")/deploy-bump-fixture.sh"; d=$base
 trap 'rm -rf "$d"' EXIT
 fail=0
 bad() { echo "FAIL $1"; fail=1; }
@@ -15,7 +13,7 @@ packfiles() {
 }
 mkrepo() { # label [version]: VERSION commit, then two commits in the window
   R=$d/$1; mkdir -p "$R/src/internal/version"
-  git -C "$R" init -q -b main; git -C "$R" config user.email t@t; git -C "$R" config user.name t
+  git init -q -b main "$R" || exit 1; git -C "$R" config user.email t@t; git -C "$R" config user.name t; place "$R"
   echo "${2:-1.0.47}" >"$R/$V"
   printf '# Changelog 1.0\n\nintro\n\n## 1.0.47 — 2026-11-05\n\nold\n' >"$R/CHANGELOG.1.0.md"
   ((${PACK:-0})) && packfiles
@@ -23,7 +21,7 @@ mkrepo() { # label [version]: VERSION commit, then two commits in the window
   echo a >"$R/a"; git -C "$R" add a; git -C "$R" commit -qm "First change lands"
   echo b >"$R/b"; git -C "$R" add b; git -C "$R" commit -qm "Second change lands"
 }
-run() { out=$(DEPLOY_REPO=$R bash "$script" "$@" 2>&1); rc=$?; }
+run() { out=$(cd "$R" && bash .ai-team/deploy-bump.sh "$@" 2>&1); rc=$?; }
 untouched() { # label, head before: a refusal changes nothing and leaves nothing behind
   [[ $(git -C "$R" rev-parse HEAD) == "$2" ]] || bad "$1: HEAD moved"
   [[ -z $(git -C "$R" status --porcelain --untracked-files=all | grep -v "${3:-^$}") ]] || bad "$1: left changes: $(git -C "$R" status --porcelain --untracked-files=all | tr '\n' ' ')"
@@ -187,6 +185,29 @@ run --summary='Bus again'
 PACK=1 mkrepo packcl; echo typo >>"$R/src/agents/CHANGELOG.md"; git -C "$R" commit -qam "A pack changelog typo"
 run --summary='Bus side'
 [[ $rc == 0 && $out != *"agent pack"* && $(cat "$R/src/agents/VERSION") == 1.0.3 ]] || bad "packcl: rc=$rc $out"
+
+# It works on the checkout it is called in, with the script that lies there, and on no other: a trial in a clone once wrote
+# into the checkout it came from, and undoing that lost what somebody had not committed yet.
+mkrepo first; first=$R; echo "somebody's work" >>"$first/a"
+mkdir -p "$first/tmp/copy"; place "$first/tmp/copy"
+state() { git -C "$1" rev-parse HEAD; git -C "$1" status --porcelain --untracked-files=all; cat "$1/a"; }
+was=$(state "$first")
+called() { # label, "bumps" or the refusal's words, folder to call it in, script, [variables]: the clone is bumped or nothing is, and the first never
+  local label=$1 want=$2 folder=$3 script=$4 before after; shift 4
+  before=$(state "$clone"); out=$(cd "$folder" && env "$@" bash "$script" --summary=S 2>&1); rc=$?; after=$(state "$clone")
+  [[ $(state "$first") == "$was" ]] || bad "$label: the first checkout changed: $(state "$first" | tr '\n' ' ')"
+  if [[ $want == bumps ]]; then [[ $rc == 0 && $before != "$after" && $(git -C "$clone" log -1 --format=%s) == "Version 1.0.48" ]] || bad "$label: the clone was not bumped: rc=$rc $out"
+  else [[ $rc == 1 && $out == *"$want"* && $before == "$after" ]] || bad "$label: not refused, or the clone changed: rc=$rc $out"; fi
+}
+R=$d/clone clone=$d/clone; clone() { rm -rf "$clone"; git clone -q "$first" "$clone" || exit 1; git -C "$clone" config user.email t@t; git -C "$clone" config user.name t; }
+clone; called "in a clone" bumps "$clone" .ai-team/deploy-bump.sh
+clone; called "in a folder of the clone" bumps "$clone/src" ../.ai-team/deploy-bump.sh
+clone; called "in a clone, with git's variables naming the first" bumps "$clone" .ai-team/deploy-bump.sh GIT_DIR="$first/.git" GIT_WORK_TREE="$first"
+clone; called "in a clone, the first's script" "called in the checkout $clone, but this script belongs to $first:" "$clone" "$first/.ai-team/deploy-bump.sh"
+called "in the first, the clone's script" "called in the checkout $first, but this script belongs to $clone:" "$first" "$clone/.ai-team/deploy-bump.sh"
+called "in a plain copy below the first" "called in the checkout $first, but this script belongs to $first/tmp/copy:" "$first/tmp/copy" .ai-team/deploy-bump.sh
+called "in a clone, with the old variable naming the first" "DEPLOY_REPO no longer chooses the checkout" "$clone" .ai-team/deploy-bump.sh DEPLOY_REPO="$first"
+called "outside of every checkout" "not called in a git checkout" "$d" "$clone/.ai-team/deploy-bump.sh"
 
 ((fail)) && exit 1
 echo "deploy-bump: one PATCH and one entry per window, every refusal changes nothing: green"

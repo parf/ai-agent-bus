@@ -2,15 +2,13 @@
 # Test the per-agent changelog entries of .ai-team/deploy-bump.sh (AV.3, T-57) on scratch git repos under tmp/; the live repo is never written.
 # Run: bash .ai-team/tests/deploy-bump-av3-test.sh [path of the script under test]   (default .ai-team/deploy-bump.sh)
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd)
-script=$(realpath "${1:-$here/../deploy-bump.sh}")
-base=$(mktemp -d /usr/local/src/ai-agent-bus/tmp/av3-bump-test.XXXXXX) || exit 1
+. "$(dirname "$0")/deploy-bump-fixture.sh"
 fails=0
 check() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fails=$((fails+1)); fi; }
 has() { if [[ $2 == *"$3"* ]]; then echo "ok   $1"; else echo "FAIL $1: '$3' not in: $2"; fails=$((fails+1)); fi; }
 mkrepo() { # dir: main with agents a, b, standalone/c, each 1.0.0 with a changelog at 1.0.0, then the deploy commit
   local d=$1; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
-  git init -q -b main . && git config user.email t@t && git config user.name t
+  git init -q -b main . || exit 1; git config user.email t@t; git config user.name t; place .
   mkdir -p src/internal/version src/agents/a src/agents/b src/agents/standalone/c src/clients/python/agent_bus
   echo 'cp "$here/x.py" "$here/agent.json" "$here/../../clients/python/agent_bus/"*.py x' >src/agents/a/package.sh
   echo 'cp "$here/x.py" "$here/agent.json" x' >src/agents/b/package.sh; echo 'files=( standalone/c/agent.json standalone/c/x.py )' >src/agents/package.sh; echo "c=1" >src/clients/python/agent_bus/client.py
@@ -24,7 +22,7 @@ mkrepo() { # dir: main with agents a, b, standalone/c, each 1.0.0 with a changel
   git add -A && git commit -q -m seed && echo 1.0.5 >src/internal/version/VERSION && git commit -q -am "Version 1.0.5"
 }
 touch_commit() { local f=$1; echo "x$RANDOM" >>"$f"; git add "$f"; git commit -q -m "change $f"; }
-run() { DEPLOY_REPO=$PWD bash "$script" --summary='s' "$@" 2>&1; }
+run() { bash .ai-team/deploy-bump.sh --summary='s' "$@" 2>&1; }
 head1() { grep -m1 '^## ' "$1"; }
 
 # (w) the write: the bumped agent's entry is on top of its own changelog, inside the Version commit
@@ -39,7 +37,7 @@ check "w  b's changelog is untouched" "$(git show --name-only --format= HEAD | g
 check "w  nothing left modified" "$(git status --porcelain | wc -l)" "0"
 # (s) a changelog never ships: a changelog-only edit in the next window plans no bump
 echo "more" >>src/agents/a/CHANGELOG.md; git commit -q -am "edit a changelog"
-check "s  --plan after a changelog-only commit prints nothing" "$(DEPLOY_REPO=$PWD bash "$script" --plan | wc -l)" "0"
+check "s  --plan after a changelog-only commit prints nothing" "$(bash .ai-team/deploy-bump.sh --plan | wc -l)" "0"
 # (k) a changelog-only window: no pack bump, and --agents-summary is refused as no agents change
 out=$(run --agents-summary='p'); has "k  --agents-summary refused: no agents change" "$out" "changed src/agents/"
 check "k  the refusal committed nothing" "$(git log -1 --format=%s)" "edit a changelog"
@@ -55,7 +53,7 @@ check "c  a's entry and the pack version" "$(sed -n '3,5p' src/agents/a/CHANGELO
 check "c  the bus changelog got the bus entry, not the note" "$(grep -c 'Client note' CHANGELOG.1.0.md)$(sed -n '5p' CHANGELOG.1.0.md)" "0s"
 # (cc) a client-only window, as #ab-ceo met it: the plan, the notes and the summary check agree
 mkrepo $base/cc; touch_commit src/clients/python/agent_bus/client.py
-check "cc the plan bumps a, the agent bundling the client" "$(DEPLOY_REPO=$PWD bash "$script" --plan | grep -c $'^bump\ta\t')" "1"
+check "cc the plan bumps a, the agent bundling the client" "$(bash .ai-team/deploy-bump.sh --plan | grep -c $'^bump\ta\t')" "1"
 before=$(git rev-parse HEAD)
 out=$(run --agents-summary='p' --agent-note=a='N'); has "cc --agents-summary refused, saying why and what to do" "$out" "a bundled client change bumps only the agents that bundle it); drop --agents-summary"
 out=$(run --agent-note=src/agents/a='N'); has "cc a note under another key refuses, naming the key it got" "$out" "  notes given for: src/agents/a "
@@ -68,7 +66,7 @@ check "cc the same window with the plan's key and no --agents-summary deploys" "
 # (m) a bump missed in the previous window: --accept-missed drafts from that window and writes the entry
 mkrepo $base/m; touch_commit src/agents/b/x.py; git commit -q --allow-empty -m "other work"
 echo 1.0.6 >src/internal/version/VERSION; git commit -q -am "Version 1.0.6"; git commit -q --allow-empty -m "later work"
-out=$(DEPLOY_REPO=$PWD bash "$script" --plan --accept-missed); has "m  the draft comes from the missed window" "$out" "  draft: change src/agents/b/x.py"
+out=$(bash .ai-team/deploy-bump.sh --plan --accept-missed); has "m  the draft comes from the missed window" "$out" "  draft: change src/agents/b/x.py"
 out=$(run --accept-missed --agent-note=b='Missed note.'); echo "$out" | tail -1
 check "m  the missed bump writes its entry" "$(sed -n '3,5p' src/agents/b/CHANGELOG.md | tr '\n' '|')" "## 1.0.1||Missed note.|"
 # (rb) refuse-behind: the changelog head is older than the agent's version
@@ -76,7 +74,7 @@ mkrepo $base/rb; sed -i 's/^## 1.0.0/## 0.9.9/' src/agents/a/CHANGELOG.md; git c
 before=$(git rev-parse HEAD); out=$(run --agents-summary='p' --agent-note=a='N')
 has "rb refuses naming the agent and both versions" "$out" "agent a CHANGELOG.md head is 0.9.9, agent.json version is 1.0.0"
 check "rb nothing committed or modified" "$(git rev-parse HEAD) $(git status --porcelain | wc -l)" "$before 0"
-has "rb --plan shows the same refusal" "$(DEPLOY_REPO=$PWD bash "$script" --plan)" "CHANGELOG.md head is 0.9.9, agent.json version is 1.0.0"
+has "rb --plan shows the same refusal" "$(bash .ai-team/deploy-bump.sh --plan)" "CHANGELOG.md head is 0.9.9, agent.json version is 1.0.0"
 # (ra) refuse-ahead
 mkrepo $base/ra; sed -i 's/^## 1.0.0/## 1.0.1/' src/agents/a/CHANGELOG.md; git commit -q -am "a changelog ahead"; touch_commit src/agents/a/x.py
 out=$(run --agents-summary='p' --agent-note=a='N'); has "ra refuses a changelog ahead" "$out" "agent a CHANGELOG.md head is 1.0.1, agent.json version is 1.0.0"
@@ -95,14 +93,14 @@ out=$(run --agents-summary='p' --agent-note=a='N' --agent-note=standalone/c='N' 
 out=$(run --agents-summary='p' --agent-note=a='N' --agent-note=a='M'); has "n  a duplicate note refuses" "$out" "--agent-note given twice for agent a"
 out=$(run --agents-summary='p' --agent-note=a=$'1\n2\n3' --agent-note=standalone/c='N'); has "n  a three-line note refuses" "$out" "the note for agent a has more than two lines"
 out=$(run --agents-summary='p' --agent-note=a=$'Line one\n## 9.9.9' --agent-note=standalone/c='N'); has "n  a note line that is a heading refuses" "$out" "the note for agent a has a line that is a Markdown heading ('## 9.9.9')"
-out=$(DEPLOY_REPO=$PWD bash "$script" --summary='# s' --agents-summary='p' --agent-note=a='N' --agent-note=standalone/c='N' 2>&1); has "n  a summary that is a heading refuses" "$out" "the summary has a line that is a Markdown heading ('# s')"
+out=$(bash .ai-team/deploy-bump.sh --summary='# s' --agents-summary='p' --agent-note=a='N' --agent-note=standalone/c='N' 2>&1); has "n  a summary that is a heading refuses" "$out" "the summary has a line that is a Markdown heading ('# s')"
 out=$(run --agents-summary=$'p\n###' --agent-note=a='N' --agent-note=standalone/c='N'); has "n  an agents summary line of bare ### refuses" "$out" "the agents summary has a line that is a Markdown heading ('###')"
 check "n  no refusal committed or modified anything" "$(git rev-parse HEAD) $(git status --porcelain | wc -l)" "$before 0"
 out=$(run --agents-summary='p' --agent-note=a='#say plays = 1' --agent-note=standalone/c=$'C one\n#######x'); echo "$out" | tail -3
 check "n  both entries written: an agent name like #say is no heading, text after the first = kept" "$(sed -n '3,5p' src/agents/a/CHANGELOG.md | tr '\n' '|')$(sed -n '3,6p' src/agents/standalone/c/CHANGELOG.md | tr '\n' '|')" "## 1.0.1||#say plays = 1|## 1.0.1||C one|#######x|"
 # (p) --plan: the note slot and the window's subjects as a draft, writing nothing
 mkrepo $base/p; touch_commit src/agents/a/x.py; touch_commit src/agents/b/CHANGELOG.md
-before=$(git rev-parse HEAD); out=$(DEPLOY_REPO=$PWD bash "$script" --plan)
+before=$(git rev-parse HEAD); out=$(bash .ai-team/deploy-bump.sh --plan)
 has "p  the bump row is unchanged" "$out" $'bump\ta\t1.0.0\t1.0.1'
 has "p  the note slot names the agent" "$out" "  note: --agent-note=a='<"
 has "p  the draft is the window's subject" "$out" "  draft: change src/agents/a/x.py"

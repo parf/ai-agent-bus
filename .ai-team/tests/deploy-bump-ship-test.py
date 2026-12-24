@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """The ship list of .ai-team/deploy-bump.sh against the packages as they are really built. The pack's package.sh runs once into
 tmp/; for every bundled agent each file its package is made of must be on the list, and each listed file must be in the package.
-Run in a clean checkout: python3 -B .ai-team/tests/deploy-bump-ship-test.py [script]   (default .ai-team/deploy-bump.sh; needs
-bun and the node_modules of src/clients/typescript; about 5 s; downloads nothing: #db is packaged without its drivers)."""
+Run in a clean checkout: python3 -B .ai-team/tests/deploy-bump-ship-test.py   (needs bun and the node_modules of
+src/clients/typescript; about 5 s; downloads nothing: #db is packaged without its drivers)."""
 import glob, json, modulefinder, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else str(ROOT / '.ai-team/deploy-bump.sh')
 AGENTS = ROOT / 'src/agents'
 # In every package and never counted, the agent's own changelog included.
 COMMON = {'LICENSE.md', 'licenses/NOTICE.md', 'src/clients/LICENSE.md', 'src/internal/version/VERSION', 'src/agents/VERSION', 'src/agents/protocol.json'}
@@ -64,7 +63,7 @@ try:
             want |= sources(rel, pack)
         if rel.startswith('standalone/'):
             want |= {'src/agents/standalone/install.py'} | loaded(pack)
-        listed = run('bash', SCRIPT, f'--ship={rel}', env={**os.environ, 'DEPLOY_REPO': str(ROOT)}).split()
+        listed = run('bash', '.ai-team/deploy-bump.sh', f'--ship={rel}', cwd=ROOT).split()
         have = set()
         for name in listed:
             path = ROOT / name

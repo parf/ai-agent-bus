@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # deploy-bump: one version bump per deploy (TD6, Plans/Team.v2/DECISIONS.md).
-# #ab-ceo runs it in the main checkout before a deploy; a landing never bumps.
+# #ab-ceo runs it in the main checkout before a deploy; a landing never bumps. It works on the checkout it is called in, which
+# must be the one this script lies in: a trial in a clone changes that clone alone.
 # Usage: .ai-team/deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed]
 # AV.3: every agent the plan bumps also gets its own changelog entry, "## <new version>" and its --agent-note, on top of
 # src/agents/<agent dir>/CHANGELOG.md in the same commit. A bumped agent without a note refuses by name, and so does a note
@@ -38,13 +39,12 @@
 # first version, or a hand bump) has its pack version already: no pack bump, and
 # --agents-summary is refused. Everything goes into one commit, "Version X.Y.Z", holding those files
 # alone. A missing summary refuses and prints the subjects to write it from.
-# Refuses, changing nothing: not on main; a version file or changelog modified or
+# Refuses, changing nothing: called in another checkout than its own; not on main; a version file or changelog modified or
 # staged; a version not X.Y.Z; a changelog missing or already holding the new
 # heading; no commit since the last VERSION change; a summary empty, over two
 # lines, with a blank line or with a line that is a Markdown heading (one to six "#", then a space or the end). Exit 0 committed, 1 refused, 2 the commit failed
 # (every file restored).
 set -uo pipefail
-REPO=${DEPLOY_REPO:-/usr/local/src/ai-agent-bus}
 V=src/internal/version/VERSION AV=src/agents/VERSION ACL=src/agents/CHANGELOG.md
 # Bookkeeping that never starts a pack bump: the pack's own VERSION and every CHANGELOG.md under src/agents/, an agent's too.
 PACK_SKIP=(":(exclude)$AV" ":(exclude,glob)src/agents/**/CHANGELOG.md")
@@ -71,7 +71,8 @@ $usage
   --ship=<agent dir>       print the paths that agent ships (for example standalone/git) and exit; writes nothing
   --help, -h               this text; changes nothing
 
-One "Version X.Y.Z" commit per deploy on main. Exit 0 committed, 1 refused, 2 the commit failed (every file restored).
+One "Version X.Y.Z" commit per deploy on main, in the checkout it is called in, which must be the one this script lies in.
+Exit 0 committed, 1 refused, 2 the commit failed (every file restored).
 H
 }
 
@@ -94,7 +95,13 @@ for a in "$@"; do
     *) refuse "unknown argument '$a'; $usage" ;;
   esac
 done
-
+# Git's own variables could name another repository than the one it stands in.
+unset $(git rev-parse --local-env-vars)
+REPO=$(git rev-parse --show-toplevel 2>/dev/null) || refuse "not called in a git checkout"
+# The folder it lies in, not that folder's checkout: a plain copy below a checkout belongs to none.
+own=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+[[ $REPO == "$own" ]] || refuse "called in the checkout $REPO, but this script belongs to $own: call the one of the checkout that is meant, inside it"
+[[ -z ${DEPLOY_REPO+x} ]] || refuse "DEPLOY_REPO no longer chooses the checkout: call the script of the one that is meant, inside it"
 
 read -r -d '' AV_PY <<'PYEOF' || true
 import ast, datetime, functools, json, os, re, subprocess, sys
