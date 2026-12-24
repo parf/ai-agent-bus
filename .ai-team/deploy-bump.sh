@@ -2,7 +2,7 @@
 # deploy-bump: one version bump per deploy (TD6, Plans/Team.v2/DECISIONS.md).
 # #ab-ceo runs it in the main checkout before a deploy; a landing never bumps. It works on the checkout it is called in, which
 # must be the one this script lies in: a trial in a clone changes that clone alone.
-# Usage: .ai-team/deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed]
+# Usage: .ai-team/deploy-bump.sh --summary='<one or two lines, or a list>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed]
 # AV.3: every agent the plan bumps also gets its own changelog entry, "## <new version>" and its --agent-note, on top of
 # src/agents/<agent dir>/CHANGELOG.md in the same commit. A bumped agent without a note refuses by name, and so does a note
 # for an agent that is not bumped. The entry is written only when that changelog's top heading is the agent's version before
@@ -48,7 +48,7 @@
 # Refuses, changing nothing: called in another checkout than its own; not on main; a version file or changelog modified or
 # staged; a version not X.Y.Z; a changelog missing or already holding the new
 # heading; no commit since the last VERSION change; a summary empty, over two
-# lines, with a blank line or with a line that is a Markdown heading (one to six "#", then a space or the end). Exit 0 committed, 1 refused, 2 the commit failed
+# lines (--summary alone may be a list: up to ten lines, each beginning with "- "), with a blank line or with a line that is a Markdown heading (one to six "#", then a space or the end). Exit 0 committed, 1 refused, 2 the commit failed
 # (every file restored).
 set -uo pipefail
 V=src/internal/version/VERSION AV=src/agents/VERSION ACL=src/agents/CHANGELOG.md
@@ -56,13 +56,14 @@ V=src/internal/version/VERSION AV=src/agents/VERSION ACL=src/agents/CHANGELOG.md
 PACK_SKIP=(":(exclude)$AV" ":(exclude,glob)src/agents/**/CHANGELOG.md")
 refuse() { echo "deploy-bump refused: $1" >&2; exit 1; }
 g() { git -C "$REPO" "$@"; }
-usage="usage: deploy-bump.sh --summary='<one or two lines>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed] [--accept-missed]
+usage="usage: deploy-bump.sh --summary='<one or two lines, or a list>' [--agents-summary='<one or two lines>'] [--agent-note=<agent dir>='<one or two lines>']... [--seed] [--accept-missed]
        deploy-bump.sh --plan | --ship=<agent dir> | --help | -h"
 help() {
   cat <<H
 $usage
 
-  --summary=<text>         required: one or two lines for the bus changelog entry
+  --summary=<text>         required: one or two lines for the bus changelog entry, or a list: up to ten lines, each beginning
+                           with "- "
   --agents-summary=<text>  one or two lines for src/agents/CHANGELOG.md; required when the window changed src/agents/,
                            refused when it did not or when the window already sets src/agents/VERSION
   --agent-note=<dir>=<text>  repeatable, one per bumped agent (for example --agent-note=standalone/git='...'): one or two
@@ -364,10 +365,22 @@ bumped() { # version-file label: prints PATCH+1; refuses anything but X.Y.Z
   echo "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
 }
 fresh() { ! grep -qE "^## ${2//./\\.}( |$)" "$REPO/$1" || refuse "$1 already has a '## $2' heading"; }
-lines() { # what text: one or two lines, none blank
-  [[ $2 != *$'\n'*$'\n'* ]] || refuse "$1 has more than two lines"
+lines() { # what text [list]: one or two lines, none blank; with list also up to ten that all begin with "- "
+  local line list=${3-} n=0
+  while IFS= read -r line; do
+    n=$((n + 1)); [[ $line == '- '* ]] || list=
+  done <<<"$2"
+  if [[ $list ]]; then
+    ((n <= 10)) || refuse "$1 is a list of more than ten lines"
+    while IFS= read -r line; do
+      [[ $line == *[![:space:]-]* ]] || refuse "$1 has an empty item"
+      [[ ! $line =~ ^-\ +#{1,6}(\ |$) ]] || refuse "$1 has a line that is a Markdown heading ('${line:0:20}')"
+    done <<<"$2"
+    return
+  fi
+  [[ $2 != *$'\n'*$'\n'* ]] || refuse "$1 has more than two lines${3:+, and not every one begins with '- '}"
   [[ $2 != *$'\n'* || ( -n ${2%%$'\n'*} && -n ${2#*$'\n'} ) ]] || refuse "$1 has a blank line"
-  local line; while IFS= read -r line; do
+  while IFS= read -r line; do
     [[ ! $line =~ ^#{1,6}(\ |$) ]] || refuse "$1 has a line that is a Markdown heading ('${line:0:20}'): it would read as an entry"
   done <<<"$2"
 }
@@ -438,11 +451,11 @@ for rel in "${!note[@]}"; do
   [[ " ${note_rel[*]} " == *" $rel "* ]] || refuse "--agent-note given for agent $rel, which this deploy does not bump"
 done
 if ((!have_summary)) || [[ -z ${summary//[[:space:]]/} ]]; then
-  echo "deploy-bump refused: --summary='<one or two lines>' is required; the $count commits since ${last:0:8}:" >&2
+  echo "deploy-bump refused: --summary='<one or two lines, or a list>' is required; the $count commits since ${last:0:8}:" >&2
   g log --format='  %s' "$last..HEAD" >&2
   exit 1
 fi
-lines "the summary" "$summary"
+lines "the summary" "$summary" list
 if [[ -n $anext ]]; then
   if ((!have_asummary)) || [[ -z ${asummary//[[:space:]]/} ]]; then
     echo "deploy-bump refused: --agents-summary='<one or two lines>' is required: the window changed src/agents/; its commits:" >&2

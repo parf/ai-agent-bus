@@ -92,6 +92,8 @@ has "n  the missing-note refusal lists that agent's commits" "$out" "  change sr
 out=$(run --agents-summary='p' --agent-note=a='N' --agent-note=standalone/c='N' --agent-note=b='N'); has "n  a note for an agent not bumped refuses" "$out" "--agent-note given for agent b, which this deploy does not bump"
 out=$(run --agents-summary='p' --agent-note=a='N' --agent-note=a='M'); has "n  a duplicate note refuses" "$out" "--agent-note given twice for agent a"
 out=$(run --agents-summary='p' --agent-note=a=$'1\n2\n3' --agent-note=standalone/c='N'); has "n  a three-line note refuses" "$out" "the note for agent a has more than two lines"
+out=$(run --agents-summary='p' --agent-note=a=$'- 1\n- 2\n- 3' --agent-note=standalone/c='N'); has "n  a note takes no list" "$out" "the note for agent a has more than two lines"
+out=$(run --agents-summary=$'- 1\n- 2\n- 3' --agent-note=a='N' --agent-note=standalone/c='N'); has "n  an agents summary takes no list" "$out" "the agents summary has more than two lines"
 out=$(run --agents-summary='p' --agent-note=a=$'Line one\n## 9.9.9' --agent-note=standalone/c='N'); has "n  a note line that is a heading refuses" "$out" "the note for agent a has a line that is a Markdown heading ('## 9.9.9')"
 out=$(bash .ai-team/deploy-bump.sh --summary='# s' --agents-summary='p' --agent-note=a='N' --agent-note=standalone/c='N' 2>&1); has "n  a summary that is a heading refuses" "$out" "the summary has a line that is a Markdown heading ('# s')"
 out=$(run --agents-summary=$'p\n###' --agent-note=a='N' --agent-note=standalone/c='N'); has "n  an agents summary line of bare ### refuses" "$out" "the agents summary has a line that is a Markdown heading ('###')"

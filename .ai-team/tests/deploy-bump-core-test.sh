@@ -45,7 +45,7 @@ untouched again "$head" '^A  other$'
 
 mkrepo nosummary; head=$(git -C "$R" rev-parse HEAD)
 run
-[[ $rc == 1 && $out == *"--summary='<one or two lines>' is required; the 2 commits since"* && $out == *"  Second change lands"* && $out == *"  First change lands"* ]] || bad "nosummary: rc=$rc $out"
+[[ $rc == 1 && $out == *"--summary='<one or two lines, or a list>' is required; the 2 commits since"* && $out == *"  Second change lands"* && $out == *"  First change lands"* ]] || bad "nosummary: rc=$rc $out"
 [[ $out == *"Version 1.0.47"* ]] && bad "nosummary: the window includes the VERSION commit"
 untouched nosummary "$head"
 run --summary='  '
@@ -65,6 +65,32 @@ for s in $'one\n\ntwo' $'one\n' $'\none'; do
   untouched blankline "$head"
   rm -rf "$R"
 done
+
+# The bus summary may be a list: up to ten lines, all of them items.
+items() { local i; for ((i = 1; i <= $1; i++)); do printf '%s- Change %s: `a_b` *stays*' "${nl-}" "$i"; local nl=$'\n'; done; }
+for n in 1 3 10; do
+  mkrepo "list$n"; run --summary="$(items $n)"
+  [[ $rc == 0 ]] || bad "a list of $n: rc=$rc $out"
+  want=$(printf '# Changelog 1.0\n\nintro\n\n## 1.0.48 — %s\n\n%s\n\n## 1.0.47 — 2026-11-05\n\nold' "$(date +%F)" "$(items $n)")
+  [[ $(cat "$R/CHANGELOG.1.0.md") == "$want" ]] || bad "a list of $n: changelog is $(cat "$R/CHANGELOG.1.0.md")"
+done
+mkrepo nolist; head=$(git -C "$R" rev-parse HEAD)
+refused() { # what the refusal says, the summary
+  run --summary="$2"; [[ $rc == 1 && $out == *"$1"* ]] || bad "$(printf %q "$2"): rc=$rc $out"; untouched nolist "$head"
+}
+refused "a list of more than ten lines" "$(items 11)"
+refused "not every one begins with '- '" $'- a\n- b\nc'
+refused "not every one begins with '- '" $'Intro\n- a\n- b'
+refused "not every one begins with '- '" $'- a\n  more of a\n- b'
+refused "not every one begins with '- '" $'- a\n-b\n- c'
+refused "more than two lines" $'- a\n\n- b'
+refused "more than two lines" $'- a\n- b\n'
+refused "an empty item" $'- a\n- \n- b'
+refused "an empty item" $'- a\n-  \t\n- b'
+refused "Markdown heading" $'- a\n- ## 1.0.48\n- b'
+refused "Markdown heading" $'- a\n- #\n- b'
+mkrepo mixed; run --summary=$'- a\nand plain'
+[[ $rc == 0 ]] || bad "two lines, one of them an item: rc=$rc $out"
 
 mkrepo backslash
 run --summary='Paths like C:\new\table and a literal \t stay as written'
