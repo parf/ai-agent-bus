@@ -3,7 +3,7 @@ import { BusError, UncertainOutcome } from "../../clients/typescript/src/index.j
 import { SendUncertain, type Config } from "../shared/router.ts";
 import { FakeTalk, ocs } from "./fake-talk.ts";
 import type { TalkMessage } from "./message.ts";
-import { Receiver, windowS, type Room, type Timing } from "./receive.ts";
+import { Receiver, storedAtMost, windowS, type Room, type Timing } from "./receive.ts";
 import { TalkRouter } from "./routing.ts";
 import { mePath, Talk, whyNot, type Login } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
@@ -26,10 +26,11 @@ class Run {
   polls = 10;
   hook?: (m: TalkMessage, room: Room) => Promise<void>;
   saveFails = 0;
+  saves: string[] = [];
   readonly stop = new AbortController();
   readonly receiver: Receiver;
   private done?: Promise<void>;
-  constructor(readonly fake: FakeTalk, public login: Login, public kept?: string, { againMs, ...timing }: Partial<Timing & { againMs: number }> = {}) {
+  constructor(readonly fake: FakeTalk, public login: Login, public kept?: string, { againMs, keepAtMost, ...timing }: Partial<Timing & { againMs: number; keepAtMost: number }> = {}) {
     const talk = new Talk(this.stop.signal, againMs);
     this.receiver = new Receiver({
       me: async () => {
@@ -41,9 +42,9 @@ class Run {
       call: r => talk.call(this.login, r, undefined, this.stop.signal),
       handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); },
       needed: async () => this.need, maxPolls: () => this.polls,
-      load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.kept = v; },
+      load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
       log: line => this.lines.push(line), entry: (level, text) => this.entries.push(`${level}: ${text}`), signal: this.stop.signal,
-    }, { ...fast, ...timing });
+    }, { ...fast, ...timing }, keepAtMost);
   }
   async start(): Promise<this> { await this.receiver.load(); this.done = this.receiver.run(); await until("the first list", () => this.receiver.status() === "ok"); return this; }
   async end(): Promise<string> { this.stop.abort(); await this.done; return this.kept!; }
@@ -487,6 +488,62 @@ test("positions that cannot be saved are saved later; unreadable ones mean start
     expect(again.lines).toEqual(["warning: the stored positions are not readable; receiving starts from now"]);
     await again.end();
   }
+});
+
+test("of too many positions the unread ones are stored first, then those in use, then the most recent, and one left out loses nothing", async () => {
+  begin();
+  const old = fake.now() - 5000, tokens = ["unread11", "unread22", "inuse111", "quiet111", "quiet222", "quiet333", "recent11"];
+  tokens.forEach((token, i) => { fake.room(token, ["agentbus", "ann"]).activity = old + i; fake.say(token, "ann", "history", { at: old + i }); });
+  // A closed lobby keeps the agent from reading what is written there.
+  const lobby = (closed: boolean) => { for (const token of ["unread11", "unread22"]) fake.rooms.get(token)!.lobby = closed; };
+  lobby(true);
+  const start = (kept?: string, keepAtMost?: number) => { const r = agent(kept, { keepAtMost }); r.need.add("inuse111"); return r.start(); };
+  let kept = "";
+  for (let n = 1; n <= 4; n++) {
+    const r = await start(undefined, n);
+    await until("the save", () => r.saves.length > 0);
+    kept = await r.end();
+    expect(Object.keys(JSON.parse(kept).rooms).sort()).toEqual(["unread22", "unread11", "inuse111", "recent11"].slice(0, n).sort());
+    expect(r.lines.filter(line => line.includes("positions"))).toEqual([`warning: the account is in 7 conversations, and the positions of ${n} are stored${n === 1 ? "; a restart now would skip unread messages in 1 of them" : ""}. Let it leave those it does not need`]);
+  }
+  fake.say("unread11", "ann", "behind the lobby"); fake.say("quiet111", "ann", "while it was away");
+  lobby(false);
+  fake.requests.length = 0;
+  const r = await start(kept, 4);
+  await until("both", () => r.heard.length >= 2);
+  await r.looks(3);
+  expect(r.texts().sort()).toEqual(["behind the lobby", "while it was away"]);
+  // The first save after the start knows already what is in use …
+  for (const saved of r.saves) expect(Object.keys(JSON.parse(saved).rooms)).toContain("inuse111");
+  // … and a conversation left out in which nothing was written costs no request.
+  expect(fake.asked(/chat\/quiet(222|333)/)).toEqual([]);
+});
+
+test("the warning about positions left out comes once an hour", async () => {
+  begin();
+  for (const token of ["team1234", "team5678"]) { fake.room(token, ["agentbus", "ann"]); fake.say(token, "ann", "old"); }
+  const now = Date.now;
+  let ahead = 0;
+  try {
+    Date.now = () => now() + ahead;
+    const r = await agent(undefined, { keepAtMost: 1 }).start(), warned = () => r.lines.filter(line => line.includes("positions of 1 are stored")).length;
+    const saves = async () => { const was = r.saves.length; await until("two saves", () => r.saves.length >= was + 2); };
+    await saves(); expect(warned()).toBe(1);
+    ahead = 59 * 60_000; await saves(); expect(warned()).toBe(1);
+    ahead = 61 * 60_000; await saves(); expect(warned()).toBe(2);
+  } finally { Date.now = now; }
+});
+
+test("the positions fit into one value of the store, however many conversations there are and however long their ids", async () => {
+  begin();
+  fake.ids = Number.MAX_SAFE_INTEGER - 2 * storedAtMost;
+  for (let i = 0; i < storedAtMost + 4; i++) { const token = i.toString(36).padStart(30, "0"); fake.room(token, ["agentbus", "ann"]); fake.say(token, "ann", "old"); }
+  const r = await agent().start();
+  await until("the save", () => r.saves.length > 0);
+  const entries = Object.entries<{ last: string }>(spots(r));
+  expect(entries.length).toBe(storedAtMost);
+  for (const [token, spot] of entries) expect([token.length, spot.last.length]).toEqual([30, 16]);
+  expect(Buffer.byteLength(r.kept!)).toBeLessThan(512 * 1024);
 });
 
 test("positions of another server or account are not used", async () => {

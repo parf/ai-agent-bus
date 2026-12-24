@@ -22,7 +22,8 @@ export class FakeTalk {
   /** Long polls held now, and the most at any one time. */
   held = 0;
   mostHeld = 0;
-  private ids = 100;
+  /** The id of the newest message. */
+  ids = 100;
   private waiting = new Set<() => void>();
   /** Messages the server counts and does not give, such as an expired one. */
   private hidden = new Set<number>();

@@ -50,6 +50,10 @@ const pagesAtOnce = 20;
 // The list tells changes by the second, and a message can enter it a moment after its own time. So each
 // look goes back this far, and `mark` keeps what is listed twice from being read twice.
 const overlapS = 30;
+/** So many positions are stored at most. With the longest token and id one takes 61 bytes, and a value of the
+ *  store ends at 512 KiB; past that every save would fail. */
+export const storedAtMost = 5_000;
+const hourMs = 60 * 60_000;
 /** Whether the agent reads a conversation at all. The changelog (4) and the account's note to self (6) have
  *  no other people in them; in one that lives on another server, who wrote is only what that server says. */
 export const readable = (row: { type: number; remoteServer?: unknown }): boolean => row.type !== 4 && row.type !== 6 && !row.remoteServer;
@@ -79,6 +83,7 @@ export class Receiver {
   private fullAt = 0;
   private savedAt = 0;
   private overCapAt = 0;
+  private overStoredAt = 0;
   private down?: string;
   private alerted?: LoginRefused; // the refusal the page's alert is about
   private up: () => void = () => {};
@@ -88,7 +93,7 @@ export class Receiver {
   private saving?: Promise<void>;
   private readers = new Set<Promise<void>>();
 
-  constructor(private readonly deps: ReceiverDeps, private readonly timing: Timing = usual) {}
+  constructor(private readonly deps: ReceiverDeps, private readonly timing: Timing = usual, private readonly keepAtMost = storedAtMost) {}
 
   /** What keeps messages from arriving now; "" when nothing does. */
   trouble(): string { return this.down ?? ""; }
@@ -184,15 +189,16 @@ export class Receiver {
       if (!room) continue;
       this.rooms.set(room.token, room);
       if (this.spots.has(room.token)) continue;
-      // The first start begins from now. A conversation that appears later is new to the account, so
-      // what was written in it since the list before this one is answered, and its history is not.
-      this.spots.set(room.token, !first ? { since: before } : room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) });
+      // The first start begins from now. A conversation that appears later is new to the account, or its
+      // position was not stored (`kept`). What was written in it since the list before this one is answered,
+      // and its history is not. Where nothing was, no request is needed to find that out.
+      this.spots.set(room.token, !first && room.activity >= before ? { since: before } : room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) });
       this.dirty = true;
     }
     if (whole) for (const token of this.spots.keys()) if (!this.rooms.has(token)) { this.spots.delete(token); this.dirty = true; }
     this.stamp = a.stamp;
+    await this.choose(); // before the save: which positions are stored depends on it
     if (this.dirty || Date.now() - this.savedAt >= this.timing.quietMs) this.save();
-    await this.choose();
     this.start();
   }
 
@@ -206,7 +212,7 @@ export class Receiver {
     const active = [...this.rooms.values()].filter(r => this.needed.has(r.token)).sort((a, b) => b.activity - a.activity);
     this.wanted = new Set(active.slice(0, cap).map(r => r.token));
     const over = active.slice(cap);
-    if (over.length > 0 && now - this.overCapAt >= 60 * 60 * 1000) {
+    if (over.length > 0 && now - this.overCapAt >= hourMs) {
       this.overCapAt = now;
       this.deps.log(`warning: ${active.length} active conversations and max_polls ${cap}: messages in ${over.map(r => `#${r.token}`).join(", ").slice(0, 400)} arrive up to ${Math.round(this.timing.tickMs / 1000)} s later`);
     }
@@ -215,13 +221,15 @@ export class Receiver {
   private start(): void {
     const ready = (token: string) => !this.polling.has(token) && !this.reading.has(token) && (this.quiet.get(token) ?? 0) <= Date.now();
     for (const token of this.wanted) if (this.polling.size < this.deps.maxPolls() && ready(token)) this.follow(token, this.polling);
-    const news = (room: Room) => {
-      const last = this.spots.get(room.token)?.last;
-      return last === undefined || (room.mark !== this.readTo.get(room.token) && (room.last === undefined || (idOrder(room.last, last) ?? 0) > 0));
-    };
     // The one that has waited longest is next.
-    const next = [...this.rooms.values()].filter(r => ready(r.token) && news(r)).sort((a, b) => (this.turn.get(a.token) ?? 0) - (this.turn.get(b.token) ?? 0));
+    const next = [...this.rooms.values()].filter(r => ready(r.token) && this.news(r)).sort((a, b) => (this.turn.get(a.token) ?? 0) - (this.turn.get(b.token) ?? 0));
     for (const room of next.slice(0, readersAtOnce - this.reading.size)) { this.turn.set(room.token, ++this.turns); this.follow(room.token, this.reading); }
+  }
+
+  /** Whether the list shows something in the conversation that was not read yet. */
+  private news(room: Room): boolean {
+    const last = this.spots.get(room.token)?.last;
+    return last === undefined || (room.mark !== this.readTo.get(room.token) && (room.last === undefined || (idOrder(room.last, last) ?? 0) > 0));
   }
 
   private follow(token: string, as: Set<string>): void {
@@ -327,13 +335,31 @@ export class Receiver {
     }
   }
 
+  /** The positions to store. A conversation left out goes on after a restart from the last list, which loses
+   *  nothing where all was read by then. So one with something unread comes first; then those in use, whose
+   *  polls run ahead of the list; then the most recently active. */
+  private kept(): [string, Spot][] {
+    const all = [...this.spots];
+    if (all.length <= this.keepAtMost) return all;
+    const rows = all.map(spot => {
+      const room = this.rooms.get(spot[0]);
+      return { spot, activity: room?.activity ?? 0, rank: !room || this.news(room) ? 2 : this.needed.has(room.token) ? 1 : 0 };
+    }).sort((a, b) => b.rank - a.rank || b.activity - a.activity);
+    if (Date.now() - this.overStoredAt >= hourMs) {
+      this.overStoredAt = Date.now();
+      const unread = rows.slice(this.keepAtMost).filter(r => r.rank === 2).length;
+      this.deps.log(`warning: the account is in ${all.length} conversations, and the positions of ${this.keepAtMost} are stored${unread > 0 ? `; a restart now would skip unread messages in ${unread} of them` : ""}. Let it leave those it does not need`);
+    }
+    return rows.slice(0, this.keepAtMost).map(r => r.spot);
+  }
+
   // One write at a time; what changed meanwhile goes into the next one.
   private save(): void {
     this.dirty = true;
     this.saving ??= (async () => {
       for (let attempt = 1; this.dirty; attempt++) {
         this.dirty = false;
-        const value: Stored = { ...this.me!, stamp: this.stamp, rooms: Object.fromEntries(this.spots) };
+        const value: Stored = { ...this.me!, stamp: this.stamp, rooms: Object.fromEntries(this.kept()) };
         try { await this.deps.save(JSON.stringify(value)); this.savedAt = Date.now(); attempt = 0; }
         catch (e) {
           this.dirty = true;

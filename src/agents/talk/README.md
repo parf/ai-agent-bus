@@ -36,6 +36,7 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 
 - One KV value, `offset`, holds the server, the account, the time of the last list and each conversation's position. The subscription port refuses to work beside a key it does not know.
 - A position is the id the server gave last, which can be a system message, never the conversation's last ordinary one.
+- At most `storedAtMost` positions are stored, because past the store's limit for one value every save would fail. One that is left out goes on after a restart from the last list, which loses nothing where all was read by then. So `kept` takes the unread conversations first, then those in use, whose polls run ahead of the list, then the most recently active.
 - The list shows changes by the second, so each look goes back 30 seconds. A conversation that hides its last message is read when its time changes.
 
 ## Tests

@@ -212,6 +212,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 - Each conversation watched live keeps one request open on the Nextcloud server, as an open Talk window does. `max_polls` limits them; the most recently active conversations come first, and a warning names those that are looked at every 10 seconds instead.
 - The first start begins from now. In a conversation the account is added to later, it begins at that moment.
 - After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
+- The agent keeps its place in at most 5,000 conversations over a restart: first those with unread messages, then those in use, then the most recently active. In any other it goes on from its last look at the list, so what was written there meanwhile still arrives.
 - The account's own messages are never handled, wherever they were written.
 - A conversation that lives on another Nextcloud server is not used, because only that server says who wrote there. Do not accept such an invitation for the account.
 - Edits, deletions, reactions, calls and people who join or leave are not handled. Files arrive as their name.
@@ -251,6 +252,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | journal | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
 | journal | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
 | journal | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
+| journal | The account is in more conversations than the agent [keeps its place in](#how-messages-arrive); said once an hour | Remove it from those it does not need. The line says whether a restart would skip unread messages |
 | journal | Messages older than 24 hours were skipped after a stop | Read them in Talk |
 | journal | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
 | journal | A Reply was not passed on, because somebody else changed the session's message | Ask that moderator; the person who replied can use the session's tag |
