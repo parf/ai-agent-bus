@@ -26,6 +26,7 @@ class Run {
   polls = 10;
   hook?: (m: TalkMessage, room: Room) => Promise<void>;
   saveFails = 0;
+  entryFails = 0;
   saves: string[] = [];
   readonly stop = new AbortController();
   readonly receiver: Receiver;
@@ -43,7 +44,7 @@ class Run {
       handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); },
       needed: async () => this.need, maxPolls: () => this.polls,
       load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
-      log: line => this.lines.push(line), entry: (level, text) => this.entries.push(`${level}: ${text}`), signal: this.stop.signal,
+      log: line => this.lines.push(line), entry: async (level, text) => { if (this.entryFails-- > 0) return false; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
     }, { ...fast, ...timing }, keepAtMost);
   }
   async start(): Promise<this> { await this.receiver.load(); this.done = this.receiver.run(); await until("the first list", () => this.receiver.status() === "ok"); return this; }
@@ -361,6 +362,21 @@ test("a refused login is tried rarely, and a changed one at the next look", asyn
   expect(r.receiver.status()).toBe("ok");
   await r.looks();
   expect(r.lines.slice(4)).toEqual(["receiving goes on"]);
+  expect(r.entries.slice(1)).toEqual(["notice: the server accepts the login again"]);
+});
+
+test("an alert that the bus did not take is written again until it does, and then no more", async () => {
+  begin();
+  const good = me; me = { ...me, password: "revoked" };
+  const r = agent(undefined, { againMs: 200 });
+  r.entryFails = 2;
+  const running = r.start().catch(() => {});
+  await until("the alert", () => r.entries.length > 0);
+  await Bun.sleep(400); // many more looks
+  expect([r.entries.length, r.entryFails]).toEqual([1, -1]); // three were written, and the third was taken
+  expect(r.lines.slice(2)).toEqual([`warning: the bus did not take the ${r.entries[0]}`]);
+  r.login = good;
+  await running;
   expect(r.entries.slice(1)).toEqual(["notice: the server accepts the login again"]);
 });
 

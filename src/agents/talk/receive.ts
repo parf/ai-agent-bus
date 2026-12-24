@@ -33,8 +33,9 @@ export type ReceiverDeps = {
   load: () => Promise<string | undefined>;
   save: (value: string) => Promise<void>;
   log: (line: string) => void;
-  /** For the agent's page on the bus: what a person has to act on, and that it is over. */
-  entry: (level: "alert" | "notice", text: string) => void;
+  /** For the agent's page on the bus: what a person has to act on, and that it is over. False when the bus
+   *  did not take it. */
+  entry: (level: "alert" | "notice", text: string) => Promise<boolean>;
   signal: AbortSignal;
 };
 // tick: between two looks at the list. full: between two whole lists. poll: how long the server holds a
@@ -86,6 +87,7 @@ export class Receiver {
   private overStoredAt = 0;
   private down?: string;
   private alerted?: LoginRefused; // the refusal the page's alert is about
+  private untold?: string; // the entry the bus did not take, said once
   private up: () => void = () => {};
   private isUp: Promise<void> = Promise.resolve();
   private nudge = new AbortController();
@@ -131,7 +133,7 @@ export class Receiver {
         await this.tick();
         wait = this.timing.retryMs;
         if (this.down !== undefined) { this.deps.log("receiving goes on"); this.down = undefined; }
-        if (this.alerted) { this.deps.entry("notice", "the server accepts the login again"); this.alerted = undefined; }
+        if (this.alerted) { void this.tell("notice", "the server accepts the login again"); this.alerted = undefined; }
         this.up();
         await this.rest(this.timing.tickMs, true);
       } catch (e) {
@@ -153,9 +155,19 @@ export class Receiver {
   private close(e: unknown): void {
     const why = e instanceof Error ? e.message.slice(0, 200) : "unknown";
     if (this.down !== why) this.deps.log(`warning: nothing arrives now: ${why}${e instanceof LoginRefused ? "" : "; asking again"}`);
-    if (e instanceof LoginRefused && e.last && this.alerted !== e) { this.alerted = e; this.deps.entry("alert", `stopped: ${why}`); } // the page shows 200 characters
+    if (e instanceof LoginRefused && e.last && this.alerted !== e) {
+      this.alerted = e;
+      // The page shows 200 characters. An alert that the bus did not take is written again at the next look.
+      void this.tell("alert", `stopped: ${why}`).then(taken => { if (!taken) this.alerted = undefined; });
+    }
     if (this.down === undefined) this.isUp = new Promise(done => { this.up = done; });
     this.down = why;
+  }
+  private async tell(level: "alert" | "notice", text: string): Promise<boolean> {
+    const taken = await this.deps.entry(level, text);
+    if (!taken && this.untold !== text) this.deps.log(`warning: the bus did not take the ${level}: ${text}`);
+    this.untold = taken ? undefined : text;
+    return taken;
   }
 
   private async rest(ms: number, wakeable = false): Promise<void> {

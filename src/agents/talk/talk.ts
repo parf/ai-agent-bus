@@ -298,9 +298,9 @@ const router = new TalkRouter({
 });
 /** An entry in the agent's own log on the bus, which its page shows. The error output of an agent that serves
  *  itself stays in the journal (docs/agents/talk.md#warnings-and-alerts). */
-async function entry(level: "alert" | "notice", text: string): Promise<void> {
+async function entry(level: "alert" | "notice", text: string): Promise<boolean> {
   const r = await bus.call("#bus", JSON.stringify({ method: "write", log: name, level, text }), { timeout: 10_000 }).catch(() => undefined);
-  if (r?.kind !== "answer" || r.message.body.startsWith("error:")) log(`warning: the bus did not take the ${level}: ${text}`);
+  return r?.kind === "answer" && !r.message.body.startsWith("error:");
 }
 const receiver = new Receiver({
   me, log, entry, signal: stop.signal,
