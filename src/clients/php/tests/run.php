@@ -452,6 +452,26 @@ section('serve', function () use ($me, $dir) {
         new ServeOptions(idle: 1, poll: 0.5, log: fn() => null));
     check('an answer that arrives late is no request', $ran === [] && $n === 0, json_encode($ran));
     check('nor acked', $me->consume(new ConsumeOptions(topic: 'late', tag: 'l1', wait: 0)) === null);
+    // A response that does not get through: the handler runs once, the log says so, and serving goes on.
+    owner('POST', '/register', ['name' => '#php-quiet@localhost', 'kind' => 'agent']);
+    $quiet = client('#php-quiet@localhost');
+    // The answer goes to the reply-to when there is one: that agent's Allow counts.
+    foreach ([['answer', 'text', false], ['done', null, false], ['answer', 'text', true]] as [$what, $returned, $redirected]) {
+        $ran = $log = [];
+        $id = $redirected
+            ? $me->send('#php-svc@localhost', "quiet $what", new SendOptions(replyTo: new ReplyTo('#php-quiet@localhost')))
+            : $quiet->send('#php-svc@localhost', "quiet $what");
+        $me->send('#php-svc@localhost', 'next', new SendOptions('next', "n-$what"));
+        $n = $svc->serve(function (Message $m) use (&$ran, $returned) { $ran[] = $m->body; return $returned; },
+            new ServeOptions(maxMessages: 2, idle: 3, poll: 0.5, log: function (string $s) use (&$log) { $log[] = $s; }));
+        check("a refused ack and $what" . ($redirected ? ' at the reply-to' : '') . ": the handler runs once, and the next request too", $ran === ["quiet $what", 'next'] && $n === 2, json_encode($ran));
+        $line = fn(string $w) => "agent-bus: could not send the $w for $id: refused; to allow it, add #php-svc@localhost to the Allow of #php-quiet@localhost";
+        check("the log says so once for each, and what to change", $log === [$line('ack'), $line($what)], json_encode($log));
+        $got = $me->consume(new ConsumeOptions(topic: 'next', tag: "n-$what", wait: 1));
+        check('the next sender gets its ack', $got?->receipt === 'ack');
+        $got = $me->consume(new ConsumeOptions(topic: 'next', tag: "n-$what", wait: 1));
+        check("and its $what", $returned === null ? $got?->receipt === 'done' : $got?->body === $returned);
+    }
     // SIGTERM ends the loop after the message in hand; it does not cut it short.
     $flag = "$dir/php-sigterm";
     $pid = child(function () use ($flag) {
@@ -682,6 +702,50 @@ section('locks', function () use ($me, $dir) {
 });
 
 section('uncertain writes', function () use ($dir) {
+    // The connection breaks while serve() sends its ack: the message is taken, so its handler still runs, once.
+    $sock = "$dir/php-ack-hangup.sock";
+    foreach (['hangup' => 'AgentBus\\UncertainOutcome', 503 => 'AgentBus\\Refusal'] as $status => $type) {
+        $pid = fake($sock, fn($line, $i) => str_starts_with($line, 'GET /consume')
+            ? [0, $i === 0 ? 200 : 204, $i === 0 ? '{"message_id":"m1","from":"#a@x","to":"#b@x","body":"work"}' : '']
+            : ($i === 1 ? [0, $status, '{"error":"private words","kind":"unavailable"}'] : [0, 200, '{"message_id":"r1"}']));
+        $ran = $log = [];
+        $b = Bus::connect($sock, 'made-up', null, 5.0);
+        $n = $b->serve(function (Message $m) use (&$ran) { $ran[] = $m->body; return 'ok'; },
+            new ServeOptions(maxMessages: 1, poll: 0.2, log: function (string $s) use (&$log) { $log[] = $s; }));
+        check("an ack that ends in $status: the handler runs once and answers", $ran === ['work'] && $n === 1 && file_get_contents("$sock.count") === '3', json_encode($ran));
+        check('the log names the ack and the type, nothing else', $log === ["agent-bus: could not send the ack for m1: $type"], json_encode($log));
+        posix_kill($pid, SIGKILL);
+        reap($pid);
+    }
+    // A call to itself, made in a handler: the ack of its own request fails, so the answer does not say it was acked.
+    foreach ([200 => true, 503 => false] as $status => $acked) {
+        $n = 0;
+        $pid = fake($sock, function ($line) use (&$n, $status) {
+            if (str_starts_with($line, 'GET /status')) { return [0, 200, '{"you":"#b@x"}']; }
+            preg_match('/[?&]tag=([^& ]+)/', $line, $tag);
+            $own = '"to":"#b@x","topic":"call","tag":"' . ($tag[1] ?? '') . '"';
+            return match (++$n) {
+                1 => [0, 200, '{"message_id":"m1","from":"#a@x","to":"#b@x","body":"trigger"}'],
+                3 => [0, 200, '{"message_id":"r1","from":"#b@x","to":"#b@x"}'],
+                4 => [0, 200, '{"message_id":"r1","from":"#b@x",' . $own . ',"body":"own"}'],
+                5 => [0, $status, '{"message_id":"k1","error":"private words","kind":"unavailable"}'],
+                7 => [0, 200, '{"message_id":"a1","from":"#b@x",' . $own . ',"body":"ok","re":"r1"}'],
+                default => [0, 200, '{"message_id":"s1"}'],
+            };
+        });
+        $out = null; $ran = [];
+        $b = Bus::connect($sock, 'made-up', null, 5.0);
+        $b->serve(function (Message $m) use ($b, &$out, &$ran) {
+            $ran[] = $m->body;
+            if ($m->body !== 'trigger') { return 'ok'; }
+            $out = $b->call('#b@x', 'own', new CallOptions(3));
+            return null;
+        }, new ServeOptions(maxMessages: 1, poll: 0.2, log: fn() => null));
+        check("a self-call whose own ack ends in $status: one run, answered, acked=" . json_encode($acked), $ran === ['trigger', 'own']
+            && $out instanceof Answer && $out->message->body === 'ok' && $out->acked === $acked, json_encode([$ran, $out]));
+        posix_kill($pid, SIGKILL);
+        reap($pid);
+    }
     // A server that reads the request and hangs up without answering.
     $sock = "$dir/php-dead.sock";
     @unlink($sock);

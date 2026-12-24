@@ -244,9 +244,11 @@ final class Bus
 
     /**
      * Serves the caller's inbox until stop(), SIGTERM or SIGINT, maxMessages or
-     * idle. Each request is acked, handed to $handler, and answered with the
-     * string it returns, or done for null. A throwing handler is told to the
-     * log and sends nothing more. A request whose caller already gave up is not
+     * idle. Each request is acked, handed to $handler once, and answered with
+     * the string it returns, or done for null. A throwing handler is told to
+     * the log and sends nothing more. An ack, answer or done that does not get
+     * through is told to the log too; the handler runs all the same, since the
+     * message is already taken. A request whose caller already gave up is not
      * run. One message at a time: a taken message is lost if the process dies,
      * so nothing is taken ahead.
      *
@@ -299,8 +301,7 @@ final class Bus
     /** Acks one request, runs the handler and answers; false once the handler closed the client. */
     private function handle(Message $m, callable $handler, callable $log, ?\Closure $onAck = null): bool
     {
-        $this->ack($m);
-        if ($onAck !== null) { $onAck(); }
+        if ($this->told('ack', $m, $log, fn() => $this->ack($m)) && $onAck !== null) { $onAck(); }
         try {
             $answer = $handler($m, $this);
         } catch (\Throwable $e) {
@@ -309,8 +310,28 @@ final class Bus
             return true;
         }
         if ($this->t->closed()) { return false; }
-        $answer === null ? $this->done($m) : $this->reply($m, (string) $answer);
+        $answer === null
+            ? $this->told('done', $m, $log, fn() => $this->done($m))
+            : $this->told('answer', $m, $log, fn() => $this->reply($m, (string) $answer));
         return true;
+    }
+
+    /** Sends one of serve()'s own responses; one that fails gets a line in the log, and serving goes on. */
+    private function told(string $what, Message $m, callable $log, callable $send): bool
+    {
+        try {
+            $send();
+            return true;
+        } catch (\Throwable $e) {
+            $why = get_class($e);
+            if ($e instanceof Forbidden && $e->kind() === 'acl') {
+                try { $me = $this->name(); } catch (\Throwable) { $me = 'this service'; }
+                $why = "refused; to allow it, add $me to the Allow of {$m->route()->name}";
+            }
+            // Names and the type only: a message may carry the request or a private value.
+            $log("agent-bus: could not send the $what for {$m->id}: $why");
+            return false;
+        }
     }
 
     /** Ends serve() after the current message. Safe from a signal handler. */
