@@ -7,7 +7,7 @@ export type FakeRoom = { token: string; type: number; name: string; members: str
 export type Seen = { method: string; path: string; params: Record<string, string>; user?: string; agent?: string };
 /** An answer in place of the server's own, for the requests it matches. */
 export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
-type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean; editedBy?: string };
+type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean; editedBy?: string; unnoticed?: boolean };
 
 export const ocs = (status: number, data: unknown, headers: Record<string, string> = {}): Response =>
   Response.json({ ocs: { meta: { status: status < 400 ? "ok" : "failure", statuscode: status, message: "" }, data } }, { status, headers });
@@ -61,28 +61,53 @@ export class FakeTalk {
       id, token, actorType: o.kind ?? "users", actorId: who, actorDisplayName: o.name ?? this.accounts.get(who)?.name ?? "", timestamp: o.at ?? this.now(),
       message, messageParameters: Object.keys(parameters).length ? parameters : [], systemMessage: o.system ?? "", messageType: o.type ?? (o.system ? "system" : "comment"),
       isReplyable: !o.system, referenceId: "", reactions: {}, expirationTimestamp: 0, markdown: true, threadId: parent?.threadId ?? id,
-      ...(parent ? { parent: (({ parent: _, ...rest }) => rest)(parent) } : {}),
       ...(o.editedBy ? this.editor(o.editedBy) : {}),
     };
+    // A row shows the message it belongs to as that is now, not as it was.
+    if (parent) Object.defineProperty(row, "parent", { enumerable: true, get: () => { const { parent: _, ...now } = parent; return now; } });
     room.messages.push(row);
     if (o.hidden) this.hidden.add(id);
     // The list notices ordinary messages only.
     if (!o.system) room.activity = Math.max(room.activity, row.timestamp);
-    for (const wake of [...this.waiting]) wake();
+    if (!o.unnoticed) for (const wake of [...this.waiting]) wake();
     return row;
+  }
+  private person(id: string) { return { type: "user", id, name: this.accounts.get(id)?.name ?? id }; }
+  /** What Talk notes of itself: `who` did something, to the message `on` when it is about one. */
+  note(token: string, who: string, system: string, on?: number, o: Say = {}): Row {
+    return this.say(token, who, "{actor} did something", { system, replyTo: on, parameters: { actor: this.person(who) }, ...o });
   }
   private editor(id: string) { return { lastEditActorType: "users", lastEditActorId: id, lastEditActorDisplayName: this.accounts.get(id)?.name ?? id, lastEditTimestamp: this.now() }; }
   /** Change a message, one's own or as a moderator another's: it keeps its author, and a system message says so. */
   edit(token: string, id: number, who: string, message: string): void {
     const row = this.rooms.get(token)!.messages.find(m => m.id === id)!;
     Object.assign(row, { message, ...this.editor(who) });
-    this.say(token, who, "You edited a message", { system: "message_edited" });
+    this.note(token, who, "message_edited", id);
   }
-  /** Delete a message: it stays as a row of another kind, and a system message says so. */
-  remove(token: string, id: number): void {
+  /** Delete a message, one's own or as a moderator another's: it stays as a row of another kind, and a system message says so. */
+  remove(token: string, id: number, who?: string): void {
     const row = this.rooms.get(token)!.messages.find(m => m.id === id)!;
-    Object.assign(row, { message: "Message deleted by author", messageParameters: [], messageType: "comment_deleted", isReplyable: false });
-    this.say(token, row.actorId, "You deleted a message", { system: "message_deleted" });
+    Object.assign(row, { message: "Message deleted by author", messageParameters: {}, messageType: "comment_deleted", isReplyable: false, deleted: true });
+    this.note(token, who ?? row.actorId, "message_deleted", id);
+  }
+  /** React to a message. A poll that is held does not notice it: only its end or another row brings it. */
+  react(token: string, id: number, who: string, emoji: string): Row {
+    const row = this.note(token, who, "reaction", id, { parameters: {}, unnoticed: true });
+    return Object.assign(row, { message: emoji });
+  }
+  /** Take a reaction back: its row turns into another kind, and a further one names the message, not the emoji. */
+  unreact(token: string, id: number, who: string, emoji: string): Row {
+    const row = this.rooms.get(token)!.messages.findLast(m => m.systemMessage === "reaction" && m.parent?.id === id && m.actorId === who && m.message === emoji)!;
+    Object.assign(row, { message: "Reaction deleted by author", systemMessage: "reaction_deleted" });
+    return this.note(token, who, "reaction_revoked", id);
+  }
+  /** `by` adds these people or removes them, one row each; oneself is joining or leaving. */
+  people(token: string, by: string, how: "added" | "removed", ...who: string[]): void {
+    const room = this.rooms.get(token)!;
+    for (const id of who) {
+      room.members = [...room.members.filter(m => m !== id), ...(how === "added" ? [id] : [])];
+      this.note(token, by, `user_${how}`, undefined, { parameters: { actor: this.person(by), user: this.person(id) } });
+    }
   }
 
   private view(room: FakeRoom, me: string): Record<string, unknown> {
