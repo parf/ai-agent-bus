@@ -265,7 +265,8 @@ Paths follow [runner helpers](README.md#runner-helpers).
 |---|---|
 | “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both. To try the same login again, restart the agent: `agent-bus call '#runner@node.example' 'restart talk/office'` |
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
-| “the server's Talk is too old” | Update Nextcloud: receiving needs Talk 16 or later |
+| “the server's Talk 15 is too old” | Update Nextcloud: receiving needs Talk 16 or later |
+| “something in front of the server removes the header” | Let the proxy in front of Nextcloud pass the headers of its answers that begin with `X-` |
 | “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
 | “the account is not in #team” | Add the account to that conversation |
 | “we do not know you” | The owner runs `refused` and adds the user id to `users` |

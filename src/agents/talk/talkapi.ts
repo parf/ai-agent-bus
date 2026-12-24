@@ -151,12 +151,16 @@ export class Talk {
 export const sameLogin = (a: Login, b: Login): boolean => a.server === b.server && a.user === b.user && a.password === b.password;
 
 export const noTalk = "Nextcloud Talk is not there for the account; install it on the server, or allow the account to use it";
-/** The same for the list of conversations: only a server or an account without Talk has none, and a Talk before
- *  16 does not say when it made the list. */
-export const whyNoList = (a: Answer): string =>
-  a.status === 403 || a.status === 404 ? noTalk
-    : a.status === 200 && Array.isArray(a.data) && a.stamp === undefined ? "the server's Talk is too old: 16 or later is needed"
-    : whyNot(a);
+/** The same for the list of conversations: only a server or an account without Talk has none. */
+export const whyNoList = (a: Answer): string => (a.status === 403 || a.status === 404 ? noTalk : whyNot(a));
+/** Why the list came without the time it was made, from the server's capabilities `a`. Talk says that time in a
+ *  header since 16, and its version in the capabilities since 15. */
+export function whyNoStamp(a: Answer): string {
+  const version = Number(/^\d{1,4}(?=\.)/.exec(String(a.data?.capabilities?.spreed?.version))?.[0]);
+  return version >= 16 ? `something in front of the server removes the header X-Nextcloud-Talk-Modified-Before, which its Talk ${version} sends`
+    : version > 0 ? `the server's Talk ${version} is too old: 16 or later is needed`
+    : "the server's Talk is too old (16 or later is needed), or something in front of the server removes its headers";
+}
 /** Why an answer is no success, in one line for a person: what the status means here and what to do. */
 export function whyNot(a: Answer, where = "that conversation"): string {
   if (a.status >= 200 && a.status < 300) return "the server's answer was not Nextcloud Talk's; check server in the Configuration";

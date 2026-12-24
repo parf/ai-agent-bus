@@ -591,11 +591,16 @@ test("of too many positions the unread ones are stored first, then those in use,
   expect(fake.asked(/chat\/quiet(222|333)/)).toEqual([]);
 });
 
-test("a Talk that does not say when it made the list is named as too old, and anything else as not Talk", async () => {
+test("a list without the time it was made is laid to an old Talk or to what stands before the server, and anything else is not Talk", async () => {
   begin();
-  const r = await agent().start(), list = /v4\/room$/;
+  const r = await agent().start(), list = /v4\/room$/, old = "the server's Talk is too old (16 or later is needed), or something in front of the server removes its headers";
+  const talk = (version: unknown, status = 200) => [{ path: list, answer: () => ocs(200, []) }, { path: /cloud\/capabilities$/, answer: () => ocs(status, { capabilities: { spreed: { version } } }) }];
   const says = async (rules: typeof fake.rules) => { fake.rules = rules; await r.looks(2); return r.receiver.status(); };
-  expect(await says([{ path: list, answer: () => ocs(200, []) }])).toBe("nothing arrives now: the server's Talk is too old: 16 or later is needed");
+  expect(await says(talk("15.0.8"))).toBe("nothing arrives now: the server's Talk 15 is too old: 16 or later is needed");
+  for (const version of ["16.0.0", "25.0.10"]) expect(await says(talk(version))).toBe(`nothing arrives now: something in front of the server removes the header X-Nextcloud-Talk-Modified-Before, which its Talk ${version.slice(0, 2)} sends`);
+  // Before 15 the version was not named; and the server may name anything.
+  for (const version of [undefined, "", "new\u001b[2J", 25]) expect(await says(talk(version))).toBe(`nothing arrives now: ${old}`);
+  expect(await says(talk("15.0.8", 502))).toBe("nothing arrives now: the server failed (502)");
   expect(await says([{ path: list, answer: () => ocs(200, { rooms: [] }) }])).toBe("nothing arrives now: the server's answer was not Nextcloud Talk's; check server in the Configuration");
   expect(await says([])).toBe("ok");
 });

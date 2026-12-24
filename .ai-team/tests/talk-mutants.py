@@ -185,9 +185,14 @@ m('alert-unconfirmed-is-refused', 'receive.ts', '${taken === false ? "take" : "c
 m('alert-untaken-said-each-time', 'receive.ts', 'if (!taken && this.untold !== text)', 'if (!taken)', V, AGAIN)
 m('alert-untaken-unsaid', 'receive.ts', 'if (!taken && this.untold !== text)', 'if (false)', V, AGAIN)
 # --- what the server is told and what it is taken for (talkapi.ts)
-OLD, NAMED = 'a Talk that does not say when', 'every request names the agent'
-m('old-talk-unnamed', 'talkapi.ts', """    : a.status === 200 && Array.isArray(a.data) && a.stamp === undefined ? "the server's Talk is too old: 16 or later is needed"\n""", '', V, OLD)
-m('no-talk-is-old', 'talkapi.ts', 'a.status === 200 && Array.isArray(a.data) && a.stamp === undefined', 'a.status === 200 && a.stamp === undefined', V, OLD)
+OLD, NAMED = 'a list without the time it was made', 'every request names the agent'
+m('no-time-taken', 'receive.ts', 'if (a.stamp === undefined) throw', 'if (false) throw', V, OLD)
+m('no-time-unasked', 'receive.ts', 'whyNoStamp(await this.call({ method: "GET", path: capabilitiesPath }))', 'whyNoStamp({ status: 200 })', V, OLD)
+m('no-talk-is-old', 'receive.ts', 'if (a.status !== 200 || !Array.isArray(a.data)) throw new Down(whyNoList(a));', 'if (a.status !== 200) throw new Down(whyNoList(a));', V, OLD)
+m('old-talk-unnamed', 'talkapi.ts', ': version > 0 ?', ': false ?', V, OLD)
+m('old-talk-until-16', 'talkapi.ts', 'return version >= 16 ?', 'return version > 16 ?', V, OLD)
+m('old-talk-before-15', 'talkapi.ts', 'return version >= 16 ?', 'return version >= 15 ?', V, OLD)
+m('old-talk-any-number', 'talkapi.ts', '/^\\d{1,4}(?=\\.)/', '/\\d+/', V, OLD)
 m('nameless', 'talkapi.ts', '"user-agent": userAgent, ', '', I, NAMED)
 m('name-without-version', 'talkapi.ts', '`agent-bus-talk/${VERSION}`', '"agent-bus-talk"', I, NAMED)
 # --- strangers and a changed post (routing.ts)

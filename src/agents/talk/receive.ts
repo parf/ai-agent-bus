@@ -12,7 +12,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Bus } from "../../clients/typescript/src/index.js";
 import { idOrder, SendUncertain } from "../shared/router.ts";
 import { oneLine, readMessage, type TalkMessage } from "./message.ts";
-import { chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNot, type Answer, type Request } from "./talkapi.ts";
+import { capabilitiesPath, chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNoStamp, whyNot, type Answer, type Request } from "./talkapi.ts";
 
 /** A conversation as the list shows it. `mark` changes when something new was written there. */
 export type Room = { token: string; type: number; title: string; last?: string; activity: number; mark: string };
@@ -209,7 +209,8 @@ export class Receiver {
     const whole = this.fullAt === 0 || Date.now() - this.fullAt >= this.timing.fullMs;
     const first = this.stamp === "", before = Number(this.stamp) - overlapS;
     const a = await this.call({ method: "GET", path: roomPath, params: { noStatusUpdate: 1, ...(whole ? {} : { modifiedSince: before }) } });
-    if (a.status !== 200 || !Array.isArray(a.data) || a.stamp === undefined) throw new Down(whyNoList(a));
+    if (a.status !== 200 || !Array.isArray(a.data)) throw new Down(whyNoList(a));
+    if (a.stamp === undefined) throw new Down(whyNoStamp(await this.call({ method: "GET", path: capabilitiesPath })));
     if (whole) { this.rooms.clear(); this.fullAt = Date.now(); }
     for (const row of a.data) {
       const room = readRoom(row, Number(a.stamp));
