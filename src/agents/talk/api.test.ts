@@ -18,6 +18,14 @@ test("a call carries the login and the form, and gives Talk's own payload", asyn
   expect(fake.rooms.get("team1234")!.messages.at(-1)!.message).toBe("hi & bye=ä");
 });
 
+test("every request names the agent and the version of the bus", async () => {
+  start();
+  const version = (await Bun.file(new URL("../../internal/version/VERSION", import.meta.url)).text()).trim();
+  await talkCall(login, me);
+  await talkCall(login, post);
+  expect(fake.requests.map(r => [r.method, r.agent])).toEqual([["GET", `agent-bus-talk/${version}`], ["POST", `agent-bus-talk/${version}`]]);
+});
+
 test("a redirect is an answer: the login is never sent after it", async () => {
   start();
   const other = new FakeTalk();

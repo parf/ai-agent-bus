@@ -4,7 +4,7 @@ import type { Login } from "./talkapi.ts";
 
 type Row = Record<string, any> & { id: number; timestamp: number; systemMessage: string };
 export type FakeRoom = { token: string; type: number; name: string; members: string[]; messages: Row[]; activity: number; lobby?: boolean; readOnly?: boolean; sensitive?: boolean; remoteServer?: string };
-export type Seen = { method: string; path: string; params: Record<string, string>; user?: string };
+export type Seen = { method: string; path: string; params: Record<string, string>; user?: string; agent?: string };
 /** An answer in place of the server's own, for the requests it matches. */
 export type Rule = { method?: string; path: RegExp; times?: number; answer: (seen: Seen) => Response | Promise<Response> };
 type Say = { replyTo?: number; at?: number; kind?: string; name?: string; parameters?: Record<string, unknown>; system?: string; type?: string; hidden?: boolean; editedBy?: string };
@@ -100,7 +100,7 @@ export class FakeTalk {
     if (r.method === "POST") for (const [k, v] of new URLSearchParams(await r.text())) params[k] = v;
     const basic = Buffer.from((r.headers.get("authorization") ?? "").replace(/^Basic /, ""), "base64").toString(), colon = basic.indexOf(":");
     const user = basic.slice(0, Math.max(0, colon)), password = basic.slice(colon + 1);
-    const seen: Seen = { method: r.method, path: url.pathname, params, user };
+    const seen: Seen = { method: r.method, path: url.pathname, params, user, agent: r.headers.get("user-agent") ?? "" };
     this.requests.push(seen);
     const rule = this.rules.find(x => (x.method ?? r.method) === r.method && x.path.test(url.pathname) && (x.times === undefined || x.times-- > 0));
     if (rule) return rule.answer(seen);

@@ -8,6 +8,7 @@
 // Every call stays inside one absolute deadline. A write is sent once, and once more only after a
 // 429 that says how long to wait; a read is asked again once after a 5xx.
 import { setTimeout as sleep } from "node:timers/promises";
+import { VERSION } from "../../clients/typescript/src/index.js";
 import { assertTestLoopback } from "../shared/test-network.ts";
 
 export type Login = { server: string; user: string; password: string };
@@ -42,6 +43,8 @@ export class Stopped extends Error {
   constructor() { super("stopping"); this.name = "Stopped"; }
 }
 
+/** The name an administrator finds in the server's logs, with the version of the bus the agent was built with. */
+const userAgent = `agent-bus-talk/${VERSION}`;
 const attemptMs = 15_000;
 const longestRetryAfterS = 30;
 // Failures before anything was sent: no connection, no such host, or a certificate not trusted here.
@@ -64,7 +67,7 @@ async function attempt(login: Login, r: Request, deadline: number, signal?: Abor
     const response = await fetch(`${login.server}${r.path}${r.method === "GET" && params.size ? `?${params}` : ""}`, {
       method: r.method,
       redirect: "manual",
-      headers: { "OCS-APIRequest": "true", accept: "application/json", authorization: `Basic ${Buffer.from(`${login.user}:${login.password}`).toString("base64")}` },
+      headers: { "OCS-APIRequest": "true", accept: "application/json", "user-agent": userAgent, authorization: `Basic ${Buffer.from(`${login.user}:${login.password}`).toString("base64")}` },
       ...(r.method === "GET" ? {} : { body: params }),
       signal: signal ? AbortSignal.any([signal, limit]) : limit,
     });

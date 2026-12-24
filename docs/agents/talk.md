@@ -210,6 +210,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 <summary>Technical details: stops, limits and the load on your server</summary>
 
 - Each conversation watched live keeps one request open on the Nextcloud server, as an open Talk window does. `max_polls` limits them; the most recently active conversations come first, and a warning names those that are looked at every 10 seconds instead.
+- In the server's logs every request carries the name `agent-bus-talk/` and the version of the bus.
 - The first start begins from now. In a conversation the account is added to later, it begins at that moment.
 - After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
 - The agent keeps its place in at most 5,000 conversations over a restart: first those with unread messages, then those in use, then the most recently active. In any other it goes on from its last look at the list, so what was written there meanwhile still arrives.
