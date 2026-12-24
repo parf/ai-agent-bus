@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 		servePeer(dir)
 		return
 	}
+	if url := os.Getenv("CLAIM_PEER"); url != "" {
+		claimPeer(url)
+	}
 	os.Exit(m.Run())
 }
 
@@ -516,6 +519,28 @@ func TestTheAnswerDecidesBesideAnError(t *testing.T) {
 	}
 	if !ok || err == nil || !b.Holds("name") {
 		t.Errorf("settled beside a folder that stays: %v, %v; ours: %v", ok, err, b.Holds("name"))
+	}
+	// Who has the lock cannot be seen: that is no "no", and can be asked again.
+	c := openLocks(t, dir)
+	if ok, err := c.Lock("offer"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if pid, err := b.Pass("name", "offer"); pid == 0 || err != nil {
+		t.Fatal(pid, err)
+	}
+	name := lockDir(dir, "name")
+	if err := os.Chmod(name, 0); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = c.Settle("name", "offer")
+	if err := os.Chmod(name, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if ok || err == nil {
+		t.Errorf("settled without a look into the lock: %v, %v", ok, err)
+	}
+	if ok, err := c.Settle("name", "offer"); !ok || err != nil || !c.Holds("name") {
+		t.Errorf("settled again: %v, %v", ok, err)
 	}
 }
 

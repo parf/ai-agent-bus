@@ -126,7 +126,9 @@ func (l *Locks) Pass(key, offer string) (int, error) {
 // Whoever moves the offer's owner file first decides: removed here, it can never
 // be passed any more; gone already, it is in the lock, which is ours then. The
 // answer true decides, also beside an error: only the old launcher's file or the
-// offer's empty folder could not be removed.
+// offer's empty folder could not be removed. A false beside an error may not be
+// the last word: the offer can still stand and be taken. Settle again or Close
+// before giving up.
 func (l *Locks) Settle(key, offer string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -138,6 +140,9 @@ func (l *Locks) Settle(key, offer string) (bool, error) {
 	passed := false
 	if err := os.Remove(filepath.Join(waiting, own)); errors.Is(err, fs.ErrNotExist) {
 		_, err := os.Lstat(filepath.Join(path, own))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
 		passed = err == nil
 	} else if err != nil {
 		return false, err

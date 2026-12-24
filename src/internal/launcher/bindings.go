@@ -87,13 +87,17 @@ func (b Bindings) Save(id string, binding Binding) error {
 	if err := out.Encode(binding); err != nil {
 		return err
 	}
-	file := b.file(id)
-	tmp, err := os.CreateTemp(b.dir, filepath.Base(file)+".*.tmp")
+	return writeState(b.file(id), bytes.TrimSuffix(text.Bytes(), []byte("\n")))
+}
+
+// writeState replaces a file whole, for the person alone.
+func writeState(file string, text []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*.tmp")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = tmp.Write(bytes.TrimSuffix(text.Bytes(), []byte("\n")))
+	_, err = tmp.Write(text)
 	if err := errors.Join(err, tmp.Close()); err != nil {
 		return err
 	}
