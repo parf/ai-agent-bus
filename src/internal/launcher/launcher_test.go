@@ -50,6 +50,7 @@ type examples struct {
 			ID, Title string
 			At        int64
 			Bound     *Binding
+			Mark      string // a binding's file as it stands, for one that makes no sense
 		}
 		Starts []start
 	}
@@ -82,6 +83,18 @@ func said(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// sameWords compares an error with the TypeScript launcher's. Two parts differ:
+// the CLI has words of its own for a tag nobody may set, and so has each
+// language's JSON parser, whose place is marked "<parser>".
+func sameWords(err error, want string) bool {
+	got := said(err)
+	before, after, parser := strings.Cut(strings.Replace(want, "not a writable tag", "not a record tag", 1), "<parser>")
+	if !parser {
+		return got == before
+	}
+	return len(got) > len(before)+len(after) && strings.HasPrefix(got, before) && strings.HasSuffix(got, after)
 }
 
 func write(t *testing.T, file, text string) {
@@ -120,9 +133,8 @@ func TestTheLaunchersOwnFlags(t *testing.T) {
 		if err == nil && !slices.Equal(o.all(), c.Args) {
 			t.Errorf("%q: %q goes on, want %q", c.Given, o.all(), c.Args)
 		}
-		// The CLI's words for a tag nobody may set, not the TypeScript face's.
-		if want := strings.Replace(c.Error, "not a writable tag", "not a record tag", 1); said(err) != want {
-			t.Errorf("%q: error %q, want %q", c.Given, said(err), want)
+		if !sameWords(err, c.Error) {
+			t.Errorf("%q: error %q, want %q", c.Given, said(err), c.Error)
 		}
 		if o.TagsSet != (c.Tags != nil) || c.Tags != nil && strings.Join(o.Tags, ",") != strings.Join(*c.Tags, ",") {
 			t.Errorf("%q: tags %q (%v), want %v", c.Given, o.Tags, o.TagsSet, c.Tags)
@@ -215,9 +227,8 @@ func TestASessionsBinding(t *testing.T) {
 	for _, c := range e.Bindings {
 		write(t, b.file(other), c.Text)
 		got, err := b.Saved(other)
-		before, after, parser := strings.Cut(strings.Replace(c.Error, "<file>", b.file(other), 1), "<parser>")
-		if s := said(err); !strings.HasPrefix(s, before) || !strings.HasSuffix(s, after) || !parser && s != before || (err == nil) != (c.Error == "") {
-			t.Errorf("%q: error %q, want %q", c.Text, s, c.Error)
+		if !sameWords(err, strings.Replace(c.Error, "<marks>", dir, 1)) {
+			t.Errorf("%q: error %q, want %q", c.Text, said(err), c.Error)
 		}
 		if !reflect.DeepEqual(got, c.Saved) {
 			t.Errorf("%q: %v, want %v", c.Text, got, c.Saved)
@@ -227,8 +238,8 @@ func TestASessionsBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range e.Explicit {
-		if got, err := b.SavedAs(other, c.Name); said(err) != c.Error || !reflect.DeepEqual(got, c.Saved) {
-			t.Errorf("as %q: %v, %v; want %v, %q", c.Name, got, err, c.Saved, c.Error)
+		if got, err := b.Take(Session{ID: other}, c.Name); said(err) != c.Error || !reflect.DeepEqual(got.Saved, c.Saved) {
+			t.Errorf("as %q: %v, %v; want %v, %q", c.Name, got.Saved, err, c.Saved, c.Error)
 		}
 	}
 	for range 2 { // a second time there is nothing to forget
@@ -281,10 +292,11 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if len(candidates) > 0 {
 		session = candidates[0]
 	}
-	if _, err := bindings.SavedAs(session.ID, c.Name); err != nil {
+	taken, err := bindings.Take(session, c.Name)
+	if err != nil {
 		return nil, "", err
 	}
-	return s.Args(session), account.ConfigDir, nil
+	return s.Args(taken), account.ConfigDir, nil
 }
 
 func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
@@ -293,7 +305,7 @@ func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
 	check := func(t *testing.T, c start, home string, b Bindings) {
 		t.Helper()
 		args, configDir, err := decide(c, home, b, cwd)
-		if configDir = strings.Replace(configDir, home, "~", 1); said(err) != c.Error || !reflect.DeepEqual(args, c.Claude) || configDir != c.Home {
+		if configDir = strings.Replace(configDir, home, "~", 1); !sameWords(err, strings.Replace(c.Error, "<marks>", b.dir, 1)) || !reflect.DeepEqual(args, c.Claude) || configDir != c.Home {
 			t.Errorf("%s (as %q):\n got %q %q %q\nwant %q %q %q", c.What, c.Name, args, configDir, said(err), c.Claude, c.Home, c.Error)
 		}
 	}
@@ -319,6 +331,9 @@ func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
+				if s.Mark != "" {
+					write(t, b.file(s.ID), s.Mark)
+				}
 			}
 			for _, c := range room.Starts {
 				check(t, c, home, b)
@@ -342,11 +357,11 @@ func TestATranscriptRemovedSinceTheListingStartsAnew(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(t.TempDir(), "gone.jsonl")
-	if got := s.Args(Session{ID: "x", File: file}); got[0] != "--session-id" {
+	if got := s.Args(Taken{session: Session{ID: "x", File: file}}); got[0] != "--session-id" {
 		t.Errorf("%q", got)
 	}
 	write(t, file, "")
-	if got := s.Args(Session{ID: "x", File: file}); got[0] != "--resume" {
+	if got := s.Args(Taken{session: Session{ID: "x", File: file}}); got[0] != "--resume" {
 		t.Errorf("%q", got)
 	}
 }

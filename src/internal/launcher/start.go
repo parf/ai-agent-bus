@@ -92,10 +92,10 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 // Args are Claude's arguments for the session this start took. The mode is
 // always auto, whatever the person asked for. The prompt is last: Claude reads
 // no option behind "--".
-func (s Start) Args(session Session) []string {
+func (s Start) Args(taken Taken) []string {
 	args := s.args
 	if s.newID == "" && (!s.resuming || has(args, continueFlags...)) {
-		args = append(session.startArgs(), slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return slices.Contains(continueFlags, arg) })...)
+		args = append(taken.session.startArgs(), slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return slices.Contains(continueFlags, arg) })...)
 	}
 	out := []string{}
 	for i := 0; i < len(args); i++ {

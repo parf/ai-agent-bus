@@ -23,6 +23,8 @@ const dir = realpathSync(mkdtempSync(join(tmpdir(), "ab-launcher-examples-")));
 const attempt = <T>(f: () => T): T | { error: string } => {
   try { return f(); } catch (e) { return { error: (e as Error).message }; }
 };
+// What the parser says about broken text is its own; the words around it are ours.
+const markError = (error: string, marks: string) => error.replace(marks, "<marks>").replace(/^(invalid session binding [^:]+: )(?!name and base).*(; remove it to continue)$/s, "$1<parser>$2");
 const id = (letter: string) => [8, 4, 4, 4, 12].map(n => letter.repeat(n)).join("-");
 const [A, B, C, D] = ["a", "b", "c", "d"].map(id) as [string, string, string, string];
 
@@ -80,8 +82,7 @@ const bindings = ['{"name":"n","base":"b"}', '{"base":"b","name":"n"}\n', "", "{
   '{"name":"n","base":""}', '{"name":1,"base":"b"}', '{"Name":"n","base":"b"}', '{"name":"n","base":"b","more":1}'].map(text => {
   writeFileSync(marks.file(B), text);
   const read = attempt(() => marks.saved({ id: B }));
-  // What the parser says about broken text is its own; the words around it are ours.
-  const error = read && "error" in read ? read.error.replace(marks.file(B), "<file>").replace(/^(invalid session binding <file>: )(?!name and base).*(; remove it to continue)$/s, "$1<parser>$2") : undefined;
+  const error = read && "error" in read ? markError(read.error, state) : undefined;
   return { text, ...(error === undefined ? { saved: read } : { error }) };
 });
 writeFileSync(marks.file(B), '{"name":"n","base":"b"}');
@@ -89,7 +90,7 @@ const explicit = ["", "n", "b", "other"].map(name => ({ name, ...attempt(() => (
 
 // ── Whole starts ────────────────────────────────────────────────────────────
 type Start = { what: string; args: string[]; name?: string; config?: string };
-type Room = { what: string; transcripts: { id: string; title?: string; at: number; bound?: { name: string; base: string } }[]; starts: Start[] };
+type Room = { what: string; transcripts: { id: string; title?: string; at: number; bound?: { name: string; base: string }; mark?: string }[]; starts: Start[] };
 const bound = (name: string, base = name) => ({ name, base });
 const plain = (args: string[], name?: string): Start => ({ what: args.join(" ") || "no arguments", args, ...(name ? { name } : {}) });
 const rooms: Room[] = [
@@ -100,7 +101,7 @@ const rooms: Room[] = [
       "--", "x -- y -- z", "--fresh -- --fresh", "--verbose -- -c", "-- --resume x", "-- --session-id x", "-- --bg", "-- --dangerously-load-development-channels", "-- --permission-mode=plan --enable-auto-mode",
       // Claude's own commands: today they get the options of a session too.
       "mcp list", "mcp add x -- npx foo",
-      "--tag a --descr b --restart=5 x", "-n mine", "--name=mine x", "--model opus --verbose"].map(line => plain(line.split(" "))),
+      "--tag a --descr b --restart=5 x", "--tag no-tags", "-n mine", "--name=mine x", "--model opus --verbose"].map(line => plain(line.split(" "))),
     ...["--fork-session", "--from-pr", "--from-pr=7", "--cloud", "--remote-control", "--background", "--bg", "--dangerously-load-development-channels", "--dangerously-load-development-channels=x"].map(a => plain([a])),
     ...["-r", "--resume", "-c", "--continue", "--session-id", "--resume=x"].map(a => plain(["--fresh", a])),
     plain(["--bg", "--resume"]), plain(["--resume", "--session-id", "x"]),
@@ -114,6 +115,10 @@ const rooms: Room[] = [
   { what: "bound sessions", transcripts: [{ id: A, at: 1000, bound: bound("#claude/a") }, { id: B, at: 4000, bound: bound("#claude/b.2", "#claude/b") }, { id: C, at: 3000 }, { id: D, at: 2000, bound: bound("#claude/a") }], starts: [
     plain([], "#claude/a"), plain([], "#claude/b"), plain([], "#claude/b.2"), plain([], "#claude/new"), plain(["-c"], "#claude/a"), plain(["--fresh"], "#claude/a"),
     plain(["--resume", A], "#claude/a"), plain(["--resume", B], "#claude/a"),
+  ] },
+  { what: "marks that make no sense", transcripts: [{ id: A, at: 4000, mark: "{" }, { id: B, at: 3000, bound: bound("#claude/b") }, { id: C, at: 2000, mark: '{"name":"n"}' }], starts: [
+    plain([]), plain(["-c", "x"]), plain([], "#claude/b"), plain([], "#claude/new"), plain(["--resume", A]), plain(["--resume", A], "#claude/b"), plain(["--resume", B]), plain(["--resume", B], "#claude/b"),
+    plain(["--resume", C]), plain(["--session-id", A]), plain(["--session-id", D], "#claude/b"), plain(["--fresh"]), plain(["--fresh"], "#claude/b"),
   ] },
 ];
 const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
@@ -140,11 +145,12 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
   mkdirSync(cwd, { recursive: true });
   const projects = join(HOME, ".claude/projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(projects, { recursive: true });
-  const saved = new Bindings(join(XDG_STATE_HOME, "agent-bus/sessions"), "claude");
+  const marks = join(XDG_STATE_HOME, "agent-bus/sessions"), saved = new Bindings(marks, "claude");
   for (const t of transcripts) {
     writeFileSync(join(projects, `${t.id}.jsonl`), t.title ? title(t.title) : "{}\n");
     utimesSync(join(projects, `${t.id}.jsonl`), t.at, t.at);
     if (t.bound) saved.save(t.id, t.bound.name, t.bound.base);
+    if (t.mark) writeFileSync(saved.file(t.id), t.mark);
   }
   let session = "";
   const bus = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
@@ -169,7 +175,7 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
   const started = join(HOME, "started");
   if (!existsSync(started)) {
     if (code !== 1) throw new Error(`${start.what}: ${code} ${said}`);
-    return { ...start, error: said.trim().split("\n").at(-1)!.replace(/^agent-bus: /, "") };
+    return { ...start, error: markError(said.trim().split("\n").at(-1)!.replace(/^agent-bus: /, ""), marks) };
   }
   const got = JSON.parse(readFileSync(started, "utf8")) as { args: string[]; config: string };
   // The tools and the channel come first and are the same for all; the settings and a new session's ID are not decided here.

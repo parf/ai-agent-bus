@@ -528,59 +528,59 @@
   },
   {
    "text": "",
-   "error": "invalid session binding <file>: <parser>; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: <parser>; remove it to continue"
   },
   {
    "text": "{",
-   "error": "invalid session binding <file>: <parser>; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: <parser>; remove it to continue"
   },
   {
    "text": "{\"name\":\"n\",\"base\":\"b\"} x",
-   "error": "invalid session binding <file>: <parser>; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: <parser>; remove it to continue"
   },
   {
    "text": "null",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "7",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "\"n\"",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "[]",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{\"name\":\"n\"}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{\"name\":\"\",\"base\":\"b\"}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{\"name\":\"n\",\"base\":\"\"}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{\"name\":1,\"base\":\"b\"}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{\"Name\":\"n\",\"base\":\"b\"}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   },
   {
    "text": "{\"name\":\"n\",\"base\":\"b\",\"more\":1}",
-   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+   "error": "invalid session binding <marks>/9aede29a93e3746725e21a7531870a111a3a5671eb48fdd17cd65b430d781ddd.json: name and base are required; remove it to continue"
   }
  ],
  "explicit": [
@@ -1139,6 +1139,14 @@
       "auto"
      ],
      "home": ""
+    },
+    {
+     "what": "--tag no-tags",
+     "args": [
+      "--tag",
+      "no-tags"
+     ],
+     "error": "no-tags is a listing filter, not a writable tag"
     },
     {
      "what": "-n mine",
@@ -1820,6 +1828,170 @@
      ],
      "name": "#claude/a",
      "error": "resumed session has a different bus name; use its existing identity"
+    }
+   ]
+  },
+  {
+   "what": "marks that make no sense",
+   "transcripts": [
+    {
+     "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "at": 4000,
+     "mark": "{"
+    },
+    {
+     "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "at": 3000,
+     "bound": {
+      "name": "#claude/b",
+      "base": "#claude/b"
+     }
+    },
+    {
+     "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "at": 2000,
+     "mark": "{\"name\":\"n\"}"
+    }
+   ],
+   "starts": [
+    {
+     "what": "no arguments",
+     "args": [],
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "-c x",
+     "args": [
+      "-c",
+      "x"
+     ],
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/b",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/new",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "name": "#claude/b",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "name": "#claude/b",
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "args": [
+      "--resume",
+      "cccccccc-cccc-cccc-cccc-cccccccccccc"
+     ],
+     "error": "invalid session binding <marks>/225b8c34d3c1d84dbf0dea0b9a10a576d62a50f8fa061ce3f2583b1ee0c09e1a.json: name and base are required; remove it to continue"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--session-id dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "args": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd"
+     ],
+     "name": "#claude/b",
+     "claude": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "name": "#claude/b",
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
     }
    ]
   }
