@@ -293,8 +293,10 @@ function withInstalled(installed: string, own: string): { command: string; args:
   const args = ["--unshare-user", "--die-with-parent", ...read.flatMap(path => ["--ro-bind", path, path]), "--dev", "/dev", "--proc", "/proc",
     "--bind", own, own, "--bind", installed, "/run/agent-bus", "--"];
   const probe = Bun.spawnSync([bwrap, ...args, "/bin/sh", "-c", "id -un; ls -A /run/agent-bus"], { stdout: "pipe", stderr: "pipe" });
+  // An account that only a service knows (sssd, homed) has no name in that root.
+  if (!readFileSync("/etc/passwd", "utf8").split("\n").some(line => line.startsWith(`${account}:`))) return { why: `${account} is not in /etc/passwd` };
   const said = probe.stderr.toString().trim(), [name, ...listed] = probe.stdout.toString().trim().split("\n");
-  if (/No permissions to create|(namespace|uid map).*(not permitted|denied)/i.test(said)) return { why: `this host permits no user namespaces: ${said}` };
+  if (/No permissions to create|Creating new namespace failed|(namespace|uid map).*(not permitted|denied)/i.test(said)) return { why: `this host permits no user namespaces: ${said}` };
   if (probe.exitCode !== 0) throw new Error(`bwrap could not put a folder over /run/agent-bus: ${said}`);
   if (name !== account) throw new Error(`the account is ${account}, and ${name} in the test's own root`);
   expect(listed).toEqual(readdirSync(installed));

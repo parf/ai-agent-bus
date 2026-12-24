@@ -194,14 +194,21 @@ test("the guard goes by the address a program would really reach, and never lets
   expect([beyond.exitCode, beyond.stderr.toString().includes(`would reach ${socket}`)]).toEqual([REFUSED, true]);
   // A launcher in a launcher's session finds the guarded commands already there: they are not guarded twice.
   writeFileSync(join(bin, "agent-bus"), "#!/bin/sh\n", { mode: 0o700 });
-  const once = guardedPath(`${bin}:/usr/bin`);
+  const place = join(dir, "guarded-commands"), once = guardedPath(`${bin}:/usr/bin`, place);
   expect(once).toEndWith(`:${bin}:/usr/bin`);
-  expect(guardedPath(once)).toBe(once);
+  expect(guardedPath(once, place)).toBe(once);
   // agent-bus takes --addr before the command, and cli leaves the session.
   const address = (...args: string[]) => refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1" }, "agent-bus", other, args);
   expect(address("status")).toBeUndefined();
   expect(address("send", "--addr=http://127.0.0.1:3")).toBeUndefined(); // the command's own word
   for (const args of [["--addr", "http://127.0.0.1:3", "status"], ["--addr=http://127.0.0.1:3", "status"]]) expect(address(...args) ?? "passed").toContain("would reach http://127.0.0.1:3");
+  // The connector reads its session's file and nothing else; without an address there it searches.
+  const unnamed = join(dir, "unnamed.json");
+  writeFileSync(unnamed, "{}");
+  const own = { AGENT_BUS_ADDR: "http://127.0.0.1:1", AB_TEST_BUS: "http://127.0.0.1:1" };
+  expect(refusal({ ...env, ...own, AGENT_BUS_SESSION_FILE: session }, "agent-bus", other, ["connector"])).toBeUndefined();
+  for (const args of [["connector"], ["--addr=http://127.0.0.1:1", "connector"]])
+    expect(refusal({ ...env, ...own, AGENT_BUS_SESSION_FILE: unnamed }, "agent-bus", other, args) ?? "passed").toContain(join(dir, "run/agent-bus"));
   expect(address("cli") ?? "passed").toContain(join(dir, "run/agent-bus"));
   for (const own of ["/run/agent-bus/bus.sock", `/run/user/${process.getuid!()}/agent-bus/bus.sock`])
     expect(refusal({ ...env, AGENT_BUS_ADDR: own, AB_TEST_BUS: own }, "launcher", machineDirs())).toContain("this machine's own bus");
@@ -252,4 +259,76 @@ exit 0
     expect(readFileSync(done, "utf8")).toBe("kept\n--version\n");
     expect([reached(), existsSync(ran)]).toEqual([0, false]);
   } finally { bus.stop(true); }
+}), 60_000);
+
+// The wrapper for trials by hand, with a stand-in for the daemon and for the CLI that asks it for a token. The scratch
+// socket that plays this machine's bus lies in the caller's runtime directory. The ones in /tmp play the person's tmux
+// server, and a daemon that makes its folder anew while the trial runs: those can lie nowhere else.
+test("a trial by hand sees neither this machine's bus nor the person's home, only its own bus", () => beside(async ({ dir, socket, env, reached }) => {
+  const programs = join(dir, "programs");
+  mkdirSync(programs);
+  writeFileSync(join(programs, "agent-busd"), `#!${process.execPath}
+Bun.serve({ unix: process.argv[process.argv.indexOf("--socket") + 1], fetch: () => Response.json({ you: "owner@test" }) });
+`, { mode: 0o700 });
+  writeFileSync(join(programs, "agent-bus"), '#!/bin/sh\necho "token-of $AGENT_BUS_ADDR"\n', { mode: 0o700 });
+  const start = (given: Record<string, string>, ...command: string[]) => Bun.spawn([join(import.meta.dir, "trial.sh"), ...command], { cwd: given.CWD ?? dir, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    env: { ...env, CLIENT_BIN: programs, AGENT_BUS_SESSION_FILE: "/of/the/caller", AGENT_BUS_TOKEN: "of-the-caller", ...given } });
+  const end = async (p: ReturnType<typeof start>) => {
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+    return { stdout, stderr, exitCode };
+  };
+  const hidden = [import.meta.dir, dir].map(at => realpathSync(at)).find(at => /^\/(run|tmp|var\/tmp)\//.test(at));
+  if (hidden) { console.log(`NOT TESTED: the wrapper for trials by hand: ${hidden} is one of those that it hides`); return; }
+  const probe = Bun.spawnSync(["unshare", "--map-current-user", "--mount", "--net", "--keep-caps", "--pid", "--fork", "--mount-proc", "true"]);
+  if (process.platform !== "linux" || probe.exitCode !== 0) { console.log(`NOT TESTED: the wrapper for trials by hand: ${probe.stderr.toString().trim() || process.platform}`); return; }
+  const before = mkdtempSync("/tmp/ab-trial-test-"), later = `${before}-later`, left = `${86400 + process.pid}.25`;
+  const listen = (at: string) => { mkdirSync(at, { recursive: true }); return Bun.serve({ unix: join(at, "default"), fetch: () => new Response("outside") }); };
+  const servers: ReturnType<typeof listen>[] = [];
+  try {
+  const web = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("outside") });
+  servers.push(web, listen(before));
+  const running = start({}, "bash", "-c", `
+echo "bus $AGENT_BUS_ADDR"; echo "named $AB_TEST_BUS"; echo "home $HOME"; echo "runtime $XDG_RUNTIME_DIR"; echo "file \${AGENT_BUS_SESSION_FILE:-none}"
+[ -S "$AGENT_BUS_ADDR" ] && echo "its own bus is there"
+echo "in sight: $(find '${join(dir, "run")}' -mindepth 1 | wc -l)"
+command -v agent-bus
+env -u AGENT_BUS_ADDR '${process.execPath}' '${join(import.meta.dir, "bus-guard.ts")}' agent-bus >/dev/null && echo "a lost address finds nothing"
+AGENT_BUS_ADDR='${socket}' '${process.execPath}' '${join(import.meta.dir, "bus-guard.ts")}' agent-bus 2>&1; echo "refused $?"
+echo "covers: $(find /run /tmp /var/tmp -mindepth 1 ! -path /run/mount ! -path /run/user ! -path "/run/user/$(id -u)" | wc -l)"; echo "own: $(stat -c %a "/run/user/$(id -u)") $(ls -A "/run/user/$(id -u)" | wc -l)"; echo "tmux $TMUX_TMPDIR"
+[ -S '${before}/default' ] && echo "a server outside is in sight"
+touch '${dir}/started'; for i in $(seq 200); do [ -e '${dir}/made' ] && break; sleep 0.05; done
+[ -e '${dir}/made' ] && [ ! -e '${later}' ] && echo "nothing appears later"
+(exec 3<>/dev/tcp/127.0.0.1/${web.port}) 2>/dev/null && echo "the network is in sight"
+echo "processes: $(ls /proc | grep -c '^[0-9]')"
+setsid sleep ${left} >/dev/null 2>&1 & sleep 0.1
+echo "rights $(sed -n 's/^CapEff:[^0-9a-f]*//p' /proc/self/status)"; umount /run/agent-bus 2>/dev/null && echo "uncovered"; exit 5`);
+  const until = Date.now() + 20_000;
+  while (!existsSync(join(dir, "started")) && running.exitCode === null && Date.now() < until) await Bun.sleep(20);
+  servers.push(listen(later));
+  writeFileSync(join(dir, "made"), "");
+  const ran = await end(running);
+  const said = ran.stdout, at = said.match(/^named (.*)$/m)?.[1] ?? "none";
+  expect(ran.exitCode, said + ran.stderr).toBe(5);
+  expect(Number(said.match(/^processes: (\d+)$/m)?.[1])).toBeLessThan(20);
+  expect(at).toStartWith(resolve(import.meta.dir, "../../tmp/clients-test."));
+  for (const line of [`bus ${at}/bus.sock`, `home ${at}/home`, `runtime ${at}/run`, "file none", "its own bus is there", "in sight: 0", "a lost address finds nothing", "rights 0000000000000000", "covers: 0", "own: 700 0", `tmux ${at}/run`, "nothing appears later", `refused ${REFUSED}`])
+    expect(said.split("\n")).toContain(line);
+  expect(said).not.toMatch(/uncovered|in sight$/m);
+  expect(Bun.spawnSync(["pgrep", "-f", `sleep ${left}`]).stdout.toString()).toBe(""); // it went with the trial
+  expect(said).toContain(`${at}/guarded-commands/`);
+  expect([reached(), existsSync(at)]).toEqual([0, false]);
+  // What the command needs must not lie where it cannot see it, and a runtime directory elsewhere must be there to be hidden.
+  for (const [given, command, why] of [
+    [{}, [], "which command? For example: trial.sh bash"],
+    [{ CWD: before }, ["true"], `${before} is hidden in a trial: start it from another directory, with programs from another one`],
+    [{ CLIENT_BIN: before }, ["true"], `${before} is hidden in a trial: start it from another directory, with programs from another one`],
+    [{ XDG_RUNTIME_DIR: join(dir, "not-yet") }, ["true"], `the runtime directory ${join(dir, "not-yet")} is not there yet, so it cannot be hidden`],
+  ] as const) {
+    const none = await end(start(given, ...command));
+    expect([none.exitCode, none.stderr]).toEqual([2, `trial.sh: ${why}\n`]);
+  }
+  } finally {
+    for (const server of servers) server.stop(true);
+    for (const at of [before, later]) rmSync(at, { recursive: true, force: true });
+  }
 }), 60_000);

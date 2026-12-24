@@ -29,18 +29,20 @@ const isSocket = (path: string) => { try { return statSync(path).isSocket(); } c
 /** The buses that a program started with `env` could reach; none when it finds none. A launcher goes by its environment
  *  and takes the first socket it finds. `agent-bus` takes the address from the session's file, asks the system and not
  *  `id` for the account, and passes over a socket where nobody listens, so each one that is there counts. Its --addr
- *  before the command is the address, and `agent-bus cli` drops the session and goes on as the person. */
+ *  before the command is the address, and `agent-bus cli` drops the session and goes on as the person. The connector
+ *  goes by the session's file alone. */
 export function reaches(env: Env, program = "launcher", args: string[] = []): string[] {
   if (program !== "agent-bus") return [localAddress(env as NodeJS.ProcessEnv)].filter(a => a !== undefined);
   const named = args[0] === "--addr" ? args[1] : args[0]?.match(/^--addr=(.*)$/)?.[1];
-  if (named) return [named];
-  if (env.AGENT_BUS_SESSION_FILE && args[0] !== "cli") {
+  const verb = args[args[0] === "--addr" ? 2 : named ? 1 : 0], connector = verb === "connector";
+  if (named && !connector) return [named];
+  if (env.AGENT_BUS_SESSION_FILE && verb !== "cli") {
     try {
       const own = JSON.parse(readFileSync(env.AGENT_BUS_SESSION_FILE, "utf8"));
       if (own.AGENT_BUS_ADDR) return [own.AGENT_BUS_ADDR];
     } catch { /* agent-bus refuses such a file itself */ }
   }
-  if (env.AGENT_BUS_ADDR) return [env.AGENT_BUS_ADDR];
+  if (env.AGENT_BUS_ADDR && !connector) return [env.AGENT_BUS_ADDR];
   return socketDirs(env as NodeJS.ProcessEnv).flatMap(dir => [join(dir, "bus.sock"), join(dir, `user-${userInfo().username}.sock`)]).filter(isSocket);
 }
 
@@ -81,21 +83,31 @@ const COMMANDS = /^(agent-bus|ab-(claude|codex|opencode|agy))$/;
 const shim = (name: string, program: string) =>
   `#!/bin/sh\ncase "\${1:-}" in --version|--help) ;; *) ${quoted(process.execPath)} ${quoted(HERE)} ${name} "$@" >/dev/null || exit ${REFUSED};; esac\nexec ${quoted(program)} "$@"\n`;
 
+const GUARDED = "guarded-commands", CHECKOUT_TMP = resolve(dirname(HERE), "../../tmp");
+
+/** The folder for a start's guarded commands: beside its scratch state, where they go with the test, or else the
+ *  checkout's tmp/. Never in the person's home. */
+function guardedPlace(env: Env): string {
+  const state = env.XDG_STATE_HOME;
+  return join(state && (below(state, CHECKOUT_TMP) || !below(state, userInfo().homedir)) ? dirname(state) : CHECKOUT_TMP, GUARDED);
+}
+
 /** `path` with the same commands first, each with the guard before it, so that a session's shell that starts one by its
- *  name does not leave the guard out. The folder is the checkout's own, and one for each set of programs. */
-export function guardedPath(path = ""): string {
-  const root = resolve(dirname(HERE), "../../tmp/guarded"), rest = path.split(delimiter).filter(dir => !below(dir, root)).join(delimiter);
+ *  name does not leave the guard out. `place` has one folder for each set of programs. */
+export function guardedPath(path = "", place = guardedPlace(process.env)): string {
+  const rest = path.split(delimiter).filter(dir => basename(dirname(dir)) !== GUARDED).join(delimiter);
   const found = ["agent-bus", "ab-claude", "ab-codex", "ab-opencode", "ab-agy"].flatMap(name => {
     const program = Bun.which(name, { PATH: rest });
     return program ? [[name, shim(name, program)] as const] : [];
   });
   if (!found.length) return rest;
-  const dir = join(root, new Bun.CryptoHasher("sha256").update(JSON.stringify(found)).digest("hex").slice(0, 16));
+  const dir = join(place, new Bun.CryptoHasher("sha256").update(JSON.stringify(found)).digest("hex").slice(0, 16));
   mkdirSync(dir, { recursive: true });
   for (const [name, text] of found) {
     const own = join(dir, name), made = `${own}.${process.pid}`;
     if (existsSync(own)) continue;
-    writeFileSync(made, text, { mode: 0o700 });
+    writeFileSync(made, text);
+    chmodSync(made, 0o755); // another account may run the tests of this checkout
     renameSync(made, own);
   }
   return dir + delimiter + rest;

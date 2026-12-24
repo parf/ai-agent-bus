@@ -20,7 +20,7 @@ const wrong = refusal(process.env);
 if (wrong) throw new Error(`test guard: ${wrong}`);
 const build = guardedBuild(process.env.LAUNCHER_BUILD || import.meta.dir, join(dir, "guarded"));
 if (process.env.LAUNCHER_BUILD) process.env.LAUNCHER_BUILD = build;
-process.env.PATH = `${build}:${guardedPath(process.env.PATH)}`; // by name too
+process.env.PATH = `${build}:${guardedPath(process.env.PATH, join(dir, "guarded-commands"))}`; // by name too
 const owner = new Bus();
 const peerName = `#launcher-peer-${process.pid}@srv1`;
 await owner.register({ name: peerName, kind: "agent", allow: ["*"] });

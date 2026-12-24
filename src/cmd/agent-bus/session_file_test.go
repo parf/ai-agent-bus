@@ -30,14 +30,13 @@ func init() {
 	}
 }
 
+// testHome marks a process that a test of this run started: it has the home that its test gives it.
+const testHome = "AB_CLI_TEST_HOME"
+
 // TestMain gives the whole run, and every CLI that a test starts with this environment, a home of its own: a CLI keeps
-// locks, logs and work folders there. A child has its parent's.
+// locks, logs and work folders there. A run that panics or is timed out leaves its ab-home-* folder behind.
 func TestMain(m *testing.M) {
-	account, err := user.Current()
-	if err != nil {
-		panic(err)
-	}
-	if home, _ := os.UserHomeDir(); home != account.HomeDir {
+	if os.Getenv(testHome) != "" || os.Getenv("AB_SESSION_FILE_FIXTURE") == "1" || os.Getenv("AB_CLI_FLAG_HELPER") == "1" {
 		os.Exit(m.Run())
 	}
 	// The Go tool that some tests run keeps its caches.
@@ -52,6 +51,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	os.Setenv(testHome, home)
 	os.Setenv("HOME", home)
 	for key, dir := range map[string]string{"XDG_STATE_HOME": ".local/state", "XDG_CACHE_HOME": ".cache", "XDG_CONFIG_HOME": ".config", "XDG_RUNTIME_DIR": "run"} {
 		os.Setenv(key, filepath.Join(home, dir))

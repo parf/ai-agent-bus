@@ -46,6 +46,32 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - A variable that chooses the code under test (`MUTANT`, `AB_*_CLIENT_PATH`, `AB_FACE_PROGRAM`) stops the run: set it on the check's own script, run directly.
 - The list does not cover files under `HOME`, or a check started without `smoke.sh`.
 
+### Never this machine's own bus
+
+A launcher, a runner, the CLI or an MCP server without an address looks for this machine's bus by itself. A scratch home or a network namespace does not hide its socket. So every start in a test names its scratch bus, and has a guard where a lost address could go on to the search.
+
+| What the test starts | What keeps it on its bus |
+|---|---|
+| a launcher, `launcherCommand(…)` in `src/launchers/launcher-under-test.ts` | [the guard](../../src/launchers/bus-guard.ts), with the environment from `onBus` or `noBus`: it refuses, before anything connects, when the start would reach another bus than the one in `AB_TEST_BUS` |
+| a launcher or `agent-bus` from a build, or by its name in a test session's shell | the same guard in front of each: `guardedBuild`, `guardedPath` |
+| the MCP server or the light client's connector, `faceCommand(…)` in `src/mcp/face-under-test.ts` | the same check, before the start |
+| the person-mode MCP server that searches by itself | `withInstalled(…)` in `src/mcp/person.test.ts`: a root of its own with a scratch folder at `/run/agent-bus` |
+| a Go test binary, and copies of itself | `api.BlockHostSocketsForTests()` in an `init` or `TestMain` of its package |
+| a built program in a Go test, an agent, a daemon, a runner or the CLI in `smoke.sh` | no guard: the start itself names the scratch address, or the session file does |
+| `--version`, `--help`, `token --fingerprint` | nothing needed: they end before a search |
+
+- This machine's bus on purpose:
+  - Only reading, who holds the gate lock: `smoke-options.sh`, `acceptance/guard.sh`, `agents/db/fixtures.py`.
+  - By hand only: `check-deploy.sh` sends messages; `clients/examples/run.sh --live` registers records and makes tokens; `web/probe-unit.sh` reads; `acceptance/runtime-installed.ts` belongs in its container, and on a node reads before it stops.
+- The guard does not see: a shell that sets `PATH` anew; the current folder through an empty `PATH` entry; `agent-bus-mcp`, `-token`, `-admin` and `-runner` by name; a TCP address of this machine's daemon that a test names itself.
+- Guarded commands lie beside the test's scratch state, or in `tmp/guarded-commands`. Don't delete that folder during a run.
+- `cmd/agent-bus`'s tests run with a scratch `HOME`. The light client's default directory does not go by `HOME`, so a connector test passes `--dir`.
+
+**A trial by hand** of a launcher, a runner or the CLI goes through [the wrapper](../../src/launchers/trial.sh), for example `src/launchers/trial.sh ab-claude --model=haiku`. The command gets a scratch bus and home, sees nothing of this machine's `/run`, `/tmp` and `/var/tmp`, and has a network and processes of its own. It needs the built programs of the checkout, or `CLIENT_BIN`.
+
+- `NET=1` leaves the network on for a runtime's provider; this machine's bus then answers on its TCP port.
+- The person's files are not protected: `HOME` is only a variable, and the real `~/.claude` and `~/.ssh` can be read by path or through the account database. So no runner named `#runner/<login>-user` in a trial.
+
 ## Selection
 
 - Selection uses the worktree diff against main, including staged and untracked files. A Markdown-only diff runs the link check without selecting any shards. An empty diff runs no checks. Explicit shard or subsystem overrides still select their checks.
