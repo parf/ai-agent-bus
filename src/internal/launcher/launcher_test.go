@@ -95,6 +95,8 @@ func here(want string) string {
 // has its own words, whose place is marked "<parser>"; the launcher's own
 // refusal of a binding is not among them. Not an example: a number like 1e999
 // is an infinity in TypeScript and a parser's error in Go; both refuse the file.
+// Nor a mode left out before the development channels' flag: today's launcher
+// takes the flag for the mode and starts; this one refuses it.
 func sameWords(err error, want string) bool {
 	got := said(err)
 	before, after, parser := strings.Cut(want, "<parser>")
@@ -205,6 +207,9 @@ func TestADirectorysSessionsAndTheirTitles(t *testing.T) {
 func TestASessionsBinding(t *testing.T) {
 	e := load(t)
 	dir := filepath.Join(t.TempDir(), "sessions")
+	if _, err := (Bindings{}).Saved("x"); err == nil {
+		t.Error("bindings that were never opened say that a session has none")
+	}
 	b, err := OpenBindings(dir, "claude")
 	if err != nil {
 		t.Fatal(err)
@@ -415,6 +420,32 @@ func TestAStartTakesOnlyTheSessionItAsksFor(t *testing.T) {
 		if got, err := s.Take(mine, b, ""); err == nil || got.Args != nil {
 			t.Errorf("%q passes over a broken binding: %q", args, got.Args)
 		}
+	}
+}
+
+// Claude's come from whole starts, in the examples; the label is the other runtimes'.
+func TestAskAIsSessionsOfEachRuntime(t *testing.T) {
+	b, err := OpenBindings(t.TempDir(), "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, name := range map[string]string{"label": "Ask AI", "named": "#bus/ask-ai-owner@h", "mine": "#codex/Ask AI", "near": "#bus/ask-ai"} {
+		if err := b.Save(id, Binding{name, name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, _ := NewStart(nil, nil, false)
+	for id, taken := range map[string]int{"label": 0, "named": 0, "mine": 1, "near": 1} {
+		if got, err := s.Candidates([]Session{{ID: id}}, b, ""); err != nil || len(got) != taken {
+			t.Errorf("%s: %v, %v; want %d", id, got, err, taken)
+		}
+	}
+	sessions := []Session{{ID: "label"}, {ID: "named"}, {ID: "near"}, {ID: "mine"}}
+	if got, err := s.Candidates(sessions, b, ""); err != nil || len(got) != 1 || got[0].ID != "near" {
+		t.Errorf("%v, %v", got, err)
+	}
+	if len(sessions) != 4 || sessions[0].ID != "label" {
+		t.Errorf("the caller's list was changed: %v", sessions)
 	}
 }
 

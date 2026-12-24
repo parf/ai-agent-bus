@@ -2172,6 +2172,359 @@
      "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
     }
    ]
+  },
+  {
+   "what": "sessions Ask AI opened",
+   "transcripts": [
+    {
+     "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "at": 5000,
+     "title": "asked",
+     "bound": {
+      "name": "#bus/ask-ai-owner@test",
+      "base": "#bus/ask-ai-owner@test"
+     }
+    },
+    {
+     "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "at": 4000,
+     "title": "mine"
+    },
+    {
+     "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "at": 3000,
+     "title": "both",
+     "bound": {
+      "name": "#bus/ask-ai-owner@test",
+      "base": "#bus/ask-ai-owner@test"
+     }
+    },
+    {
+     "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "at": 2000,
+     "title": "both",
+     "bound": {
+      "name": "#claude/d",
+      "base": "#claude/d"
+     }
+    },
+    {
+     "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+     "at": 1000,
+     "mark": "{"
+    }
+   ],
+   "starts": [
+    {
+     "what": "no arguments",
+     "args": [],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c",
+     "args": [
+      "-c"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/d",
+     "error": "invalid session binding <marks>/8da1a4ae36969b24177c1e3749e68834017b395b29c2b3e52c92d407298fe8c3.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume asked",
+     "args": [
+      "--resume",
+      "asked"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "-r aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "-r",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "-c --resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "-c",
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--resume=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "name": "#claude/d",
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--resume mine",
+     "args": [
+      "--resume",
+      "mine"
+     ],
+     "claude": [
+      "--resume",
+      "mine",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume both",
+     "args": [
+      "--resume",
+      "both"
+     ],
+     "claude": [
+      "--resume",
+      "both",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "args": [
+      "--resume",
+      "cccccccc-cccc-cccc-cccc-cccccccccccc"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--resume dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "args": [
+      "--resume",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd"
+     ],
+     "claude": [
+      "--resume",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume nobody",
+     "args": [
+      "--resume",
+      "nobody"
+     ],
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--session-id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--session-id=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--session-id bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--session-id",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "claude": [
+      "--session-id",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+     "args": [
+      "--session-id",
+      "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+     ],
+     "error": "invalid session binding <marks>/8da1a4ae36969b24177c1e3749e68834017b395b29c2b3e52c92d407298fe8c3.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    }
+   ]
+  },
+  {
+   "what": "only sessions Ask AI opened",
+   "transcripts": [
+    {
+     "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "at": 1000,
+     "bound": {
+      "name": "#bus/ask-ai-owner@test",
+      "base": "#bus/ask-ai-owner@test"
+     }
+    }
+   ],
+   "starts": [
+    {
+     "what": "no arguments",
+     "args": [],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c",
+     "args": [
+      "-c"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/new",
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "error": "that session was opened by Ask AI; an ordinary start does not resume it"
+    },
+    {
+     "what": "--session-id bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--session-id",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "claude": [
+      "--session-id",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    }
+   ]
   }
  ],
  "numbers": [

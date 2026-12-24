@@ -50,17 +50,28 @@ func NewStart(args, prompt []string, fresh bool) (Start, error) {
 //
 // An explicit name takes the newest session that has it. When none does, it
 // takes the directory's newest unless that has a name already.
+//
+// This is an ordinary start: it passes over the sessions that Ask AI opened,
+// and refuses one that is asked for. A binding that makes no sense stops only a
+// start that needs it.
 func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string) ([]Session, error) {
+	asked := sessions
+	if s.newID != "" {
+		asked = []Session{{ID: s.newID}}
+	}
+	ours := slices.DeleteFunc(slices.Clone(asked), func(session Session) bool {
+		saved, err := bindings.Saved(session.ID)
+		return err == nil && saved != nil && saved.askAI()
+	})
+	if (s.newID != "" || s.resume != "") && slices.ContainsFunc(asked, s.asksFor) && !slices.ContainsFunc(ours, s.asksFor) {
+		return nil, errors.New("that session was opened by Ask AI; an ordinary start does not resume it")
+	}
+	sessions = ours
 	switch {
 	case s.newID != "":
-		return []Session{{ID: s.newID}}, nil
+		return sessions, nil
 	case s.resume != "":
-		var found []Session
-		for _, session := range sessions {
-			if session.ID == s.resume || session.Title == s.resume {
-				found = append(found, session)
-			}
-		}
+		found := slices.DeleteFunc(sessions, func(session Session) bool { return !s.asksFor(session) })
 		if len(found) != 1 {
 			return nil, errors.New("session selector must match exactly one session in this directory")
 		}
@@ -89,7 +100,7 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 }
 
 // Taken is what a start needs of the session it took. Take alone gives the
-// arguments, so no start can pass over a binding that makes no sense.
+// arguments, and only after it has read that session's binding.
 type Taken struct {
 	Saved *Binding // nil without one
 	Args  []string // Claude's
@@ -98,6 +109,10 @@ type Taken struct {
 // Take reads the binding of the session this start locked, one of its
 // Candidates or a new one. Under an explicit name, a resumed session must have
 // that name already.
+//
+// Which session is right, Candidates decides. Take refuses only another ID than
+// --session-id's, another ID or title than --resume's, and an old session under
+// --fresh.
 func (s Start) Take(session Session, bindings Bindings, explicit string) (Taken, error) {
 	if has(s.args, "--dangerously-load-development-channels") {
 		return Taken{}, errors.New("use the approved agent-bus channel plugin; development channels are not supported")

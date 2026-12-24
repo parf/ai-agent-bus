@@ -92,6 +92,7 @@ const explicit = ["", "n", "b", "other"].map(name => ({ name, ...attempt(() => (
 type Start = { what: string; args: string[]; name?: string; config?: string };
 type Room = { what: string; transcripts: { id: string; title?: string; at: number; bound?: { name: string; base: string }; mark?: string }[]; starts: Start[] };
 const bound = (name: string, base = name) => ({ name, base });
+const ASK = "#bus/ask-ai-owner@test";
 const plain = (args: string[], name?: string): Start => ({ what: args.join(" ") || "no arguments", args, ...(name ? { name } : {}) });
 const rooms: Room[] = [
   { what: "an empty directory", transcripts: [], starts: [
@@ -122,6 +123,13 @@ const rooms: Room[] = [
     // Refused after the session is chosen, before its mark is read.
     ...[[], ["--resume", "nobody"], ["--resume", A], ["--resume", B], ["--session-id", A], ["-c"]].flatMap(args => ["", "#claude/b", "#claude/new"].map(name => plain([...args, "--dangerously-load-development-channels"], name))),
   ] },
+  { what: "sessions Ask AI opened", transcripts: [{ id: A, at: 5000, title: "asked", bound: bound(ASK) }, { id: B, at: 4000, title: "mine" }, { id: C, at: 3000, title: "both", bound: bound(ASK) }, { id: D, at: 2000, title: "both", bound: bound("#claude/d") },
+    { id: E, at: 1000, mark: "{" }], starts: [
+    plain([]), plain(["-c"]), plain([], "#claude/d"), plain(["--fresh"]), plain(["--resume", "asked"]), plain(["-r", A]), plain(["-c", "--resume", A]), plain([`--resume=${A}`], "#claude/d"),
+    plain(["--resume", "mine"]), plain(["--resume", "both"]), plain(["--resume", C]), plain(["--resume", D]), plain(["--resume", "nobody"]), plain(["--session-id", A]), plain([`--session-id=${A}`]),
+    plain(["--session-id", B]), plain(["--session-id", E]), plain(["--session-id", A, "--resume", B]), plain(["--resume", A, "--dangerously-load-development-channels"]), plain(["--session-id", A, "--dangerously-load-development-channels"]),
+  ] },
+  { what: "only sessions Ask AI opened", transcripts: [{ id: A, at: 1000, bound: bound(ASK) }], starts: [plain([]), plain(["-c"]), plain([], "#claude/new"), plain(["--fresh"]), plain(["--resume", A]), plain(["--session-id", B])] },
 ];
 const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
 // Each account flag beside the home it finds.

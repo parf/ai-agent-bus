@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Binding is the bus name a session has, and the name it was made from: a taken
@@ -20,6 +21,10 @@ type Binding struct {
 }
 
 func (b Binding) fits(name string) bool { return b.Name == name || b.Base == name }
+
+// askAI: Ask AI opened the session. Its Codex and OpenCode sessions have the
+// label, its Claude sessions the person's Ask AI name (askai.SessionName).
+func (b Binding) askAI() bool { return b.Name == "Ask AI" || strings.HasPrefix(b.Name, "#bus/ask-ai-") }
 
 // Bindings keeps which name each session of a runtime has. Both launchers read
 // and write the same files.
@@ -41,6 +46,9 @@ func (b Bindings) file(id string) string {
 // Saved is a session's binding, or nil without one. A file that makes no sense
 // is refused by its name: a session never starts under a guessed one.
 func (b Bindings) Saved(id string) (*Binding, error) {
+	if b.dir == "" {
+		return nil, errors.New("the session bindings are not open")
+	}
 	file := b.file(id)
 	refuse := func(why any) (*Binding, error) {
 		return nil, fmt.Errorf("invalid session binding %s: %v; remove it to continue", file, why)
