@@ -513,6 +513,16 @@ class Selection(unittest.TestCase):
         p = self.plan(['src/smoke.sh'])
         self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only)
 
+    def test_a_change_to_the_smoke_driver_runs_the_tests_that_copy_it(self):
+        import json
+        fast = json.loads((ROOT/'src/smoke-map.json').read_text())['fast']
+        for path in ('src/smoke.sh', 'src/smoke-options.sh', 'src/smoke-port.sh', 'src/cmd/agent-bus/smoke_driver_test.go'):
+            with self.subTest(path=path):
+                checks = self.plan([path], 'fast')['checks']
+                run = [' '.join(entry['argv']) for name, level in checks.items() if level == 'fast' for entry in fast[name]]
+                self.assertIn('bash smoke-options.test.sh', run)
+                self.assertIn('go test -count=1 ./cmd/agent-bus -run ^TestSmokeInterrupt', run)
+
     def test_split_go_checks_keep_the_original_selection_for_every_subsystem(self):
         for mode in ('fast', 'normal', 'slow'):
             for target in selector.ALL:

@@ -683,6 +683,17 @@
       },
       {
         "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./cmd/agent-bus",
+          "-run",
+          "^TestSmokeInterrupt"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
           "python3",
           "-B",
           "-m",
