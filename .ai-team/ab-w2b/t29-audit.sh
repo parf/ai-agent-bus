@@ -7,9 +7,9 @@ start() { "$D/agent-busd" --addr 127.0.0.1:$PORT --socket "$D/bus.sock" --owner 
   for _ in $(seq 1 100); do [ -n "$(curl -s --max-time 1 --unix-socket $D/bus.sock http://unix/status 2>/dev/null)" ] && return 0; sleep 0.1; done; echo "NO START"; cat $D/daemon.log; exit 1; }
 start --create
 ACC=$(id -un)
-TOKEN=$(AGENT_BUS_ADDR=$D/user-$ACC.sock $D/agent-bus token $OWNER)
-tok() { local f="$D/tok.$(printf '%s' "$1" | tr '/@.#' '____')"; [ -s "$f" ] || AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN AGENT_BUS_NAME=$OWNER $D/agent-bus token "$1" >"$f"; cat "$f"; }
-ab() { AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$(tok "$1") AGENT_BUS_NAME=$1 timeout 40 "$D/agent-bus" "${@:2}"; }
+TOKEN=$(env -u AGENT_BUS_SESSION_FILE AGENT_BUS_ADDR=$D/user-$ACC.sock $D/agent-bus token $OWNER)
+tok() { local f="$D/tok.$(printf '%s' "$1" | tr '/@.#' '____')"; [ -s "$f" ] || env -u AGENT_BUS_SESSION_FILE AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN AGENT_BUS_NAME=$OWNER $D/agent-bus token "$1" >"$f"; cat "$f"; }
+ab() { env -u AGENT_BUS_SESSION_FILE AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$(tok "$1") AGENT_BUS_NAME=$1 timeout 40 "$D/agent-bus" "${@:2}"; }
 body() { jq -r '.body // .' 2>/dev/null || cat; }
 h() { echo; echo "### $*"; }
 call() { local who=$1; shift; local o; o=$(ab $who call '#bus' --wait=8s "$@" 2>&1); echo "[$who] $*"; echo "  => $(echo "$o" | head -c 700 | tr '\n' ' ')"; }
