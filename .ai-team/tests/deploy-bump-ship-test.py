@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """The ship list of .ai-team/deploy-bump.sh against the packages as they are really built. The pack's package.sh runs once into
 tmp/; for every bundled agent each file its package is made of must be on the list, and each listed file must be in the package.
-Run in a clean checkout: python3 -B .ai-team/tests/deploy-bump-ship-test.py   (needs bun and the node_modules of
-src/clients/typescript; about 5 s; downloads nothing: #db is packaged without its drivers)."""
-import glob, json, modulefinder, os, shutil, subprocess, sys, tempfile
+Run: python3 -B .ai-team/tests/deploy-bump-ship-test.py   (needs bun and the node_modules of src/clients/typescript; about 5 s;
+downloads nothing: #db is packaged without its drivers). Both sides are read from the checkout as it stands, committed or not."""
+import glob, json, modulefinder, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 AGENTS = ROOT / 'src/agents'
-# In every package and never counted, the agent's own changelog included.
-COMMON = {'LICENSE.md', 'licenses/NOTICE.md', 'src/clients/LICENSE.md', 'src/internal/version/VERSION', 'src/agents/VERSION', 'src/agents/protocol.json'}
+# In packages and never counted, the agent's own changelog included: whatever else a package holds must be on the list.
+UNCOUNTED = {'LICENSE.md', 'licenses/NOTICE.md', 'src/clients/LICENSE.md', 'src/internal/version/VERSION', 'src/agents/VERSION'}
 # Listed because they decide what the package holds, without being in it.
-DECIDE = {'package.sh', 'requirements.txt'}
+DECIDE = {'package.sh', 'package-tree.sh', 'requirements.txt'}
 os.makedirs(ROOT / 'tmp', exist_ok=True)
 tmp = Path(tempfile.mkdtemp(prefix='deploy-bump-ship.', dir=ROOT / 'tmp'))
 def run(*argv, **more):
@@ -19,7 +19,12 @@ def run(*argv, **more):
         sys.exit(f'{argv}: exit {done.returncode}\n{done.stderr[-2000:]}')
     return done.stdout
 def inside(names):
-    return {n for n in names if not n.startswith('..') and 'node_modules/' not in n}
+    """The checkout's files among a bundle's inputs; for a package from outside, the two files that fix its version."""
+    found = set()
+    for name in names:
+        outside = re.search(r'(?:^|/)(src/.*?)/node_modules/', name)
+        found |= {f'{outside[1]}/package.json', f'{outside[1]}/bun.lock'} if outside else {name} if not name.startswith('..') else set()
+    return found
 def sources(rel, package):
     """The checkout's files a built package is made of; a copied file must be equal to its source."""
     found = set()
@@ -30,7 +35,7 @@ def sources(rel, package):
             run('bun', 'build', AGENTS / rel / f'{path.stem}.ts', '--target=bun', f'--metafile={meta}', '--outfile', tmp / path.name, cwd=ROOT)
             found |= inside(os.path.relpath(ROOT / n, ROOT) for n in json.loads(meta.read_text())['inputs'])
             continue
-        source = f'src/{name[8:]}' if name.startswith('support/') else name if name in COMMON else f'src/agents/{rel}/{name}'
+        source = f'src/{name[8:]}' if name.startswith('support/') else name if name in UNCOUNTED else f'src/agents/{rel}/{name}'
         if (ROOT / source).read_bytes() != path.read_bytes() and not (name == 'agent.json' and list(package.glob('*.js'))):
             sys.exit(f'{path} is not {source}')
         found.add(source)
@@ -68,7 +73,7 @@ try:
         for name in listed:
             path = ROOT / name
             have |= {str(Path(p).relative_to(ROOT)) for p in (path.rglob('*') if path.is_dir() else map(Path, glob.glob(str(path)))) if p.is_file() and '__pycache__' not in p.parts}
-        want = {n for n in want if n not in COMMON and Path(n).name not in DECIDE | {'CHANGELOG.md'}}
+        want = {n for n in want if n not in UNCOUNTED and Path(n).name not in DECIDE | {'CHANGELOG.md'}}
         have = {n for n in have if Path(n).name not in DECIDE | {'CHANGELOG.md'}}
         fails += want != have
         print(f'{"ok  " if want == have else "FAIL"} {rel}: {len(have)} files' + (f'; listed, not in the package: {sorted(have - want)}; in the package, not listed: {sorted(want - have)}' if want != have else ''))

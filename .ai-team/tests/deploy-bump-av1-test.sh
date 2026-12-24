@@ -39,14 +39,15 @@ P
   echo 'cp "$here/x.py" "$here/agent.json" "${PINS:-$here/pins.txt}" "$dest/"; cp "$here/../shared/metadata.py" "$here/../shared/sb.py" "$dest/support/"' >src/agents/b/package.sh
   echo 1 >src/agents/b/pins.txt
   printf 'bun build "$here/x.ts" --target=bun --outfile "$tmp/x.js"\nsed s/x.ts/x.js/ "$here/agent.json" >"$tmp/agent.json"\n' >src/agents/d/package.sh
-  printf 'import { n } from "../shared/names.js";\nimport {\n  t,\n} from "../shared/test-network.ts";\nimport type { T } from "../shared/types.ts";\nimport type {\n  U,\n} from "../shared/types.ts";\nimport { Bus } from "../../clients/typescript/src/index.js";\nconst own = await import("./own.ts");\n' >src/agents/d/x.ts
+  printf 'import { serve } from "bun";\nimport { readFileSync } from "node:fs";\nimport { n } from "../shared/names.js";\nimport {\n  t,\n} from "../shared/test-network.ts";\nimport type { T } from "../shared/types.ts";\nimport type {\n  U,\n} from "../shared/types.ts";\nimport { Bus } from "../../clients/typescript/src/index.js";\nconst own = await import("./own.ts");\n' >src/agents/d/x.ts
   echo 'export { deep } from "./deep.ts";' >src/agents/shared/names.ts
   for n in d/own shared/deep shared/test-network shared/types; do echo "t=1" >src/agents/$n.ts; done
   printf 'files=(\n  package-tree.sh\n  shared/metadata.py\n  standalone/c/agent.json standalone/c/agent.webp standalone/c/x.py standalone/c/filters.py\n  standalone/install.py\n)\n' >src/agents/package.sh
   printf 'import os, one\nfrom filters import f\ndef later():\n    import late\n    from agent_bus.errors import BusError\n' >src/agents/standalone/c/x.py
   echo "import two" >src/agents/shared/one.py
   for n in standalone/c/filters standalone/install shared/{filters,two,late,metadata,sa,sb,sn,test_sb}; do echo "s=1" >src/agents/$n.py; done
-  echo "go=1" >src/cmd/runner/main.go; echo "k=1" >src/clients/tests/kv.py; echo "c=1" >src/clients/python/agent_bus/client.py; echo "c=1" >src/clients/typescript/src/bus.ts; echo 'export { Bus } from "./bus.js";' >src/clients/typescript/src/index.ts
+  echo "go=1" >src/cmd/runner/main.go; echo "k=1" >src/clients/tests/kv.py; echo "c=1" >src/clients/python/agent_bus/client.py; printf 'import { parse } from "lossless-json";\nimport type { V } from "types-only";\n' >src/clients/typescript/src/bus.ts; echo 'export { Bus } from "./bus.js";' >src/clients/typescript/src/index.ts
+  for n in clients/typescript agents/d; do echo '{}' >src/$n/package.json; echo '{}' >src/$n/bun.lock; done
   # What the checks of an agent load, its tests included: nothing the bump may read.
   echo '{"checks":{"agent_b":{"tags":"L","paths":["src/agents/b/","src/agents/shared/sb.py","src/agents/shared/sn.py","src/agents/shared/test_sb.py"]}}}' >src/smoke-map.json
   git add -A && git commit -q -m seed && echo 1.0.5 >src/internal/version/VERSION && git commit -q -am "Version 1.0.5 boundary" --allow-empty
@@ -139,16 +140,21 @@ src/agents/d/own.ts d imported late
 src/agents/d/fake.ts - not imported
 src/clients/python/agent_bus/client.py a,standalone/c copied by a pattern, and imported late
 src/clients/typescript/src/bus.ts d in its bundle
-src/clients/LICENSE.md - shared by packages
-src/agents/VERSION - shared by packages
-src/agents/protocol.json - shared by packages
-src/agents/package-tree.sh - shared by packages
+src/clients/typescript/package.json d its bundle holds a package from outside
+src/clients/typescript/bun.lock d and that file fixes the version
+src/agents/d/package.json - beside files that import only what the runtime has
+src/agents/protocol.json a its package holds a copy
+src/agents/package-tree.sh a its commands build the package
 src/agents/package.sh - the pack's list names nothing more
-licenses/NOTICE.md - shared by packages
-LICENSE.md - shared by packages
+src/agents/VERSION - the bump itself
+src/internal/version/VERSION - the bump itself
+src/clients/LICENSE.md - legal text
+licenses/NOTICE.md - legal text
+LICENSE.md - legal text
 T
-sed -i '2i # a comment, and a blank line\n' src/agents/a/package.sh; git commit -qam "a comment in a packager"
-check "f1 a comment in a package.sh bumps nobody" "$(.ai-team/deploy-bump.sh --plan | wc -l)" "0"
+check "f1 what packages hold and never counts is exactly this" "$(grep '^UNCOUNTED = {.*}$' .ai-team/deploy-bump.sh | grep -o "'[^']*'" | tr -d "'" | sort | tr '\n' ' ')" "LICENSE.md licenses/NOTICE.md src/agents/VERSION src/clients/LICENSE.md src/internal/version/VERSION "
+for f in src/agents/a/package.sh src/agents/package-tree.sh; do sed -i '1a # a comment, and a blank line\n' $f; done; git commit -qam "a comment in two packagers"
+check "f1 a comment in a package.sh or package-tree.sh bumps nobody" "$(.ai-team/deploy-bump.sh --plan | wc -l)" "0"
 check "f1 a packager's comments and blank lines hide no command beside them" "$(sed -i 's/0755/0750/' src/agents/a/package.sh; git commit -qam "a command"; .ai-team/deploy-bump.sh --plan | grep -c '^bump.a\b')" "1"
 # (q1) what an agent ships must be known: one that no packager names, and a name that cannot be followed, are refused
 mkrepo $base/q1; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
