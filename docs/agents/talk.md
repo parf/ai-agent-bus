@@ -242,18 +242,18 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#talk` reports these.
+`#talk` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | A Secret key or `server` is missing, or the Configuration is malformed at start, so it does not run | Fix what the entry names, then reload the runner |
-| warning | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
-| warning | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
-| warning | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
-| warning | Messages older than 24 hours were skipped after a stop | Read them in Talk |
-| warning | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
-| warning | A Reply was not passed on, because somebody else changed the session's message | Ask that moderator; the person who replied can use the session's tag |
-| warning | A subscription copy was dropped (author refused, target gone) | Restore access or fix the target; the next match stays active |
+| page | A Secret key or `server` is missing, or the Configuration is malformed at start, so it does not run | Fix what the journal names, then reload the runner |
+| journal | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
+| journal | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
+| journal | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
+| journal | Messages older than 24 hours were skipped after a stop | Read them in Talk |
+| journal | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
+| journal | A Reply was not passed on, because somebody else changed the session's message | Ask that moderator; the person who replied can use the session's tag |
+| journal | A subscription copy was dropped (author refused, target gone) | Restore access or fix the target; the next match stays active |
 
 ## Troubleshooting
 

@@ -222,15 +222,16 @@ agent-bus manage '#ai@node.example' --remove-allow '*'
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#ai` reports these.
+`#ai` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | The provider refuses the key or the account (401, 402 or 403) | Ask the administrator to check `OPENROUTER_API_KEY` and the provider account |
-| alert | The provider cannot be reached (`provider connection failed`) | Check the runner's network and `base_url` |
-| warning | The provider rate-limits a call (429) or fails it (5xx) | Wait; if it repeats, check the provider's status and quota |
-| warning | A provider call timed out | Shorten requests; repeated timeouts point at the provider |
-| warning | A call names no model and Configuration has none | Set `model` in Configuration |
+| page | `OPENROUTER_API_KEY` is missing, or Configuration is not JSON | Fix what the journal names, then reload the runner |
+| journal | The provider refuses the key or the account (`"status": 401`, `402` or `403`) | Ask the administrator to check `OPENROUTER_API_KEY` and the provider account |
+| journal | The provider cannot be reached (`"status": "unavailable"`) | Check the runner's network and `base_url` |
+| journal | The provider rate-limits a call (`429`) or fails it (`5xx`) | Wait; if it repeats, check the provider's status and quota |
+| journal | A provider call timed out (`"status": "timeout"`) | Shorten requests; repeated timeouts point at the provider |
+| answer | A call names no model and Configuration has none | Set `model` in Configuration |
 
 ## Technical details
 

@@ -152,17 +152,20 @@ Use the complete name of your [enabled instance](#installing-it) in the commands
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#webhook` reports these.
+`#webhook` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | The listener stays closed: invalid Configuration, a missing Secret key, or a `publish` name it may not publish to | Fix the route `status` names, then reload the runner |
-| alert | Another program holds `WEBHOOK_LISTEN` | Free the address or choose another |
-| alert | A route's `target` refuses the webhook or no longer exists | Allow the webhook on the target, or fix the route |
-| warning | A send's outcome was unknown (HTTP 503) | Check the destination before repeating; acceptance may already have occurred |
-| warning | Requests were refused by the rate bucket (429) or dropped at the admission limit | Raise `rate` or `burst`, or look for a flood at the proxy |
-| warning | Repeated failed authentication on a route | Check the sender's credentials; it may be a probe |
-| warning | Basic credentials go to a plain-HTTP outbound URL outside loopback | Use HTTPS |
+| status | The listener stays closed: invalid Configuration, a missing Secret key, or a `publish` name it may not publish to | Fix what `status` says, then reload the runner |
+| status | Another program holds `WEBHOOK_LISTEN` (`listener bind unavailable`) | Free the address or choose another, then reload the runner |
+| journal | A route's `target` refuses the webhook, no longer exists or is of the wrong kind (`target`, `delivery`) | Allow the webhook on the target, or fix the route |
+| journal | A send's outcome was unknown (`unknown`) | Check the destination before repeating; acceptance may already have occurred |
+| journal | Requests were refused by the rate bucket (`rate`, HTTP 429) | Raise `rate` or `burst`, or look for a flood at the proxy |
+| status | Requests were dropped at the admission limit: they count under `refused` | Look for a flood at the proxy |
+| journal | Failed authentication (`authentication`); the line does not name the route | Check the sender's credentials; it may be a probe |
+| journal | At start: Basic credentials go to a plain-HTTP outbound URL outside loopback | Use HTTPS |
+
+The journal gets at most 10 lines a minute; one more line then counts the rest.
 
 ## Technical details
 

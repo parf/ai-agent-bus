@@ -197,16 +197,17 @@ SLACK_ICON=":robot_face:"
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#slack` reports these.
+`#slack` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | `SLACK_BOT_TOKEN` or `SLACK_APP_TOKEN` is missing, or Slack rejects it | Store valid tokens in Secret, then reload the runner |
-| alert | The live-event connection keeps failing: nothing is received | Check the app token, Socket Mode and the app's event subscriptions |
-| warning | The live-event connection dropped and reconnected | Nothing; if it repeats, check the network |
-| warning | Events were dropped because the forward queue was full | Narrow subscriptions or routes |
-| warning | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
-| warning | A subscription copy was dropped (author refused, target gone), or a channel name did not resolve | Restore access, fix the target or invite the bot; the next match stays active |
+| page | `SLACK_BOT_TOKEN` or `SLACK_APP_TOKEN` is missing | Store the tokens in Secret, then reload the runner |
+| journal | Slack has not said who the agent is, for example because it rejects the bot token; a second line says when it is known | Nothing if the second line follows; otherwise check the bot token and the network |
+| journal | The live-event connection keeps failing: nothing is received | Check the app token, Socket Mode and the app's event subscriptions |
+| journal | The live-event connection dropped and reconnected | Nothing; if it repeats, check the network |
+| journal | Events were dropped because the forward queue was full | Narrow subscriptions or routes |
+| journal | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
+| journal | A subscription copy was dropped (author refused, target gone), or a channel name did not resolve | Restore access, fix the target or invite the bot; the next match stays active |
 
 ## Troubleshooting
 

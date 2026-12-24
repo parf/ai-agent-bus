@@ -212,7 +212,29 @@ Each agent keeps a short record of what went wrong, at three levels, for its Own
 | Level | Means | Shown | Every runner agent gets |
 |---|---|---|---|
 | alert | It failed, or cannot do its job; act now | Loud, kept longest | An exit nobody asked for, a kill by signal or memory or process limit, a failed start, a restart loop |
-| warning | Something went wrong, but it still does its job | Quieter | Each line it writes to its error output |
+| warning | Something went wrong, but it still does its job | Quieter | Each line it writes to its error output, unless it [serves itself](#agents-that-serve-themselves) |
 | notice | Ordinary news | Folded away | Started, stopped |
 
 Old entries expire. Agents with their own Linux service, and `#bus`, get no runner entries. Each agent's page lists its own under **Warnings and alerts**.
+
+### Agents that serve themselves
+
+An agent with `"serves": "itself"` in its `agent.json` reads its own Secret, so the runner cannot mask what it prints ([runner security](../runner/security.md#secrets)). Its web page shows only when it started, stopped, exited or failed to start.
+
+What it prints is in the runner's journal, on the host. For example, for `#telegram`:
+
+```sh
+journalctl -u agent-bus-runner | grep '#telegram'
+```
+
+- A named runner has a [unit of its own](../runner/operations.md#where-to-look).
+- After an exit, the runner's `status` points there: `exited <code>; see the runner journal`, or `unconfigured; see the runner journal`.
+
+On such an agent's page, **Where** says where each entry shows:
+
+| Where | Means |
+|---|---|
+| page | An alert that the process exited, on its web page; the reason is in the journal |
+| journal | A line in the runner's journal only |
+| status | The agent's own `status` only |
+| answer | The answer to the call only |

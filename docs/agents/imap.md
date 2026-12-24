@@ -158,17 +158,17 @@ Use the IMAP package included with the bus installation. Enable one instance per
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#imap` reports these.
+`#imap` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | The mail server refuses the sign-in, or the OAuth refresh is rejected (`invalid_grant`) | Check `IMAP_USERNAME`, the app password or the refresh token in the host file |
-| alert | The server cannot be reached, or its TLS certificate fails, poll after poll | Check `host`, `port`, `cafile` and the network |
-| alert | Forwarding state is invalid: subscriptions and `sync` are blocked | Delete all subscriptions, then add them again to rebaseline |
-| alert | Configuration or a required sign-in key is missing or invalid | Fix Configuration or the host file |
-| warning | One poll failed (connection, timeout, server throttling) and a later poll recovered | Nothing; if it repeats, check the server |
-| warning | A copy was dropped: the send was refused, its outcome is unknown, or the author may no longer send | Check the counts in `sub list` and the target's access list; nothing is resent |
-| warning | A UID was skipped: oversized, malformed or refused repeatedly | `read` it to retry |
+| status | The mail server refuses the sign-in, or the OAuth refresh is rejected (`invalid_grant`) | Check `IMAP_USERNAME`, the app password or the refresh token in the host file |
+| status | The server cannot be reached, or its TLS certificate fails | Check `host`, `port`, `cafile` and the network |
+| status | Forwarding state is invalid: subscriptions and `sync` are blocked | Delete all subscriptions, then add them again to rebaseline |
+| status | Configuration or a required sign-in key is missing or invalid | Fix Configuration or the host file |
+| status | One poll failed (connection, timeout, server throttling); the next one that works clears it | Nothing; if it repeats, check the server |
+| journal | A copy was dropped: the send was refused, its outcome is unknown, or the author may no longer send | Check the counts in `sub list` and the target's access list; nothing is resent |
+| journal | A UID was skipped: oversized, malformed or refused repeatedly | `read` it to retry |
 
 ## Troubleshooting
 

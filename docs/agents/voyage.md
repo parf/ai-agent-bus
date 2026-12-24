@@ -97,14 +97,15 @@ agent-bus help '#voyage@node.example'
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#voyage` reports these.
+`#voyage` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | `VOYAGE_API_KEY` is missing, or Voyage rejects it (401 or 403) | Set the key in the host `voyage/env`, then reload the runner |
-| alert | Voyage cannot be reached | Check the runner's network |
-| warning | Voyage rate-limits a call (429) or fails it (5xx) | Wait; check the quota |
-| warning | A call timed out: its outcome is unknown | Do not repeat it automatically |
+| page | `VOYAGE_API_KEY` is missing | Set the key in the host `voyage/env`, then reload the runner |
+| journal | Voyage rejects the key: `"status": 401` or `403` | Set a valid key in the host `voyage/env`, then reload the runner |
+| journal | Voyage cannot be reached: `"status": "unavailable"` | Check the runner's network |
+| journal | Voyage rate-limits a call (`429`) or fails it (`5xx`) | Wait; check the quota |
+| journal | A call timed out (`"status": "timeout"`): its outcome is unknown | Do not repeat it automatically |
 
 ## Technical details
 

@@ -140,13 +140,15 @@ None. The runner supplies this instance's bus credentials.
 
 ## Warnings and alerts
 
-| Level | Condition |
+`#eventlog` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
+
+| Where | Condition |
 |---|---|
-| alert | Invalid Configuration or persistent ring state; a storage change failed or has an unknown outcome |
-| warning | A subscription copy is dropped, its filter is invalid or slow, or delivery counters could not be stored |
+| page | Invalid Configuration or persistent ring state at start |
+| journal | A storage change failed or has an unknown outcome |
+| journal | A subscription copy is dropped, its filter is invalid or slow, or delivery counters could not be stored |
 
 - Diagnostics contain fixed codes, never log text, bodies or credentials.
-- They appear on stderr and the runner records them as warnings.
 - Log entries supplied to `write` are the caller's content, not automatic diagnostics.
 
 ## Troubleshooting

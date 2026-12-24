@@ -103,14 +103,14 @@ None. Its bus credential comes from the runner and stays masked in every answer.
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#debug` reports these.
+`#debug` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | A `selftest` step fails (❌) | Read the step's line; the bus function it names is broken |
-| alert | `crash` was called: the runner records the kill | Expected after a deliberate `crash`; otherwise find who called it |
-| warning | `fail` was called: its fixed diagnostic line | Expected after a deliberate `fail` |
-| warning | `doctor` could not ask a helper (`not allowed`, `unavailable`) | Allow debug on that helper if the check matters |
+| answer | A `selftest` step fails (❌) | Read the step's line; the bus function it names is broken |
+| page | `crash` was called: the runner records the kill | Expected after a deliberate `crash`; otherwise find who called it |
+| journal | `fail` was called: its fixed diagnostic line | Expected after a deliberate `fail` |
+| answer | `doctor` could not ask a helper (`not allowed`, `unavailable`) | Allow debug on that helper if the check matters |
 
 ## Troubleshooting
 

@@ -261,18 +261,19 @@ A `chats` entry, keyed by alias or chat id, overrides the global route for that 
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#telegram` reports these.
+`#telegram` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | `TELEGRAM_BOT_TOKEN` is missing, or Telegram rejects it | Store the token in Secret, then reload the runner |
-| alert | Another program receives for this bot (`409`): nothing arrives here | Stop the other receiver or webhook |
-| alert | Configuration is malformed at start, so it does not run | Fix the key the entry names |
-| warning | A receive poll failed and a later one recovered | Nothing; if it repeats, check the network |
-| warning | Telegram has not said who the bot is (`getMe` failing): it serves on, lets the bot's own posts through, and asks again, waiting at most 30 s between asks; a second line says when it is known | Nothing if the second line follows; otherwise check the token and the network |
-| warning | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
-| warning | A button tap went nowhere: its link expired, it matched no button of the post, or the session did not take it | For the last, check that the session exists and allows this agent |
-| warning | A subscription copy was dropped (author refused, target gone) | Restore access or fix the target; the next match stays active |
+| page | `TELEGRAM_BOT_TOKEN` is missing | Store the token in Secret, then reload the runner |
+| journal | Telegram rejects the token: nothing arrives here; `whoami` says it too | Store a valid token in Secret |
+| journal | Another program receives for this bot (`409`): nothing arrives here; `whoami` says it too | Stop the other receiver or webhook |
+| page | Configuration is malformed at start, so it does not run | Fix the key the journal names, then reload the runner |
+| journal | A receive poll failed; the next one runs 5 s later | Nothing; if it repeats, check the network |
+| journal | Telegram has not said who the bot is (`getMe` failing): it serves on, lets the bot's own posts through, and asks again, waiting at most 30 s between asks; a second line says when it is known | Nothing if the second line follows; otherwise check the token and the network |
+| journal | A routed message was refused, or failed after three tries | Check that the session exists and allows this agent |
+| journal | A button tap went nowhere: its link expired, it matched no button of the post, or the session did not take it | For the last, check that the session exists and allows this agent |
+| journal | A subscription copy was dropped (author refused, target gone) | Restore access or fix the target; the next match stays active |
 
 ## Troubleshooting
 

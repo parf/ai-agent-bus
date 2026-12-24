@@ -100,17 +100,17 @@ An alias without `id` is refused at load. Two keys resolving to the same id are 
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#discord` reports these as warnings.
+`#discord` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| When | What to do |
-|---|---|
-| `gateway refused configuration (<code>); reload after fixing it` | Fix the token or the bot's intents in Discord, then reload the agent |
-| `gateway connection unavailable; retrying` | Nothing, unless it repeats; check the host's network |
-| `gateway queue full; <N> events dropped` | Incoming messages arrive faster than it can serve them; the dropped ones are not replayed |
-| `gateway event failed; it is not replayed` | One incoming message was not served; ask the sender to repeat it if it mattered |
-| `subscription <id>: <code>` | One subscription copy was refused or could not be sent; see [subscriptions](subscriptions.md#the-shared-behaviour) |
+| Where | When | What to do |
+|---|---|---|
+| journal | `gateway refused configuration (<code>); reload after fixing it` | Fix the token or the bot's intents in Discord, then reload the agent |
+| journal | `gateway connection unavailable; retrying` | Nothing, unless it repeats; check the host's network |
+| journal | `gateway queue full; <N> events dropped` | Incoming messages arrive faster than it can serve them; the dropped ones are not replayed |
+| journal | `gateway event failed; it is not replayed` | One incoming message was not served; ask the sender to repeat it if it mattered |
+| journal | `subscription <id>: <code>` | One subscription copy was refused or could not be sent; see [subscriptions](subscriptions.md#the-shared-behaviour) |
 
-If at start it cannot load a valid Configuration or `DISCORD_BOT_TOKEN`, or cannot get the bot's identity from Discord, it logs why and exits with code 78: the runner raises an alert and marks it not configured until you fix it and reload.
+If at start it cannot load a valid Configuration or `DISCORD_BOT_TOKEN`, or cannot get the bot's identity from Discord, it exits with code 78. The page shows an alert, the journal says why, and the agent stays not configured until you fix it and reload.
 
 ## Technical details
 

@@ -276,15 +276,15 @@ Many small records at the `#voyage` batch price: put them in one JSONL bigfile, 
 
 ## Warnings and alerts
 
-Besides the [entries every runner agent gets](README.md#warnings-and-alerts), `#rag` reports these.
+`#rag` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
 
-| Level | When | What to do |
+| Where | When | What to do |
 |---|---|---|
-| alert | Its collection is missing or unhealthy, or its vector size, model or indexes do not match Configuration | Create or fix the collection as in [Installing it](#installing-it) |
-| alert | A block (`#qdrant`, `#voyage`, `#ai`) refuses RAG's own grant | Grant RAG on that block |
-| alert | Configuration lacks the block names or the collection | Set them |
-| warning | The collection is optimizing (yellow) | Nothing; it clears by itself |
-| warning | A call's outcome is unknown, or a delete is incomplete | Inspect an unknown outcome before retrying; follow the named continuation for an incomplete delete and check the block's own entries |
+| status | Its collection is missing or unhealthy, or its vector size, model or indexes do not match Configuration | Create or fix the collection as in [Installing it](#installing-it) |
+| status | A block (`#qdrant`, `#voyage`, `#ai`) refuses RAG's own grant | Grant RAG on that block |
+| status | Configuration lacks the block names or the collection | Set them |
+| status | The collection is optimizing (yellow) | Nothing; it clears by itself |
+| journal | A call's outcome is unknown (`unknown`), or a delete is incomplete (`incomplete`); the answer says it too | Inspect an unknown outcome before retrying; follow the named continuation for an incomplete delete and check the block's own entries |
 
 ## Technical details
 
