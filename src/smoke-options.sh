@@ -1,4 +1,33 @@
 # Shared by smoke.sh and its mode-contract check; no work is started here.
+
+# A check sees only these of the caller's variables: no session, credential, proxy or git setting of the caller
+# reaches one. A check that needs another sets it itself; one that no check can set is added here, with its reason.
+# AGENT_BUS_* stays until smoke.sh has checked the caller's hold on the gate lock, then goes too.
+# Called with smoke.sh's own arguments, before anything else.
+smoke_environment() {
+  # Bash hands on a name it cannot hold itself (npm's npm_config_//host/:_authToken, an exported function) and cannot
+  # unset it, so a run that has one starts again without it.
+  if python3 -I -c 'import os, re, sys; sys.exit(all(re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", n) for n in os.environ))'; then
+    exec python3 -I -c 'import os, re, sys
+os.execve(sys.argv[1], sys.argv[1:], {n: v for n, v in os.environ.items() if re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", n)})' \
+      "$BASH" "./$(basename "$0")" "$@"
+  fi
+  # No variable of its own: the caller could have exported one of that name.
+  set -- $(compgen -e)
+  while [ $# -gt 0 ]; do
+    case $1 in
+      PATH|HOME|USER|LOGNAME|SHELL|PWD|TERM|TZ|LANG|LC_*) ;;               # who and where the run is
+      TMPDIR) ;;                                                          # scratch; macOS gives each user their own
+      XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS) ;;                        # podman's run root, the user's systemd
+      XDG_CACHE_HOME|GOCACHE|GOPATH|GOMODCACHE|GOFLAGS|GOMAXPROCS|GOTOOLCHAIN) ;;   # build caches and limits
+      CARGO_HOME|CARGO_TARGET_DIR|CARGO_BUILD_JOBS|RUSTUP_HOME) ;;
+      SMOKE_*|MODE|TARGETS|PORT|AB_RELEASE|BUILD_STARTED|BUILD_FINISHED) ;;   # smoke's own, and what a driver tells its shards
+      AGENT_BUS_*) ;;
+      *) unset "$1" 2>/dev/null || export -n "$1" ;;                       # a readonly one can only be kept from the checks
+    esac
+    shift
+  done
+}
 smoke_options() {
   # A driver stamps only its immediate shard launch. Consume that stamp here:
   # commands started by the shard must obtain their own lock check.

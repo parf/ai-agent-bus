@@ -28,6 +28,7 @@ curl() { command curl --connect-timeout 1 --max-time 5 "$@"; }
 cd "$(dirname "$0")"
 # Modes are parsed separately so their contract is checked without a build.
 source ./smoke-options.sh
+smoke_environment "$@"   # first: the caller's GIT_DIR would mislead the selection already
 smoke_options "$@" || exit $?
 if [ -z "$SHARD" ] && [[ "$MODE" = normal || "$MODE" = slow ]] && [ "${AB_RELEASE:-}" != 1 ]; then
   echo 'smoke: normal and slow runs are for releases only; set AB_RELEASE=1' >&2

@@ -28,6 +28,12 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - Normal retains its regression and security checks; slow-set moves require proving the same production mutant fails a faster normal check.
 - Documentation-only changes run `src/check-links.py` without a version bump or runtime gate. It checks links in changed Markdown and inbound links to moved or deleted paths and removed anchors.
 
+### The environment of a run
+
+- `src/smoke.sh` drops every variable of the caller that is not on the list in `smoke_environment` (`src/smoke-options.sh`), in every set, the release run included. No session, credential, proxy or git setting reaches a check, so a person's run and the gate's see the same.
+- A check that needs a variable sets it itself. One that no check can set goes on that list, with its reason. A check without a variable it needs must fail and name it, not skip.
+- The list does not cover files under `HOME`, or a check started without `smoke.sh`.
+
 ## Selection
 
 - Selection uses the worktree diff against main, including staged and untracked files. A Markdown-only diff runs the link check without selecting any shards. An empty diff runs no checks. Explicit shard or subsystem overrides still select their checks.
