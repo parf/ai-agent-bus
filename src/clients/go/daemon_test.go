@@ -520,7 +520,8 @@ func TestSN1ExpectedNameMatchesOnlyTheRecordTheDaemonResolves(t *testing.T) {
 		t.Setenv("AGENT_BUS_NAME", "")
 		e := dial(name, expected)
 		t.Setenv("AGENT_BUS_NAME", expected)
-		if env := dial(name, ""); (env == nil) != (e == nil) {
+		t.Setenv("AGENT_BUS_TOKEN", tokens[name])
+		if env := dial("", ""); (env == nil) != (e == nil) {
 			t.Errorf("%s as %s: %v by ExpectedName, %v by AGENT_BUS_NAME", name, expected, e, env)
 		}
 		return e

@@ -216,6 +216,7 @@ type Bus struct {
 	client                        *http.Client
 	transport                     *http.Transport
 	base, token, expected, prefix string
+	nameFromEnv                   bool
 	timeout                       time.Duration
 	ctx                           context.Context
 	cancel                        context.CancelFunc
@@ -247,7 +248,8 @@ func Dial(o Options) (*Bus, error) {
 	if o.Token == "" {
 		o.Token = os.Getenv("AGENT_BUS_TOKEN")
 	}
-	if o.ExpectedName == "" {
+	nameFromEnv := o.ExpectedName == ""
+	if nameFromEnv {
 		o.ExpectedName = strings.ToLower(strings.TrimSpace(os.Getenv("AGENT_BUS_NAME")))
 	}
 	if o.TLSFingerprint == "" {
@@ -298,7 +300,7 @@ func Dial(o Options) (*Bus, error) {
 		}}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	b := &Bus{client: &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, transport: t, base: base, token: o.Token, expected: o.ExpectedName, prefix: "call-" + random() + "-", timeout: o.Timeout, ctx: ctx, cancel: cancel, pending: map[string]*pending{}}
+	b := &Bus{client: &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, transport: t, base: base, token: o.Token, expected: o.ExpectedName, nameFromEnv: nameFromEnv, prefix: "call-" + random() + "-", timeout: o.Timeout, ctx: ctx, cancel: cancel, pending: map[string]*pending{}}
 	return b, nil
 }
 func defaultSocket(token bool) string {
@@ -371,6 +373,9 @@ func (b *Bus) ensure(ctx context.Context) error {
 			var same bool
 			if same, e = b.sameRecord(ctx, b.expected, s.You); e == nil && !same {
 				e = &IdentityMismatch{b.expected, s.You}
+				if b.nameFromEnv {
+					e = fmt.Errorf("%w: the expected name is from AGENT_BUS_NAME; to act as %q, give it as ExpectedName", e, s.You)
+				}
 			}
 		}
 		b.mu.Lock()

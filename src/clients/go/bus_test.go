@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -51,6 +52,16 @@ func TestDialDiscoversAccountSocket(t *testing.T) {
 	}
 	if st.You != "test@h" {
 		t.Fatalf("identity %q, want test@h", st.You)
+	}
+	// The socket, not a token, says who calls here; another name is refused all the same.
+	t.Setenv("AGENT_BUS_NAME", "#job@h")
+	job, err := Dial(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mismatch *IdentityMismatch
+	if _, err = job.Status(context.Background()); !errors.As(err, &mismatch) || *mismatch != (IdentityMismatch{"#job@h", "test@h"}) {
+		t.Fatalf("a caller with another name: %v", err)
 	}
 }
 

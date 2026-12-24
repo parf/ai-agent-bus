@@ -85,8 +85,24 @@ func TestTheNameInTheEnvironmentIsExpected(t *testing.T) {
 		t.Setenv("AGENT_BUS_NAME", "#later")
 		writes.Store(0)
 		_, e = b.Send(context.Background(), "#target", "x")
-		b.Close()
 		var mismatch *IdentityMismatch
+		if c.refused != "" {
+			if fromEnv := strings.Contains(fmt.Sprint(e), `from AGENT_BUS_NAME; to act as "#me", give it as ExpectedName`); fromEnv != (c.option == "") {
+				t.Errorf("AGENT_BUS_NAME %q, ExpectedName %q: %v", c.env, c.option, e)
+			}
+			// One refusal does not let the next operation through, whichever it is.
+			r := b.Record("#target")
+			for what, ask := range map[string]func() error{
+				"send":   func() error { _, e := b.Send(context.Background(), "#target", "x"); return e },
+				"secret": func() error { _, e := r.Secret(context.Background()); return e },
+				"file":   func() error { _, e := r.Bigfile.Get(context.Background(), "f", io.Discard); return e },
+			} {
+				if again := ask(); !errors.As(again, &mismatch) || writes.Load() != 0 {
+					t.Errorf("%s after a refusal: %v, %d requests", what, again, writes.Load())
+				}
+			}
+		}
+		b.Close()
 		if c.refused == "" {
 			if e != nil || writes.Load() != 1 {
 				t.Errorf("AGENT_BUS_NAME %q, ExpectedName %q: %v, %d writes", c.env, c.option, e, writes.Load())
