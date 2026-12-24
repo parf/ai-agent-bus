@@ -285,6 +285,7 @@ m('absent-though-there', 'talk.ts', '.filter(([token]) => !receiver.knows(token)
 m('post-answers-bare', 'talk.ts', 'token: `#${place.token}`, message_id', 'token: place.token, message_id', X, ONEWAY)
 m('read-answers-bare', 'talk.ts', 'token: `#${place.token}`, count', 'token: place.token, count', X, ONEWAY)
 m('channels-answers-bare', 'talk.ts', '({ token: `#${r.token}`, name', '({ token: r.token, name', X, ONEWAY)
+m('forwarded-tag-bare', 'talk.ts', '  tag: token => `#${token}`,\n', '', X, 'a subscription forwards matching')
 m('forwarded-bare', 'talk.ts', 'chat: `#${room.token}`, ...(room.title', 'chat: room.token, ...(room.title', X, 'a subscription forwards matching')
 m('refused-bare', 'talk.ts', '({ ...s, chat: `#${s.chat}` })', '({ ...s })', X, 'a stranger is told so')
 m('notice-bare', 'routing.ts', 'conversation #${r.chat}, message', 'conversation ${r.chat}, message', R, 'a user who is not listed')
@@ -310,6 +311,8 @@ m('answers-not-waited-for', 'talk.ts', 'onReply: message => recorded(router.answ
 # --- which kinds of events a subscription carries (../shared/subscription-port.ts)
 TAKES, FORM, REFUSED, DAMAGED = 'takes the kinds it names', 'one choice of kinds', 'an unknown kind', 'stored kinds are damaged'
 BY_NAME, LIST = 'offers no kinds refuses them by name', 'the list names the kinds'
+m('tag-as-written-lost', PORT, 'this.options.tag?.(channel) ?? channel', 'channel', S, "a copy's tag")
+m('tag-of-every-agent', PORT, 'this.options.tag?.(channel) ?? channel', '`#${channel}`', S, "a copy's tag")
 m('kinds-unchecked', PORT, 'if (!(Array.isArray(selector.kinds) ? selector.kinds : ["messages"]).includes(event.kind)) return false;', '', S, TAKES)
 m('kinds-none-is-all', PORT, 'selector.kinds : ["messages"]', 'selector.kinds : KINDS as readonly unknown[]', S, TAKES)
 m('kinds-of-delivery-lost', PORT, 'kind: facts.kind ?? "messages"', 'kind: "messages"', S, TAKES)

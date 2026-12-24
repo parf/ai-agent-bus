@@ -342,6 +342,15 @@ test("a subscription takes the kinds it names, and messages alone when it names 
   subs.close();
 });
 
+test("a copy's tag is the channel's id, unless the agent writes it in its own way", async () => {
+  for (const [tag, written] of [[undefined, "C1"], [(id: string) => `#${id}`, "#C1"]] as const) {
+    const f = fixture({ "json:sub.000000000001": row() }), subs = new ChatSubscriptions(f.port, { resolve: async c => c, warning: () => {}, tag });
+    await subs.deliver("C1", "U1", "x", "x", "chat");
+    expect(f.sent.map(s => [s.options.topic, s.options.tag])).toEqual([["chat", written]]);
+    subs.close();
+  }
+});
+
 test("one choice of kinds is stored in one form, and messages alone as no choice", async () => {
   const { subs, add, values } = chat({ kinds: KINDS });
   for (const [given, stored] of [

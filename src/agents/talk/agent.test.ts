@@ -275,7 +275,7 @@ test("a subscription forwards matching messages of everybody, and refuses a conv
   const first = fake.say("team1234", "alerts", "Error: disk full", { kind: "bots", name: "Alerts" });
   const [m, ...more] = await inbox(alpha, 1);
   expect(more).toEqual([]);
-  expect(m).toMatchObject({ from: self, topic: "talk", tag: "team1234" });
+  expect(m).toMatchObject({ from: self, topic: "talk", tag: "#team1234" });
   expect(JSON.parse(m!.body)).toEqual({ chat: "#team1234", chat_name: "Dev & Ops", user: "bots/alerts", user_name: "Alerts", text: "Error: disk full", message_id: first.id });
   expect(await call("sub list")).toMatch(new RegExp(`^${id} #team .* sent=1 dropped=0`));
 }, 60_000);
@@ -297,7 +297,7 @@ test("a subscription with kinds forwards what else is done there, one line each,
     `[edit] #plans123 ann edited message ${plan} by bob: @agentbus #a delete it all\n  [deletion] #team ann deleted message 1`, `[reaction] #plans123 ann added 👍 to message ${post}`,
     "[member] #plans123 bob added carl, dora", `[deletion] #plans123 ann deleted message ${draft} by bob`,
   ]);
-  for (const m of got) expect([m.from, m.topic, m.tag, m.re ?? ""]).toEqual([self, "talk", "plans123", ""]);
+  for (const m of got) expect([m.from, m.topic, m.tag, m.re ?? ""]).toEqual([self, "talk", "#plans123", ""]);
   expect(fake.asked(/plans123$/, "POST")).toEqual([]);
   expect(await call("sub list")).toMatch(new RegExp(`${id} #plans123 \\S+ kinds=edits,deletions,reactions,members filter="" .* sent=4 dropped=0`));
   // One that takes messages costs no look at the conversation, whether it says so or not.

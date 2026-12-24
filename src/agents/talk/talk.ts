@@ -100,6 +100,7 @@ const store = async (key: string, value: string): Promise<void> => { await kv().
 
 const subscriptions = new ChatSubscriptions(new ChatPort(bus, name), {
   selectors: { kinds: KINDS },
+  tag: token => `#${token}`,
   resolve: async channel => { const place = resolvePlace(channel, lastConfig ?? await configuration()); return place.ok ? place.token : undefined; },
   warning: (code, id) => log(`warning: subscription ${id ?? "store"}: ${code}`),
 });

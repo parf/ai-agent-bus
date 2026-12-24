@@ -123,6 +123,8 @@ export class ChatPort implements Port {
 export type ChatOptions = {
   resolve: (channel: string) => Promise<string | undefined>;
   warning: (code: WarningCode, id?: string) => void;
+  /** How the tag of a copy names its channel; by the id when absent. */
+  tag?: (channel: string) => string;
   /** The audience selectors this agent supplies facts for, and the kinds it
    *  delivers; absent means no such selector. */
   selectors?: SelectorCaps;
@@ -222,7 +224,7 @@ export class ChatSubscriptions {
       const needParents = !!facts.parents && rows.some(r => "selector" in r && channels.includes(String(r.selector.channel)) &&
         Array.isArray((r.selector as Record<string, unknown>).thread_reply) && ((r.selector as Record<string, unknown>).thread_reply as unknown[]).length > 0);
       const parent_authors = needParents ? (await facts.parents!()) ?? [] : [];
-      return this.engine.deliver({ channels, author, kind: facts.kind ?? "messages", mentioned: facts.mentioned ?? [], parent_authors }, text, body, { topic, tag: channel, deadline: this.port.deadline });
+      return this.engine.deliver({ channels, author, kind: facts.kind ?? "messages", mentioned: facts.mentioned ?? [], parent_authors }, text, body, { topic, tag: this.options.tag?.(channel) ?? channel, deadline: this.port.deadline });
     });
   }
   close() { this.engine.close(); }
