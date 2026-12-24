@@ -173,7 +173,7 @@ public final class Server implements AutoCloseable {
         try {
             if (!reply) bus.ack(m);
         } catch (RuntimeException e) {
-            Bus.LOG.log(WARNING, "agent-bus serve: could not ack " + m.id() + ": " + e.getClass().getSimpleName());
+            undelivered("ack", m, e); // the message is already taken, so its handler runs all the same
         }
         Context ctx = new Context(m);
         running.add(ctx);
@@ -197,6 +197,33 @@ public final class Server implements AutoCloseable {
         return true;
     }
 
+    /** Logs one of the server's own responses that did not get through. */
+    private void undelivered(String what, Message m, RuntimeException e) {
+        String why = e.getClass().getSimpleName();
+        if (e instanceof BusException.Forbidden refused && "acl".equals(refused.kind())) {
+            String me;
+            try { me = bus.name(); } catch (RuntimeException unknown) { me = "this service"; }
+            why = "refused; to allow it, add " + me + " to the Allow of " + m.route().name();
+        }
+        // Names and the type only: a message may carry the request or a private value.
+        Bus.LOG.log(WARNING, "agent-bus serve: could not send the " + what + " for " + m.id() + ": " + why);
+    }
+
+    private void respond(Message m, Response r) {
+        String what = r instanceof Response.Reply ? "answer" : "done";
+        try {
+            switch (r) {
+                case Response.Reply rep -> bus.reply(m, rep.body());
+                case Response.Done d -> bus.done(m);
+                case Response.None n -> { }
+                case null -> bus.done(m);
+            }
+        } catch (RuntimeException e) {
+            if (o.onError().isPresent()) throw e;
+            undelivered(what, m, e);
+        }
+    }
+
     private void handle(Message m, Context ctx, boolean reply) {
         HANDLING.set(this);
         try {
@@ -204,13 +231,7 @@ public final class Server implements AutoCloseable {
                 // Already an answer: preserve the drop path's lack of ack/reply/done.
                 o.onReply().orElseThrow().accept(m);
             } else {
-                Response r = handler.handle(m, ctx);
-                switch (r) {
-                    case Response.Reply rep -> bus.reply(m, rep.body());
-                    case Response.Done d -> bus.done(m);
-                    case Response.None n -> { }
-                    case null -> bus.done(m);
-                }
+                respond(m, handler.handle(m, ctx));
             }
         } catch (Throwable e) {
             if (o.onError().isPresent()) o.onError().get().accept(m, e);

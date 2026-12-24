@@ -90,9 +90,9 @@ public final class Options {
         /** Unmatched re answers only; late answers to this Bus's calls are excluded. No automatic ack or completion. */
         public Serve onReply(java.util.function.Consumer<Message> f) { return new Serve(workers, topic, drain, share, poll, onError, Optional.of(f)); }
         /**
-         * Where a handler's failure goes. By default only the message id and the
-         * exception's type are logged: its message may carry the request or a
-         * private value.
+         * Where a handler's failure goes, and that of an answer or done that did not get through. A failed ack
+         * is no failure of the request: it is always logged, also with onError set. By default only the message id and
+         * the exception's type are logged: its message may carry the request or a private value.
          */
         public Serve onError(java.util.function.BiConsumer<Message, Throwable> f) { return new Serve(workers, topic, drain, share, poll, Optional.of(f), onReply); }
     }

@@ -999,6 +999,73 @@ public final class BusTest {
             }
         });
 
+        section("responses that do not get through", () -> {
+            java.util.logging.Logger jul = java.util.logging.Logger.getLogger("agentbus");
+            List<String> lines = Collections.synchronizedList(new ArrayList<>());
+            java.util.logging.Handler h = new java.util.logging.Handler() {
+                @Override public void publish(java.util.logging.LogRecord r) { lines.add(r.getMessage()); }
+                @Override public void flush() { }
+                @Override public void close() { }
+            };
+            jul.addHandler(h);
+            try {
+                me.register(Map.of("kind", "agent", "name", "#j-quiet@localhost", "allow", List.of(OWNER)));
+                Bus svc = client("#j-svc@localhost"), quiet = client("#j-quiet@localhost"), next = client("#j-caller@localhost");
+                // The answer goes to the reply-to when there is one: that agent's Allow counts.
+                for (String kind : List.of("answer", "done", "answer at the reply-to")) {
+                    String what = kind.split(" ")[0];
+                    lines.clear();
+                    List<String> ran = Collections.synchronizedList(new ArrayList<>());
+                    String id = kind.equals(what) ? quiet.send("#j-svc@localhost", "quiet")
+                            : next.send("#j-svc@localhost", "quiet", Send.topic("t").replyTo(new ReplyTo("#j-quiet@localhost", Optional.empty(), Optional.empty())));
+                    Outcome o;
+                    try (Server s = svc.serve((m, ctx) -> { ran.add(m.body()); return what.equals("done") ? Response.done() : Response.reply("text"); },
+                            Serve.workers(1).poll(ms(300)))) {
+                        o = next.call("#j-svc@localhost", "next", Call.within(Duration.ofSeconds(5)));
+                    }
+                    check("a refused ack and " + kind + ": the handler runs once, and the next request too", ran.equals(List.of("quiet", "next")), ran);
+                    check("and the next sender hears it", what.equals("done") ? o instanceof Outcome.Done : o instanceof Outcome.Answer, o);
+                    String line = "agent-bus serve: could not send the %s for " + id + ": refused; to allow it, add #j-svc@localhost to the Allow of #j-quiet@localhost";
+                    check("the log says so once for each, and what to change", lines.equals(List.of(line.formatted("ack"), line.formatted(what))), lines);
+                    awaitReaderRelease("#j-svc@localhost");
+                }
+                for (String what : List.of("answer", "done")) {
+                    lines.clear();
+                    List<String> told = Collections.synchronizedList(new ArrayList<>());
+                    String id = quiet.send("#j-svc@localhost", "quiet");
+                    try (Server s = svc.serve((m, ctx) -> what.equals("done") ? Response.done() : Response.reply("text"),
+                            Serve.workers(1).poll(ms(300)).onError((m, e) -> told.add(m.id() + " " + e.getClass().getSimpleName())))) {
+                        next.call("#j-svc@localhost", "next", Call.within(Duration.ofSeconds(5)));
+                    }
+                    check("onError hears of a refused " + what + ", once", told.equals(List.of(id + " Forbidden")), told);
+                    check("and the log only of the ack", lines.equals(List.of("agent-bus serve: could not send the ack for " + id
+                            + ": refused; to allow it, add #j-svc@localhost to the Allow of #j-quiet@localhost")), lines);
+                    awaitReaderRelease("#j-svc@localhost");
+                }
+                for (int status : new int[] {-1, 503, 403, 200}) {
+                    lines.clear();
+                    List<String> ran = Collections.synchronizedList(new ArrayList<>());
+                    AtomicInteger reads = new AtomicInteger(), writes = new AtomicInteger();
+                    // The ack that ends in 200 comes after the deadline, which no longer matters: the message is taken.
+                    String work = "{\"message_id\":\"m1\",\"from\":\"#a@x\",\"to\":\"me@x\",\"body\":\"work\",\"deadline\":\"" + java.time.Instant.now().plusMillis(400) + "\"}";
+                    try (Fake f = Fake.tcp((l, i) -> l.startsWith("GET /consume")
+                            ? reads.getAndIncrement() == 0 ? new Answer(0, 200, work) : new Answer(50, 204, "")
+                            : writes.getAndIncrement() == 0 ? new Answer(status == 200 ? 500 : 0, status, "{\"message_id\":\"r1\",\"error\":\"private words\",\"kind\":\"other\"}")
+                            : new Answer(0, 200, "{\"message_id\":\"r2\"}"));
+                         Server s = Bus.connect(Connect.of(f.url(), "made-up")).serve((m, ctx) -> { ran.add(m.body()); return Response.reply("ok"); },
+                            Serve.workers(1).poll(ms(100)))) {
+                        eventually(writes::get, n -> n >= 2, 3000);
+                    }
+                    check("an ack that ends in " + status + ": the handler runs once and answers", ran.equals(List.of("work")) && writes.get() == 2, ran + " " + writes);
+                    String type = status == -1 ? "UncertainOutcomeException" : status == 403 ? "Forbidden" : "RefusalException";
+                    check("the log names the ack and the type, nothing else",
+                            lines.equals(status == 200 ? List.of() : List.of("agent-bus serve: could not send the ack for m1: " + type)), lines);
+                }
+            } finally {
+                jul.removeHandler(h);
+            }
+        });
+
         section("failures surface", () -> {
             Bus bob = client("bob@localhost");
             long t0 = System.currentTimeMillis();
