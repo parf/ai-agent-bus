@@ -166,9 +166,10 @@ test("a login that ends in use is tried once more after a minute; a hiccup of th
   expect(await ends(talk.call(login, post))).toBe(429);
   fake.accounts.get("agentbus")!.password = password;
   await works();
-  // Accepted again, so the next refusal is a first one.
+  // Accepted again, so the next refusal is a first one, with a minute of its own.
   fake.accounts.get("agentbus")!.password = "changed";
   expect(await asks(1)).toBe(false);
+  minutes = 1.9; expect(await asks(0)).toBe(false);
   minutes = 2.2; expect(await asks(1)).toBe(true);
   fake.accounts.get("agentbus")!.password = password;
   for (minutes of [3.3, 60, 1500, 100_000]) expect(await asks(0)).toBe(true);
@@ -239,6 +240,92 @@ test("the refusal that is stored is of the login tried last, whatever an older o
   expect((await refusal(talk.call(wrong, post))).last).toBe(true);
   held[1]!(); expect((await again).status).toBe(200);
   expect(talk.refusal).toMatchObject({ secret_sha: wrong.secret_sha, last: true });
+});
+
+// A server on Nextcloud 31 or older holds back what it says to a login, for 25 seconds at most, once others at the
+// same address were refused. Here a second is 10 ms.
+const slow = { answerMs: 150, delayMs: 250 }, holds = (status: number, data: unknown = null) => async () => { await Bun.sleep(slow.delayMs); return ocs(status, data); };
+const until = async (what: string, good: () => boolean) => { for (const end = now() + 5000; now() < end; await Bun.sleep(5)) if (good()) return; throw Error(`not in time: ${what}`); };
+
+test("a refusal that comes later than an answer is waited for is heard all the same, and nobody waits longer for it", async () => {
+  start();
+  const talk = new Talk(undefined, undefined, slow), wrong = changed(login, "wrong");
+  fake.rules = [{ path: /user$/, answer: holds(401, []) }];
+  for (const [minute, last] of [[0, false], [1.1, true]] as const) {
+    minutes = minute; fake.requests.length = 0;
+    const from = now(), none = await Promise.all([post, me, post].map(r => thrown(talk.call(wrong, r))));
+    expect(now() - from).toBeLessThan(slow.delayMs);
+    for (const e of none) { expect(e).toBeInstanceOf(NoAnswer); expect([e.message, e.reached]).toEqual(["the server did not answer", false]); }
+    // Who comes while the login is still being asked about hears what the server says to it.
+    expect((await refusal(talk.call(wrong, post))).last).toBe(last);
+    expect(paths()).toEqual([`GET ${mePath}`]);
+    expect(talk.refusal).toMatchObject({ last });
+  }
+  // The right one is accepted as late.
+  fake.rules = [{ path: /user$/, answer: holds(200, { id: "agentbus" }) }];
+  expect(await ends(talk.call(login, post))).toBe("NoAnswer");
+  expect(await ends(talk.call(login, post))).toBe(201);
+  // A silent server is given up in the end, and that is no refusal.
+  const silent = changed(login);
+  fake.rules = [{ path: /user$/, answer: () => new Promise(() => {}) }]; fake.requests.length = 0;
+  const from = now();
+  while (fake.requests.length < 2) expect(await ends(talk.call(silent, post))).toBe("NoAnswer");
+  expect(now() - from).toBeGreaterThanOrEqual(slow.answerMs + slow.delayMs - 5);
+  expect(talk.refusal).toBeUndefined();
+});
+
+test("a login that worked is asked about again after a request that got no answer, and then its refusal is heard", async () => {
+  start();
+  const talk = new Talk(undefined, undefined, slow), list = { method: "GET", path: "/ocs/v2.php/apps/spreed/api/v4/room" } as const;
+  expect(await ends(talk.call(login, post))).toBe(201);
+  fake.requests.length = 0;
+  // Revoked: two requests under way, of which one is long enough to hear it.
+  fake.rules = [{ path: /./, answer: holds(401, []) }];
+  const poll = refusal(talk.call(login, { ...list, waitS: 0.3 })), cut = await thrown(talk.call(login, post));
+  expect(cut).toBeInstanceOf(NoAnswer); expect(cut.reached).toBe(true);
+  expect(talk.refusal).toBeUndefined();
+  const next = thrown(talk.call(login, post));
+  expect((await poll).last).toBe(false);
+  await next;
+  await until("the login check", () => fake.requests.length === 3 && talk.refusal !== undefined);
+  expect(paths()).toEqual([`GET ${list.path}`, `POST ${post.path}`, `GET ${mePath}`]);
+  await Bun.sleep(slow.delayMs);
+  for (let i = 0; i < 3; i++) expect((await refusal(talk.call(login, post))).last).toBe(false);
+  expect(fake.requests.length).toBe(3);
+  minutes = 1.1;
+  await thrown(talk.call(login, post));
+  expect((await refusal(talk.call(login, post))).last).toBe(true);
+  expect(fake.requests.length).toBe(4);
+  // On a server that only had a hiccup, one request asks, and the others go on.
+  const well = new Talk(undefined, undefined, slow), fine = changed(login);
+  fake.rules = []; expect(await ends(well.call(fine, post))).toBe(201);
+  fake.rules = [{ path: /chat/, times: 1, answer: () => new Promise(() => {}) }];
+  expect(await ends(well.call(fine, post))).toBe("NoAnswer");
+  fake.requests.length = 0;
+  expect(await Promise.all([post, post, list].map(r => ends(well.call(fine, r))))).toEqual([201, 201, 200]);
+  expect(paths().sort()).toEqual([`GET ${list.path}`, `GET ${mePath}`, `POST ${post.path}`, `POST ${post.path}`]);
+});
+
+test("the login has 40 seconds for its answer, every other request 15 and as long as the server may hold it", async () => {
+  start();
+  const talk = new Talk(), timeout = AbortSignal.timeout, given: number[] = [];
+  AbortSignal.timeout = ms => { given.push(ms); return timeout.call(AbortSignal, ms); };
+  try { for (const r of [post, me, { ...me, path: chatPath("team1234"), waitS: 30, params: { lookIntoFuture: 0 } }]) expect(await ends(talk.call(login, r))).toBeLessThan(300); }
+  finally { AbortSignal.timeout = timeout; }
+  expect(given).toEqual([40_000, 15_000, 15_000, 45_000]);
+});
+
+test("a 429 to the login is said at once when its pause is longer than those who wait would stay", async () => {
+  start();
+  const talk = new Talk();
+  fake.rules = [{ path: /user$/, times: 1, answer: () => ocs(429, null, { "Retry-After": "20" }) }];
+  const from = now();
+  expect(await ends(talk.call(login, post))).toBe(429);
+  expect(now() - from).toBeLessThan(1000);
+  expect(paths()).toEqual([`GET ${mePath}`]);
+  fake.rules = [{ path: /user$/, times: 1, answer: () => ocs(429, null, { "Retry-After": "1" }) }];
+  expect(await ends(talk.call(login, post))).toBe(201);
+  expect(talk.refusal).toBeUndefined();
 });
 
 test("no answer is told apart from a refusal, with whether the request may have arrived", async () => {

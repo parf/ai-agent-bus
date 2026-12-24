@@ -28,6 +28,7 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 - The server shows a post to people before it answers the agent, so a Reply waits for the posts under way before it is routed.
 - Messages the server hides count in a page and are not in it: only a 304 says that nothing more is there.
 - A Secret gets at most two refused logins on one server, however many callers and restarts there are: one request alone tries it, and once more after a minute. A login that ends in use can add those already under way. What the server said belongs to the login's object, so `login()` returns the same one until the Secret's SHA-256 or the server changes.
+- A refusal that nobody hears would be repeated without end. So the login check waits 40 seconds, longer than Nextcloud holds back an answer, and a request that got none is followed by that check. Only a 401 stops the agent: silence and errors never do.
 - A conversation is `#` and its token in everything a person or a session writes or reads. Only inside the agent the token is bare.
 - A stranger's notice is limited per conversation, never per person: a guest has a new id on every visit.
 - The login, an address and a stack are in no answer and no log line. The login goes to `server` alone; a redirect is an answer.

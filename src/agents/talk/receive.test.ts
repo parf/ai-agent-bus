@@ -6,7 +6,7 @@ import { tell } from "./events.ts";
 import type { TalkMessage } from "./message.ts";
 import { pageEntry, Receiver, storedAtMost, undoneAtMost, windowS, type Room, type Timing } from "./receive.ts";
 import { TalkRouter } from "./routing.ts";
-import { mePath, Talk, whyNot, type Login } from "./talkapi.ts";
+import { mePath, Talk, whyNot, type Login, type LoginTiming } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
 setDefaultTimeout(30_000);
 
@@ -43,8 +43,8 @@ class Run {
   readonly stop = new AbortController();
   readonly receiver: Receiver;
   private done?: Promise<void>;
-  constructor(readonly fake: FakeTalk, public login: Login, public kept?: string, { againMs, keepAtMost, ...timing }: Partial<Timing & { againMs: number; keepAtMost: number }> = {}) {
-    const talk = new Talk(this.stop.signal, () => this.receiver.save(), againMs);
+  constructor(readonly fake: FakeTalk, public login: Login, public kept?: string, { againMs = 60_000, answerMs = 15_000, delayMs = 25_000, keepAtMost, ...timing }: Partial<Timing & LoginTiming & { keepAtMost: number }> = {}) {
+    const talk = new Talk(this.stop.signal, () => this.receiver.save(), { againMs, answerMs, delayMs });
     this.receiver = new Receiver({
       me: async () => {
         if (this.unknown) throw Error(this.unknown);
@@ -517,6 +517,53 @@ test("a login that never worked is stored without positions, and that is no faul
   fake.rules = [];
   const last = await agent("{}").start();
   expect([last.lines, last.entries]).toEqual([[], []]);
+});
+
+test("a login that is revoked on a server that answers late is refused twice besides what was under way, and then never asked for", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  const r = agent(undefined, { againMs: 600, answerMs: 150, delayMs: 250, pollS: 1 }); r.need.add("team1234");
+  await r.start();
+  await until("the poll", () => fake.held === 1);
+  fake.requests.length = 0;
+  fake.rules = [{ path: /./, answer: async () => { await Bun.sleep(250); return ocs(401, []); } }];
+  await until("the alert", () => r.entries.length > 0);
+  const refused = fake.requests.length;
+  expect(refused).toBeGreaterThanOrEqual(3); expect(refused).toBeLessThanOrEqual(4);
+  await Bun.sleep(1200);
+  expect(fake.requests.length).toBe(refused);
+});
+
+test("a server that is away for a while is found again without a restart, and its silence is no refusal", async () => {
+  begin();
+  fake.room("team1234", ["agentbus", "ann"]);
+  // It is reached through a port that can be closed.
+  const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => {} } }), port = free.port;
+  free.stop(true);
+  const open = () => Bun.serve({ hostname: "127.0.0.1", port, fetch: async q => { const at = new URL(q.url); return fetch(`${fake.url}${at.pathname}${at.search}`, { method: q.method, headers: q.headers }); } });
+  const away: [string, (() => Response | Promise<Response>) | "closed", RegExp][] = [
+    ["maintenance", () => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }), /maintenance mode/], ["a failing server", () => ocs(502, null), /the server failed \(502\)/],
+    ["silence", () => new Promise<Response>(() => {}), /the server did not answer/], ["too many requests", () => ocs(429, null), /limits requests now/], ["a closed port", "closed", /the server did not answer \(/],
+  ];
+  for (const [what, answer, says] of away) for (const already of [false, true]) {
+    let gate = already || answer !== "closed" ? open() : undefined;
+    me = { ...changed(me), server: `http://127.0.0.1:${port}` };
+    const r = agent(undefined, { againMs: 100, answerMs: 100, delayMs: 60, limitedMs: 150 }), trouble = async () => { if (answer === "closed") { await gate?.stop(true); gate = undefined; } else fake.rules = [{ path: /./, answer }]; };
+    if (!already) await trouble();
+    const running = r.start();
+    if (already) { await running; await trouble(); }
+    await until(`${what}: the trouble`, () => r.receiver.trouble() !== "");
+    await Bun.sleep(400);
+    expect([what, r.receiver.trouble()]).toEqual([what, expect.stringMatching(says)]);
+    fake.rules = []; gate ??= open();
+    await running;
+    await until(`${what}: receiving goes on`, () => r.receiver.status() === "ok");
+    fake.say("team1234", "ann", what);
+    await until(`${what}: a message`, () => r.texts().at(-1) === what);
+    expect([what, r.entries, r.lines.at(-1)]).toEqual([what, [], "receiving goes on"]);
+    expect("refused" in JSON.parse(await r.end())).toBe(false);
+    await gate.stop(true);
+  }
 });
 
 test("a login that ends while conversations are watched is asked for twice in all", async () => {

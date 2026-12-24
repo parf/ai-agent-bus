@@ -52,8 +52,8 @@ export class Stopped extends Error {
 
 /** The name an administrator finds in the server's logs, with the version of the bus the agent was built with. */
 const userAgent = `agent-bus-talk/${VERSION}`;
-const attemptMs = 15_000;
-const longestRetryAfterS = 30;
+// answer: for so long an answer is waited for. pause: for so long at most after a 429, before the second try.
+const usual = { answerMs: 15_000, pauseMs: 30_000 };
 // Failures before anything was sent: no connection, no such host, or a certificate not trusted here.
 const neverSent = /^(ConnectionRefused|FailedToOpenSocket|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH)$|CERT|SIGNATURE|TLS/;
 
@@ -63,13 +63,13 @@ function payload(text: string): any {
 }
 const digits = (v: string | null): string | undefined => (v !== null && /^\d{1,19}$/.test(v) ? v : undefined);
 
-async function attempt(login: Login, r: Request, deadline: number, signal?: AbortSignal): Promise<Answer> {
+async function attempt(login: Login, r: Request, deadline: number, signal: AbortSignal | undefined, answerMs: number): Promise<Answer> {
   if (signal?.aborted) throw new Stopped();
   const left = deadline - Date.now();
   if (left <= 0) throw new DeadlinePassed();
   assertTestLoopback(login.server);
   const params = new URLSearchParams(Object.entries(r.params ?? {}).map(([k, v]) => [k, String(v)]));
-  const limit = AbortSignal.timeout(Math.min(left, attemptMs + (r.waitS ?? 0) * 1000));
+  const limit = AbortSignal.timeout(Math.min(left, answerMs + (r.waitS ?? 0) * 1000));
   try {
     const response = await fetch(`${login.server}${r.path}${r.method === "GET" && params.size ? `?${params}` : ""}`, {
       method: r.method,
@@ -98,14 +98,14 @@ async function attempt(login: Login, r: Request, deadline: number, signal?: Abor
 }
 
 /** One call under the policy above. HTTP refusals are answers; only a missing answer throws. */
-export async function talkCall(login: Login, r: Request, deadline = Date.now() + 60_000, signal?: AbortSignal): Promise<Answer> {
-  const first = await attempt(login, r, deadline, signal);
-  if (first.status === 429 && first.retryAfter !== undefined && first.retryAfter <= longestRetryAfterS && Date.now() + first.retryAfter * 1000 < deadline) {
-    try { await sleep(first.retryAfter * 1000, undefined, { signal }); } catch { throw new Stopped(); }
-    return attempt(login, r, deadline, signal);
+export async function talkCall(login: Login, r: Request, deadline = Date.now() + 60_000, signal?: AbortSignal, { answerMs, pauseMs } = usual): Promise<Answer> {
+  const ask = () => attempt(login, r, deadline, signal, answerMs), first = await ask(), after = (first.retryAfter ?? Infinity) * 1000;
+  if (first.status === 429 && after <= pauseMs && Date.now() + after < deadline) {
+    try { await sleep(after, undefined, { signal }); } catch { throw new Stopped(); }
+    return ask();
   }
   if (first.status >= 500 && !first.maintenance && r.method === "GET") {
-    try { return await attempt(login, r, deadline, signal); } catch (e) { if (e instanceof Stopped) throw e; return first; }
+    try { return await ask(); } catch (e) { if (e instanceof Stopped) throw e; return first; }
   }
   return first;
 }
@@ -115,7 +115,17 @@ export const signedIn = (a: Answer): boolean => a.status === 200 && typeof a.dat
 
 type Same = { server: string; secret_sha: string };
 export const sameLogin = (a: Same, b: Same): boolean => a.server === b.server && a.secret_sha === b.secret_sha;
-const secondTryMs = 60_000;
+/** What comes of `work`, or that no answer came in time; `work` goes on then. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let late: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([work, new Promise<never>((_, fail) => { late = setTimeout(() => fail(new NoAnswer("", false)), ms); })]); }
+  finally { clearTimeout(late); }
+}
+
+// again: between the two tries of a refused login. delay: for so long at most Nextcloud up to 31 holds back what it
+// says to a login after refusals from the same address, and whoever does not hear that it is refused tries on.
+export type LoginTiming = { againMs: number; answerMs: number; delayMs: number };
+const usualLogin: LoginTiming = { againMs: 60_000, answerMs: usual.answerMs, delayMs: 25_000 };
 /** The calls of one agent. Nextcloud counts every refused login against the whole address, and with it against
  *  everybody else behind that address. So one request alone tries a new login, for everybody who waits. A
  *  refused one is tried once more after a minute and then never again, over a restart as well (`refusal`); only
@@ -127,37 +137,45 @@ export class Talk {
   private readonly refused = new WeakMap<Login, LoginRefused>();
   private readonly trying = new WeakMap<Login, Promise<Answer>>();
   private tried?: Login;
+  private readonly timing: LoginTiming;
   /** `changed` is called when there is another `refusal` to store, or none any more. */
-  constructor(private readonly stop?: AbortSignal, private readonly changed: () => void = () => {}, private readonly againMs = secondTryMs) {}
+  constructor(private readonly stop?: AbortSignal, private readonly changed: () => void = () => {}, timing: Partial<LoginTiming> = {}) { this.timing = { ...usualLogin, ...timing }; }
 
   async call(login: Login, r: Request, deadline?: number, signal?: AbortSignal): Promise<Answer> {
     if (!this.accepted.has(login)) {
       let trying = this.trying.get(login);
       if (!trying) this.trying.set(login, trying = this.try(login).finally(() => this.trying.delete(login)));
-      const a = await trying;
+      const a = await within(trying, this.timing.answerMs);
       // A server that fails now would fail this request as well, so it is not sent.
       if (r.path === mePath || !signedIn(a)) return a;
     }
-    const a = await talkCall(login, r, deadline, signal);
+    let a: Answer;
+    try { a = await talkCall(login, r, deadline, signal, { ...usual, answerMs: this.timing.answerMs }); }
+    catch (e) {
+      // It can be a refusal that comes later than an answer is waited for, so the login is asked about again.
+      if (e instanceof NoAnswer) this.accepted.delete(login);
+      throw e;
+    }
     if (a.status !== 401) return a;
     // Several requests can be under way when the login ends; the first refusal begins the minute.
-    if (this.accepted.delete(login)) throw this.refuse(login, false);
-    throw this.refused.get(login)!;
+    this.accepted.delete(login);
+    throw this.refused.get(login) ?? this.refuse(login, false);
   }
 
   private async try(login: Login): Promise<Answer> {
-    const { againMs } = this;
+    const { againMs, answerMs, delayMs } = this.timing;
     if (!this.refused.has(login) && this.refusal && sameLogin(this.refusal, login)) this.refused.set(login, new LoginRefused(this.refusal.at, this.refusal.last));
     const before = this.refused.get(login);
     // The clock can have been set back since a stored refusal.
     if (before && (before.last || Math.abs(Date.now() - before.at) < againMs)) throw before;
     this.tried = login;
     let a: Answer;
-    try { a = await talkCall(login, { method: "GET", path: mePath }, Date.now() + 30_000, this.stop); }
+    // It may be asked twice, and after a 429 only when those who wait are still there then.
+    try { a = await talkCall(login, { method: "GET", path: mePath, waitS: delayMs / 1000 }, Date.now() + 2 * answerMs + delayMs, this.stop, { answerMs, pauseMs: answerMs / 2 }); }
     // What those who wait wanted to send was not sent.
     catch (e) { throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e; }
     if (a.status === 401) throw this.refuse(login, before !== undefined);
-    if (signedIn(a)) { this.accepted.add(login); this.stands(login); }
+    if (signedIn(a)) { this.accepted.add(login); this.refused.delete(login); this.stands(login); }
     return a;
   }
 
