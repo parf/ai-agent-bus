@@ -40,13 +40,19 @@ type RunnerRequest =
   | { action: "jobs" }
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
-type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean; start_again?: boolean; latest_post?: number };
+type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean; start_again?: boolean; latest_post?: number;
+  /** The page speaks for a runner that did not: it is not there, or gave no answer. */
+  away?: boolean };
 type JobReply = { job?: AskAIJob; jobs?: AskAIJob[]; posts?: AskAIPost[]; session?: string };
 export type AskAIReply = SessionReply & JobReply;
 type RunnerReply = AskAIReply;
 
 function failure(message: string): AskAIReply {
   return { state: "failed", message };
+}
+
+function away(message: string, state = "failed"): AskAIReply {
+  return { state, message, away: true };
 }
 
 // The daemon took a question for the runner and no usable reply came back: the runner may have accepted it. The
@@ -203,7 +209,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       /^[a-z0-9][a-z0-9._-]*$/.test(r.name.slice(prefix.length))));
     if (candidates.length > 1) return failure(duplicateRunners);
     const runner = candidates[0];
-    if (!runner) return { state: "disabled", message: noRunner };
+    if (!runner) return away(noRunner, "disabled");
     const body = request.action === "prompt" ? { ...request, page: await currentPage(ctx) } : request;
     // Once the send is on its way, only the daemon's refusal says the message did not go. For a question, anything
     // else short of the runner's own valid reply leaves its delivery in doubt: a send whose response never came,
@@ -223,12 +229,12 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       // not running, such as a Mac desktop runner while its person is logged
       // out. Said apart from a face failure; a runner between reads still
       // answers, so only the missing answer counts.
-      if (opening && runner.readers === 0) return { state: "disabled", message: notRunning };
+      if (opening && runner.readers === 0) return away(notRunning, "disabled");
       const noAnswer = action === "prompt"
         ? "The runner did not confirm the question. Reopen Ask AI to see its result."
         : runnerNoAnswer;
       const message = words(result.kind === "lost" ? result.why : undefined, noAnswer);
-      return doubt(opening ? runnerContact(message) : message);
+      return opening ? away(runnerContact(message)) : unconfirmed(message);
     }
     let reply: Partial<Record<keyof RunnerReply, unknown>>;
     try { reply = JSON.parse(result.body); } catch {
@@ -273,7 +279,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
   } catch (error) {
     if (error instanceof Refusal && error.status === 401) return failure("Sign in to use Ask AI.");
     const message = words(error instanceof Refusal ? error.detail : undefined, fallback);
-    return failure(opening ? runnerContact(message) : message);
+    return opening ? away(runnerContact(message)) : failure(message);
   }
 }
 

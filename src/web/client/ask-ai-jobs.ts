@@ -1,4 +1,5 @@
 import type { AskAIJob, AskAIReply } from "../ask-ai.ts";
+import { askAIStoppedText } from "./ask-ai-watch.ts";
 
 export type AskAIPost = (fields: Record<string, string>, signal?: AbortSignal) => Promise<Response>;
 
@@ -18,16 +19,22 @@ export function newAskAIJobID(): string {
   return [text.slice(0, 8), text.slice(8, 12), text.slice(12, 16), text.slice(16, 20), text.slice(20)].join("-");
 }
 
+/** reconnectIn gives the wait after so many failures in a row, and whether the page answered the last request; none
+ *  ends it (AskAIWatch.reconnectIn). */
 export async function followAskAIJobs(post: AskAIPost, signal: AbortSignal,
-  receive: (jobs: AskAIJob[]) => void, report: (message: string) => void, submittedID = ""): Promise<void> {
+  receive: (jobs: AskAIJob[]) => void, report: (message: string) => void, submittedID = "",
+  reconnectIn: (failures: number, answered: boolean) => number | undefined = () => 750): Promise<void> {
   let first = !submittedID;
   let id = submittedID;
   let deadline = Date.now() + 18_000;
   let active = false;
-  let wait = 750;
+  let failures = 0;
   while (!signal.aborted && Date.now() < deadline) {
+    let answered = false;
+    failures++;
     try {
       const response = await post({ action: "watch-job", job_id: id }, signal);
+      answered = true;
       if (!response.headers.get("content-type")?.startsWith("application/x-ndjson") || !response.body) {
         const reply = await response.json() as AskAIReply;
         if (!signal.aborted) report(reply.message ?? "Ask AI job updates are unavailable.");
@@ -60,7 +67,7 @@ export async function followAskAIJobs(post: AskAIPost, signal: AbortSignal,
                   if (!signal.aborted && snapshot.jobs) receive(snapshot.jobs);
                 }).catch(() => {});
             }
-            wait = 750;
+            failures = 0;
             report("");
             if (reply.job) {
               receive([reply.job]);
@@ -85,8 +92,9 @@ export async function followAskAIJobs(post: AskAIPost, signal: AbortSignal,
       if (!signal.aborted) report("Reconnecting to Ask AI job updates…");
     }
     if (!signal.aborted) {
+      const wait = reconnectIn(failures, answered);
+      if (wait === undefined) return report(askAIStoppedText("Ask AI job updates are unavailable."));
       await new Promise(resolve => setTimeout(resolve, wait));
-      wait = Math.min(5000, wait * 2);
     }
   }
   if (!signal.aborted) report("Ask AI could not finish receiving updates. Reopen the panel to check the saved job.");

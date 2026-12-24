@@ -35,7 +35,7 @@ class Element extends EventTarget {
 
 async function panel(storage: Map<string, string>, run: (page: {
   open(): void; submit(question: string): void; clear(): void; signOut(): void; text(): string; calls: string[];
-  status(): string; statusLinks(): string[]; sendDisabled(): boolean; visibleControls(): string[];
+  status(): string; jobsLine(): string; statusLinks(): string[]; sendDisabled(): boolean; visibleControls(): string[];
   settingsOpen(): boolean; toggleSettings(): void; settingsExpanded(): string | undefined;
   health(): string; startLabel(): string | undefined; clickStart(): void;
   stopShown(): boolean; clickStop(): void; warning(): string | undefined; confirm(yes: boolean): void;
@@ -51,7 +51,7 @@ async function panel(storage: Map<string, string>, run: (page: {
     doc.fields.set("#ask-ai", dialog);
   }
   if (shape !== "signed out") doc.fields.set('form[action="/signout"]', signout);
-  for (const field of ["form", "status", "health", "messages", "thread", "send", "clear-history", "stop", "confirm", "confirm-text", "confirm-yes", "confirm-no"]) {
+  for (const field of ["form", "status", "stream-status", "health", "messages", "thread", "send", "clear-history", "stop", "confirm", "confirm-text", "confirm-yes", "confirm-no"]) {
     dialog.fields.set(`[data-ask-ai-${field}]`, new Element());
   }
   dialog.fields.get("[data-ask-ai-confirm]")!.hidden = true;
@@ -117,6 +117,7 @@ async function panel(storage: Map<string, string>, run: (page: {
       signOut: () => signout.dispatchEvent(new Event("submit")),
       text: () => dialog.querySelector("[data-ask-ai-thread]")!.text(),
       status: () => dialog.querySelector("[data-ask-ai-status]")!.text(),
+      jobsLine: () => dialog.querySelector("[data-ask-ai-stream-status]")!.text(),
       statusLinks: () => dialog.querySelector("[data-ask-ai-status]")!.children.flatMap(child =>
         child instanceof Element && child.tag === "a" ? [child.href] : []),
       sendDisabled: () => (dialog.querySelector("[data-ask-ai-send]") as unknown as { disabled: boolean }).disabled,
@@ -137,7 +138,6 @@ async function panel(storage: Map<string, string>, run: (page: {
     // Nothing the page still does reaches the next one.
     dialog.open = false;
     dialog.dispatchEvent(new Event("close"));
-    if (dialog.open) dialog.dispatchEvent(new Event("close"));
     for (const [key, original] of originals) {
       if (original) Object.defineProperty(globalThis, key, original);
       else Reflect.deleteProperty(globalThis, key);
@@ -384,7 +384,7 @@ test("a question with no reply at all stays pending, since the runner may have t
     page.submit("What can I do?");
     await Bun.sleep(5);
     expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("pending");
-    expect(page.status()).toBe("This page cannot reach Agent Bus. It will check what came of your question.");
+    expect(page.status()).toBe("This page cannot reach Agent Bus. This page will check what came of your question.");
     expect(page.sendDisabled()).toBe(true);
   }, undefined, () => { throw new Error("connection lost"); });
 });
@@ -767,7 +767,7 @@ test("another failure does not start the waits again; only a good answer does", 
   await quickPolls(async waits => {
     await panel(new Map(), async page => {
       let n = 0;
-      outage(() => ++n % 2 ? "nothing" : { state: "failed", message: `Failure ${n}` });
+      outage(() => ++n % 2 ? "nothing" : { state: "failed", message: `Failure ${n}`, away: true });
       page.open();
       await Bun.sleep(150);
       const long = waits.indexOf(30_000);
@@ -780,7 +780,7 @@ test("another failure does not start the waits again; only a good answer does", 
 test("a runner that is not running is asked again quietly: its words stay, and so do settings that were closed", async () => {
   await quickPolls(async () => {
     await panel(new Map(), async page => {
-      let down: object | undefined = { state: "disabled", message: "Your user-account runner is not running." };
+      let down: object | undefined = { state: "disabled", message: "Your user-account runner is not running.", away: true };
       const asked = outage(() => down);
       page.open();
       await Bun.sleep(5);
@@ -799,7 +799,7 @@ test("a runner that is not running is asked again quietly: its words stay, and s
   });
 });
 
-test("the words of a start that failed outlast the checks that find what they found before", async () => {
+test("a start that failed keeps its words, and the runner's no is not asked about again", async () => {
   await quickPolls(async () => {
     const act = (action: string) => action === "status" ? { state: "failed", message: "No session." }
       : action === "open" ? { state: "failed", message: "Claude Code is not installed." } : undefined;
@@ -808,8 +808,12 @@ test("the words of a start that failed outlast the checks that find what they fo
       await Bun.sleep(5);
       page.clickStart();
       await Bun.sleep(60);
-      expect(page.calls.filter(action => action === "status").length).toBeGreaterThan(2);
+      hide(true);
+      hide(false);
+      await Bun.sleep(20);
+      expect(page.calls).toEqual(["status", "open"]);
       expect(page.status()).toBe("Claude Code is not installed.");
+      expect(page.startLabel()).toBe("Start");
     }, undefined, undefined, "panel", undefined, act);
   });
 });
@@ -835,30 +839,348 @@ test("after the sign-in ended the panel asks no more, until it is opened again",
 });
 
 // Here the waits keep their length: whatever is asked at once was not waited for.
-test("coming back to a hidden tab asks at once, and only when the panel is offline", async () => {
+test("coming back to a hidden tab asks at once, only when the panel is offline, and once in five seconds", async () => {
+  const now = Date.now;
+  let later = 0;
+  Date.now = () => now() + later;
+  try {
+    await panel(new Map(), async page => {
+      let down: "nothing" | undefined;
+      const asked = outage(() => down);
+      page.open();
+      await Bun.sleep(5);
+      const before = page.calls.length;
+      hide(true);
+      hide(false);
+      await Bun.sleep(5);
+      expect(page.calls).toHaveLength(before);
+      down = "nothing";
+      page.submit("Lost?");
+      await Bun.sleep(5);
+      expect(page.status()).toBe(DOWN);
+      asked.length = 0;
+      for (let n = 0; n < 30; n++) { hide(true); hide(false); }
+      await Bun.sleep(5);
+      expect(asked).toEqual([]);
+      later = 6_000;
+      for (let n = 0; n < 30; n++) { hide(true); hide(false); }
+      await Bun.sleep(5);
+      expect(asked.filter(action => action === "status")).toHaveLength(1);
+      down = undefined;
+      later = 12_000;
+      hide(true);
+      await Bun.sleep(5);
+      expect(page.status()).toBe(DOWN);
+      hide(false);
+      await Bun.sleep(5);
+      expect(page.status()).toBe("");
+    });
+  } finally { Date.now = now; }
+});
+
+const closePanel = () => {
+  const dialog = document.querySelector("#ask-ai") as unknown as Element;
+  dialog.open = false;
+  dialog.dispatchEvent(new Event("close"));
+};
+const NONE = { state: "failed", message: "No session.", start_again: true };
+
+test("a panel nobody uses stops asking for a runner that is away, says so, and goes on with the next click", async () => {
+  const now = Date.now;
+  let later = 0;
+  Date.now = () => now() + later;
+  try {
+    await quickPolls(async () => {
+      await panel(new Map(), async page => {
+        const asked = outage(() => ({ state: "disabled", message: "The runner is away.", away: true }));
+        page.open();
+        await Bun.sleep(5);
+        page.toggleSettings();
+        await Bun.sleep(40);
+        expect(asked.length).toBeGreaterThan(2);
+        later = 11 * 60_000;
+        await Bun.sleep(30);
+        const stopped = asked.length;
+        expect(page.status()).toBe("The runner is away. This panel no longer checks. Reopen Ask AI to check again.");
+        expect(page.settingsOpen()).toBe(false);
+        await Bun.sleep(40);
+        expect(asked).toHaveLength(stopped);
+        for (let n = 0; n < 5; n++) { hide(true); hide(false); await Bun.sleep(15); }
+        expect(asked).toHaveLength(stopped + 1); // once for the tab that came back
+        for (const kind of ["click", "keydown", "input"]) {
+          const before = asked.length;
+          document.querySelector("#ask-ai")!.dispatchEvent(new Event(kind));
+          await Bun.sleep(40);
+          expect(asked.length).toBeGreaterThan(before + 1);
+          expect(page.status()).toBe("The runner is away.");
+          later += 11 * 60_000;
+          await Bun.sleep(30);
+          expect(page.status()).toContain("no longer checks");
+        }
+      });
+    });
+  } finally { Date.now = now; }
+});
+
+test("a reopened panel shows an old failure again, whichever check brings the answer", async () => {
+  await quickPolls(async () => {
+    const storage = savedPending();
+    // The jobs read ends the question, and with it starts a quiet check, before the reopening one is answered.
+    await panel(storage, async page => {
+      let slow = 0;
+      const up = globalThis.fetch;
+      globalThis.fetch = (async (url: string, options: { body: URLSearchParams; signal?: AbortSignal }) => {
+        if (options.body.get("action") === "status") { await Bun.sleep(slow); options.signal?.throwIfAborted(); }
+        return up(url, options as never);
+      }) as unknown as typeof fetch;
+      page.open();
+      await Bun.sleep(10);
+      expect(page.status()).toBe("No session.");
+      closePanel();
+      storage.set(ALICE, JSON.stringify([{ ...entry(1, "pending", ""), time: Date.now() }]));
+      slow = 10;
+      page.open();
+      await Bun.sleep(40);
+      expect(page.text()).toContain("Done.");
+      expect(page.status()).toBe("No session.");
+      expect(page.startLabel()).toBe("Start");
+    }, Response.json({ state: "jobs", jobs: [{ ...pendingJob, state: "answer", message: "Done.", sequence: 2 }] }), undefined, "panel", NONE);
+  });
+});
+
+test("a reopening renews the session also when another check takes its place, and a tab change starts no second one", async () => {
+  const now = Date.now;
+  let later = 0;
+  Date.now = () => now() + later;
+  try {
+    // The jobs read ends the question, and that starts a check of its own.
+    await panel(savedPending(), async page => {
+      const up = globalThis.fetch;
+      globalThis.fetch = (async (url: string, options: { body: URLSearchParams; signal?: AbortSignal }) => {
+        if (options.body.get("action") === "status") { await Bun.sleep(10); options.signal?.throwIfAborted(); }
+        return up(url, options as never);
+      }) as unknown as typeof fetch;
+      page.open();
+      await Bun.sleep(40);
+      expect(page.text()).toContain("Done.");
+      expect(page.calls.filter(action => action === "renew")).toHaveLength(1);
+      // A check without an answer yet is not cut off by a tab that comes back.
+      const signals: AbortSignal[] = [];
+      globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+      page.submit("Away?");
+      await Bun.sleep(5);
+      expect(page.status()).toBe(DOWN);
+      globalThis.fetch = ((_: string, options: { signal: AbortSignal }) => { signals.push(options.signal); return new Promise(() => {}); }) as unknown as typeof fetch;
+      for (const at of [6_000, 12_000, 18_000]) { later = at; hide(true); hide(false); await Bun.sleep(2); }
+      expect(signals.map(signal => signal.aborted)).toEqual([false]);
+    }, Response.json({ state: "jobs", jobs: [{ ...pendingJob, state: "answer", message: "Done.", sequence: 2 }] }));
+  } finally { Date.now = now; }
+});
+
+test("a start answered at once is followed like any live session, and one the runner is away for is asked again", async () => {
+  await quickPolls(async () => {
+    for (const reply of [{ state: "ready" }, { state: "failed", message: "No answer.", away: true }]) {
+      let started = false;
+      await panel(new Map(), async page => {
+        page.open();
+        await Bun.sleep(30);
+        expect(page.calls).toEqual(["status"]);
+        page.clickStart();
+        await Bun.sleep(40);
+        expect(page.calls.filter(action => action === "status").length).toBeGreaterThan(2);
+      }, undefined, undefined, "panel", undefined, action => action === "reset" ? (started = true, reply) : started ? reply : NONE);
+    }
+  });
+});
+
+test("a tab change while a reopened panel is checked cuts nothing off: the live session is renewed", async () => {
+  await quickPolls(async () => {
+    await panel(new Map(), async page => {
+      let down: "nothing" | undefined;
+      outage(() => down);
+      page.open();
+      await Bun.sleep(5);
+      down = "nothing";
+      await Bun.sleep(40);
+      closePanel();
+      down = undefined;
+      const up = globalThis.fetch;
+      globalThis.fetch = (async (url: string, options: { body: URLSearchParams; signal?: AbortSignal }) => {
+        await Bun.sleep(10);
+        options.signal?.throwIfAborted();
+        return up(url, options as never);
+      }) as unknown as typeof fetch;
+      page.calls.length = 0;
+      page.open();
+      await Bun.sleep(2);
+      hide(true);
+      hide(false);
+      await Bun.sleep(60);
+      expect(page.calls.slice(0, 2)).toEqual(["status", "renew"]);
+      expect(page.calls.filter(action => action === "renew")).toHaveLength(1);
+    });
+  });
+});
+
+test("closing the panel ends the check it was waiting for", async () => {
   await panel(new Map(), async page => {
-    let down: "nothing" | undefined;
-    const asked = outage(() => down);
+    const signals: AbortSignal[] = [];
+    globalThis.fetch = ((_: string, options: { signal: AbortSignal }) => { signals.push(options.signal); return new Promise(() => {}); }) as unknown as typeof fetch;
     page.open();
     await Bun.sleep(5);
-    const before = page.calls.length;
-    hide(true);
-    hide(false);
-    await Bun.sleep(5);
-    expect(page.calls).toHaveLength(before);
-    down = "nothing";
-    page.submit("Lost?");
-    await Bun.sleep(5);
-    expect(page.status()).toBe(DOWN);
-    down = undefined;
-    asked.length = 0;
-    hide(true);
-    await Bun.sleep(5);
-    expect(page.status()).toBe(DOWN);
-    hide(false);
-    await Bun.sleep(5);
-    expect(page.status()).toBe("");
-    expect(page.sendDisabled()).toBe(true); // the question is still looked for
+    expect(signals.map(signal => signal.aborted)).toEqual([false]);
+    closePanel();
+    expect(signals.map(signal => signal.aborted)).toEqual([true]);
+  });
+});
+
+test("the words of a click that got no answer go with the next status, whatever it says", async () => {
+  await quickPolls(async () => {
+    for (const session of [NONE, { state: "ready" }]) {
+      await panel(savedPending(), async page => {
+        let drop = "";
+        const up = globalThis.fetch;
+        globalThis.fetch = (async (url: string, options: { body: URLSearchParams }) => {
+          if (options.body.get("action") === drop) { drop = ""; throw new TypeError("Failed to fetch"); }
+          return up(url, options as never);
+        }) as unknown as typeof fetch;
+        page.open();
+        await Bun.sleep(5);
+        drop = "stop";
+        page.clickStop();
+        await Bun.sleep(2);
+        expect(page.status()).toBe("This page cannot reach Agent Bus.");
+        await Bun.sleep(40);
+        expect(page.status()).toBe(session.state === "ready" ? "" : "No session.");
+      }, runningJobs(), undefined, "panel", session);
+      if (session.state === "ready") continue;
+      await panel(new Map(), async page => {
+        page.open();
+        await Bun.sleep(5);
+        const up = globalThis.fetch;
+        globalThis.fetch = (async () => { throw new TypeError("Failed to fetch"); }) as unknown as typeof fetch;
+        page.clickStart();
+        await Bun.sleep(2);
+        expect(page.status()).toBe("This page cannot reach Agent Bus.");
+        globalThis.fetch = up;
+        await Bun.sleep(40);
+        expect(page.status()).toBe("No session.");
+      }, undefined, undefined, "panel", session);
+    }
+  });
+});
+
+test("a restart that got no answer, or no session, leaves the panel's next answer its own", async () => {
+  await quickPolls(async () => {
+    let refused = false;
+    await panel(new Map(), async page => {
+      page.open();
+      await Bun.sleep(5);
+      page.toggleSettings();
+      page.clickStart();
+      await Bun.sleep(5);
+      page.confirm(true);
+      await Bun.sleep(5);
+      const words = "The old session has ended, but a new one did not start. No runtime.";
+      expect(page.status()).toBe(words);
+      const before = page.calls.length;
+      await Bun.sleep(40);
+      expect(page.status()).toBe(words);
+      expect(page.calls).toHaveLength(before);
+    }, undefined, undefined, "panel", { state: "ready" }, action => {
+      if (action === "reset") { refused = true; return { state: "failed", message: "No runtime." }; }
+      return refused && action === "status" ? NONE : undefined;
+    });
+  });
+});
+
+test("a question is looked up when the runner is back without a session", async () => {
+  await quickPolls(async () => {
+    const now = Date.now, storage = new Map<string, string>();
+    let session: AskAIReply = { state: "ready" };
+    try {
+      await panel(storage, async page => {
+        let down: "nothing" | undefined;
+        outage(() => down);
+        page.open();
+        await Bun.sleep(5);
+        down = "nothing";
+        page.submit("Lost?");
+        await Bun.sleep(20);
+        session = NONE;
+        down = undefined;
+        Date.now = () => now() + 60_000;
+        await Bun.sleep(60);
+        expect(JSON.parse(storage.get(ALICE)!)[0].status).toBe("lost");
+        expect(page.status()).toBe("No session.");
+        expect(page.startLabel()).toBe("Start");
+        expect(page.calls.filter(action => action === "jobs")).toHaveLength(1);
+      }, undefined, undefined, "panel", undefined, action => action === "status" ? session : undefined);
+    } finally { Date.now = now; }
+  });
+});
+
+test("a question the runner did not confirm is looked up, and once more when the lookup fails", async () => {
+  await quickPolls(async () => {
+    const now = Date.now;
+    let reads = 0, later = 0;
+    Date.now = () => now() + later;
+    try {
+      await panel(new Map(), async page => {
+        page.open();
+        await Bun.sleep(5);
+        page.submit("Confirmed?");
+        await Bun.sleep(20);
+        expect(page.status()).toBe("Not confirmed.");
+        expect(reads).toBe(1); // the follower's own first read
+        later = 6_000;
+        await Bun.sleep(30);
+        expect(reads).toBe(2);
+        expect(page.text()).toContain("Working…");
+        expect(page.jobsLine()).toBe("No list.");
+        later = 20_000;
+        await Bun.sleep(40);
+        expect(reads).toBe(3);
+        expect(page.text()).toContain("This reply was lost.");
+        expect(page.jobsLine()).toBe("");
+        expect(page.status()).toBe("");
+        expect(page.sendDisabled()).toBe(false);
+      }, undefined, () => Response.json({ state: "unconfirmed", message: "Not confirmed." }), "panel", undefined, action =>
+        action === "jobs" ? ++reads === 2 ? { state: "failed", message: "No list." } : { state: "jobs", jobs: [] } : undefined);
+    } finally { Date.now = now; }
+  });
+});
+
+test("a question is not lost while its request runs, nor within five seconds of its end, also in a reopened panel", async () => {
+  await quickPolls(async () => {
+    const now = Date.now, storage = new Map<string, string>(), reply = Promise.withResolvers<Response>();
+    let later = 0, known: object[] = [];
+    Date.now = () => now() + later;
+    const status = () => JSON.parse(storage.get(ALICE)!)[0].status;
+    try {
+      await panel(storage, async page => {
+        page.open();
+        await Bun.sleep(5);
+        page.submit("Slow?");
+        await Bun.sleep(5);
+        closePanel();
+        page.open();
+        await Bun.sleep(10);
+        expect(page.calls).toContain("jobs");
+        expect(status()).toBe("pending");
+        later = 60_000;
+        await Bun.sleep(30);
+        expect(status()).toBe("pending");
+        reply.reject(new TypeError("Failed to fetch"));
+        await Bun.sleep(30);
+        expect(status()).toBe("pending");
+        known = [{ ...pendingJob, id: JSON.parse(storage.get(ALICE)!)[0].id, state: "answer", message: "It had arrived.", sequence: 2 }];
+        later = 66_000;
+        await Bun.sleep(30);
+        expect(page.text()).toContain("It had arrived.");
+        expect(page.status()).toBe("");
+      }, undefined, () => reply.promise, "panel", undefined, action => action === "jobs" ? { state: "jobs", jobs: known } : undefined);
+    } finally { Date.now = now; }
   });
 });
 
@@ -920,6 +1242,7 @@ test("a check that fails leaves a running question alone: its answer still comes
     await panel(storage, async page => {
       const up = globalThis.fetch;
       let stream!: ReadableStreamDefaultController<Uint8Array>, statusDown = false, cancelled = false;
+      const deadlines: unknown[] = [];
       const send = (state: string, sequence: number, message?: string) => {
         const { id: job, question } = JSON.parse(storage.get(ALICE)!)[0];
         stream.enqueue(new TextEncoder().encode(JSON.stringify({ state: "job", job: { id: job, question, owner: "alice", session: "s1", started: Date.now(), state, sequence, message } }) + "\n"));
@@ -930,7 +1253,7 @@ test("a check that fails leaves a running question alone: its answer still comes
           return new Response(new ReadableStream({ start(c) { stream = c; }, cancel() { cancelled = true; } }), { headers: { "content-type": "application/x-ndjson" } });
         }
         if (action === "prompt") {
-          expect(options.signal).toBeUndefined();
+          deadlines.push(options.signal);
           return Response.json({ state: "job", job: { id: options.body.get("job_id"), question: "Long?", owner: "alice", session: "s1", started: Date.now(), state: "accepted", sequence: 1 } });
         }
         if (action === "status" && statusDown) throw new TypeError("Failed to fetch");
@@ -940,6 +1263,7 @@ test("a check that fails leaves a running question alone: its answer still comes
       await Bun.sleep(5);
       page.submit("Long?");
       await Bun.sleep(5);
+      expect(deadlines).toEqual([undefined]);
       send("accepted", 1);
       statusDown = true;
       await Bun.sleep(40);

@@ -68,3 +68,22 @@ test("an idle Ask AI panel reads its initial snapshot and stops the subscription
   }, controller.signal, () => {}, () => {});
   expect(actions).toEqual(["watch-job", "jobs"]);
 }, 2000);
+
+test("the panel's own waits decide when updates are asked for again, and when no more", async () => {
+  const lines = (text: string) => new Response(text, { headers: { "content-type": "application/x-ndjson" } });
+  const failed = '{"state":"failed","message":"The runner did not answer."}\n';
+  const answers = [undefined, failed, failed, JSON.stringify({ state: "job", job: accepted }) + "\n", failed, undefined, failed];
+  const asked: [number, boolean][] = [], reports: string[] = [];
+  let watches = 0;
+  await followAskAIJobs(async fields => {
+    if (fields.action === "jobs") return Response.json({ state: "jobs", jobs: [] });
+    const answer = answers[watches++];
+    if (answer === undefined) throw new TypeError("Failed to fetch");
+    return lines(answer);
+  }, new AbortController().signal, () => {}, message => reports.push(message), accepted.id,
+  (failures, answered) => { asked.push([failures, answered]); return asked.length < answers.length ? 0 : undefined; });
+  // Failures in a row, and whether the page answered: the good update in between starts them again.
+  expect(asked).toEqual([[1, false], [2, true], [3, true], [0, true], [1, true], [2, false], [3, true]]);
+  expect(watches).toBe(answers.length);
+  expect(reports.at(-1)).toBe("Ask AI job updates are unavailable. This panel no longer checks. Reopen Ask AI to check again.");
+}, 2000);

@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import type { AskAIReply } from "../ask-ai.ts";
+import { AskAIWatch, askAIStoppedText } from "../client/ask-ai-watch.ts";
 import { askAIAtNewest, askAIControlFields, askAIControls, askAIKeyInHelp, askAIOpensOn, HELP_POPUP_OPEN, askAISendsOn, askAITakesQuestions, askAIThread } from "../client/ask-ai-controls.ts";
 
 test("the panel opens the first session and can reset a ready or failed earlier session", () => {
@@ -94,4 +96,198 @@ test("a key pressed inside an open help popup is the popup's, so `a` there does 
   const key = { key: "a", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
   expect(askAIOpensOn(key, false || askAIKeyInHelp(inside), false)).toBe(false);
   expect(askAIOpensOn(key, false || askAIKeyInHelp(outside), false)).toBe(true);
+});
+
+// ── What an open panel knows, shows and asks next (ask-ai-watch.ts) ──
+const MIN = 60_000;
+const READY = { state: "ready" }, GONE = { state: "unreachable", message: "No page. Trying again…" };
+const AWAY = { state: "disabled", message: "No runner.", away: true }, ENDED = { state: "failed", message: "Ended.", start_again: true };
+
+// Nobody is at the desk: every status request of an open panel, by its time, until it stops or the hours are over.
+function unattended(reply: (at: number, n: number) => AskAIReply, chance: () => number, hours = 8, hidden = false) {
+  const watch = new AskAIWatch(), asked: { at: number; accepted: boolean }[] = [];
+  let at = 1_000_000, stopped = "";
+  const start = at;
+  watch.opened(at);
+  while (at < start + hours * 60 * MIN) {
+    const got = reply(at - start, asked.length);
+    watch.asks(at);
+    watch.heard(got, false);
+    asked.push({ at: at - start, accepted: got.state !== "unreachable" });
+    const { wait, say } = watch.next(at, hidden, chance);
+    if (say !== undefined) stopped = say;
+    if (wait === undefined) break;
+    at += wait;
+  }
+  return { watch, asked, stopped, at, start };
+}
+
+test("with the runner away and nobody there, the last accepted request comes within ten minutes", () => {
+  for (const hidden of [false, true]) for (const chance of [0, 0.5, 1]) {
+    const { asked, stopped } = unattended(() => AWAY, () => chance, 8, hidden);
+    expect(asked.at(-1)!.at).toBeLessThanOrEqual(10 * MIN);
+    expect(asked.at(-1)!.at).toBeGreaterThan(9 * MIN);
+    expect(stopped).toBe("No runner. This panel no longer checks. Reopen Ask AI to check again.");
+  }
+  // The page and the runner away in turn: the ten minutes do not start again. The first answer after them is the last.
+  for (const reply of [(_: number, n: number) => n % 2 ? AWAY : GONE, (at: number) => Math.floor(at / (7 * MIN)) % 2 ? AWAY : GONE, (at: number) => at > 5 * 60 * MIN ? AWAY : GONE]) {
+    const { asked, stopped } = unattended(reply, () => 0.5);
+    expect(asked.filter(request => request.accepted && request.at > 10 * MIN).length).toBeLessThanOrEqual(1);
+    expect(stopped).toContain("Reopen Ask AI to check again.");
+  }
+  // No answer renews nothing, so a page that stays away is asked without end.
+  const lost = unattended(() => GONE, () => 0.5);
+  expect(lost.asked.at(-1)!.at).toBeGreaterThan(7.9 * 60 * MIN);
+  expect(lost.stopped).toBe("");
+  // The runner's own no is asked about once.
+  expect(unattended(() => ENDED, () => 0.5).asked).toHaveLength(1);
+});
+
+test("after the ten minutes a tab that comes back asks once; a person's action starts them again", () => {
+  const { watch, at } = unattended(() => AWAY, () => 0.5);
+  expect(watch.back(at + 60 * MIN)).toBe(0);
+  watch.asks(at + 60 * MIN);
+  expect(watch.heard(AWAY, false).say).toBeUndefined();
+  expect(watch.next(at + 60 * MIN, false)).toEqual({});
+  for (let n = 1; n < 50; n++) expect(watch.back(at + (60 + n) * MIN)).toBeUndefined();
+  const back = at + 200 * MIN;
+  expect(watch.acted(back)).toBe(true);
+  expect(watch.heard(AWAY, false)).toMatchObject({ say: "No runner." });
+  expect(watch.next(back, false, () => 0.5).wait).toBeGreaterThan(0);
+  expect(watch.acted(back + 1)).toBe(false);
+  // Coming back is no action: a tab that comes back at nine minutes asks, and still stops at ten.
+  expect(watch.back(back + 9 * MIN)).toBe(0);
+  watch.heard(AWAY, false);
+  expect(watch.next(back + 9.9 * MIN, false, () => 0.5).say).toContain("no longer checks");
+  // Each action allows one more return.
+  expect(watch.back(back + 20 * MIN)).toBe(0);
+  expect(watch.back(back + 30 * MIN)).toBeUndefined();
+});
+
+test("a tab that comes back is checked at once, at most every five seconds, and only when something is away", () => {
+  for (const [reply, soon] of [[GONE, true], [AWAY, true], [READY, false], [ENDED, false]] as const) {
+    const watch = new AskAIWatch();
+    watch.opened(0);
+    watch.asks(1_000);
+    watch.heard(reply, false);
+    expect([1_000, 3_000, 6_000, 9_000].map(now => watch.back(now))).toEqual(soon ? [5_000, 3_000, 0, 0] : [undefined, undefined, undefined, undefined]);
+  }
+});
+
+test("the stopped panel keeps the setup link on the last line", () => {
+  expect(askAIStoppedText("Why.\nDo this.\nhttps://x")).toBe("Why.\nDo this. This panel no longer checks. Reopen Ask AI to check again.\nhttps://x");
+});
+
+// Every sequence of six events, on the status line such a panel has.
+test("whatever happened before, the panel shows the last answer and asks on exactly when it should", () => {
+  type Event = AskAIReply | "open" | "click" | "act";
+  const events: Event[] = [READY, GONE, AWAY, ENDED, "open", "click", "act"];
+  const wrong: string[] = [];
+  let runs = 0;
+  const walk = (past: Event[]) => {
+    if (past.length === 6) {
+      runs++;
+      const watch = new AskAIWatch();
+      let line = "", now = 0;
+      watch.opened(now);
+      for (const event of past) {
+        now += 1_000;
+        if (event === "open") { watch.opened(now); line = "Checking…"; }
+        else if (event === "click") { watch.unanswered(false); line = "No page."; }
+        else if (event === "act") watch.acted(now);
+        else {
+          line = watch.heard(event, false).say ?? line;
+          if (line !== (event.message ?? "")) wrong.push(`shows ${line}: ${JSON.stringify(past)}`);
+        }
+      }
+      const last = past.findLast(event => event !== "act");
+      const asks = last !== ENDED;
+      if ((watch.next(now, false).wait !== undefined) !== asks) wrong.push(`asks: ${JSON.stringify(past)}`);
+      return;
+    }
+    for (const event of events) walk([...past, event]);
+  };
+  walk([]);
+  expect(runs).toBe(7 ** 6);
+  expect(wrong.slice(0, 3)).toEqual([]);
+});
+
+test("trouble opens the settings once, also when the page was away in between or the login changed the words", () => {
+  const watch = new AskAIWatch();
+  watch.opened(0);
+  expect([AWAY, GONE, AWAY, AWAY, GONE, AWAY].map(reply => watch.heard(reply, false).alert)).toEqual([true, false, false, false, false, false]);
+  expect(watch.heard(ENDED, false).alert).toBe(true);
+  watch.heard(READY, false);
+  expect(watch.heard(AWAY, false).alert).toBe(true);
+  // A new login state or runtime list under the same words is news.
+  expect(watch.heard({ ...AWAY, login: "Signed in" }, false).say).toBe("No runner.");
+  expect(watch.heard({ ...AWAY, login: "Signed in", enabled_runtimes: ["codex"] }, false).say).toBe("No runner.");
+  expect(watch.heard({ ...AWAY, login: "Signed in", enabled_runtimes: ["codex"] }, false).say).toBeUndefined();
+});
+
+test("a question in doubt is looked up when the runner answers, five seconds after its request ended", () => {
+  const row = { id: "q", time: 1_000 };
+  for (const back of [READY, ENDED]) {
+    const watch = new AskAIWatch();
+    watch.opened(0);
+    watch.heard(READY, false);
+    watch.looking();
+    watch.looked("done", 0);
+    watch.sending("q");
+    expect(watch.lookUpIn([row], 60_000)).toBeUndefined(); // no reason to
+    watch.heard(GONE, true);
+    expect(watch.lookUpIn([row], 60_000)).toBeUndefined(); // nobody to ask
+    watch.heard(back, true);
+    expect(watch.lookUpIn([row], 60_000)).toBeUndefined(); // its request still runs
+    expect(watch.arriving(row, 60_000)).toBe(true);
+    watch.sent("q", 60_000, true);
+    expect(watch.lookUpIn([row], 61_000)).toBe(4_000);
+    expect([64_999, 65_000].map(now => watch.arriving(row, now))).toEqual([true, false]);
+    watch.looking();
+    expect(watch.lookUpIn([row], 66_000)).toBeUndefined(); // one read at a time
+    watch.looked("early", 66_000);
+    expect(watch.lookUpIn([row], 66_000)).toBe(0);
+    // A read that fails is tried again, later each time, and not for hours at an empty desk.
+    const waits = [1, 2, 3, 4].map(() => { watch.looking(); watch.looked("failed", 66_000); return watch.lookUpIn([row], 66_000)!; });
+    waits.forEach((wait, i) => {
+      expect(wait).toBeGreaterThanOrEqual([4_000, 8_000, 16_000, 24_000][i]!);
+      expect(wait).toBeLessThanOrEqual([6_000, 12_000, 24_000, 36_000][i]!);
+    });
+    expect(watch.lookUpIn([row], 11 * MIN)).toBeUndefined();
+    watch.acted(11 * MIN);
+    expect(watch.lookUpIn([row], 11 * MIN)).toBe(0);
+    watch.looking();
+    watch.looked("done", 11 * MIN);
+    expect(watch.lookUpIn([row], 11 * MIN)).toBeUndefined();
+  }
+  // A question that was running when a check failed.
+  const running = new AskAIWatch();
+  running.opened(0);
+  running.heard(READY, true);
+  expect(running.lookUpIn([row], MIN)).toBeUndefined();
+  running.heard(GONE, true);
+  running.heard(READY, true);
+  expect(running.lookUpIn([row], MIN)).toBe(0);
+  // Nobody signed in, nobody to ask.
+  const out = new AskAIWatch();
+  out.opened(0);
+  out.heard({ state: "failed", message: "Sign in to use Ask AI." }, true);
+  expect(out.lookUpIn([row], MIN)).toBeUndefined();
+});
+
+test("a question's updates are asked for with growing waits, and given up when the page answers an empty desk", () => {
+  const watch = new AskAIWatch(), half = () => 0.5;
+  watch.opened(0);
+  watch.heard(READY, false);
+  expect([0, 1, 2, 3, 4, 5, 6, 7, 99].map(n => watch.reconnectIn(n, true, 0, false, half))).toEqual([750, 750, 1_500, 3_000, 5_000, 10_000, 20_000, 30_000, 30_000]);
+  expect(watch.reconnectIn(4, true, 0, true, half)).toBe(30_000);
+  const row = { id: "q", time: 0 };
+  // A running question that is answered, and a page that is away, renew nothing beyond what they always did.
+  expect(watch.reconnectIn(0, true, 60 * MIN, false, half)).toBe(750);
+  expect(watch.reconnectIn(9, false, 60 * MIN, false, half)).toBe(30_000);
+  expect(watch.reconnectIn(9, true, 9 * MIN, false, half)).toBe(30_000);
+  expect(watch.reconnectIn(9, true, 10 * MIN, false, half)).toBeUndefined();
+  expect(watch.lookUpIn([row], 11 * MIN)).toBeUndefined();
+  expect(watch.acted(12 * MIN)).toBe(true);
+  expect(watch.lookUpIn([row], 12 * MIN)).toBe(0);
 });

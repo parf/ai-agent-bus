@@ -265,7 +265,7 @@ test("opening uses the authenticated user's runner and reports its real readines
 
 test("Ask AI names the action for an account with no user runner", async () => {
   const response = await request("/ask-ai", BOB, { action: "status" });
-  expect(await response.json()).toEqual({ state: "disabled",
+  expect(await response.json()).toEqual({ state: "disabled", away: true,
     message: `Ask AI is not enabled yet. Your user-account runner is unavailable.\nAsk the node administrator to install or enable a user-account runner for your login.\n${SETUP_GUIDE}` });
   expect(sent).toHaveLength(0);
 });
@@ -341,7 +341,7 @@ test("a question the runner never confirms is unconfirmed, not failed, and sends
     // Only a question is in doubt: a read the runner does not answer has simply failed.
     withholdReply = expireWait;
     const read = await request("/ask-ai", ALICE, { action: "jobs" });
-    expect(await read.json()).toEqual({ state: "failed", message: noAnswer });
+    expect(await read.json()).toEqual({ state: "failed", away: true, message: noAnswer });
     expect(waits).toEqual(["5000ms", "5000ms"]);
   } finally {
     clock.mockRestore();
@@ -359,11 +359,11 @@ test("a runner holding no read that does not answer is reported as not running",
     records[0] = { ...records[0]!, readers: 0 } as typeof records[0];
     withholdReply = expireWait;
     const r = await request("/ask-ai", ALICE, { action: "open" });
-    expect(await r.json()).toEqual({ state: "disabled",
+    expect(await r.json()).toEqual({ state: "disabled", away: true,
       message: `Your user-account runner is not running.\nStart your user-account runner on its host. On a Mac, log in at the desktop.\n${SETUP_GUIDE}` });
     records[0] = { ...records[0]!, readers: 1 } as typeof records[0];
     const live = await request("/ask-ai", ALICE, { action: "open" });
-    expect(await live.json()).toEqual({ state: "failed", message: noAnswer });
+    expect(await live.json()).toEqual({ state: "failed", away: true, message: noAnswer });
     withholdReply = undefined;
     records[0] = { ...records[0]!, readers: 0 } as typeof records[0];
     runnerReply = { state: "ready" };
@@ -396,6 +396,8 @@ test("the panel gets the daemon refusal in plain words without a job acknowledge
   expect(await (await request("/ask-ai", ALICE, form)).json()).toEqual({
     state: "failed", message: "The question could not be delivered to the Ask AI session.",
   });
+  // A status the bus does not pass on says nothing of the runner's own.
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toMatchObject({ state: "failed", away: true });
 });
 
 test("session health and controls stay bound to the owner's existing runner", async () => {
