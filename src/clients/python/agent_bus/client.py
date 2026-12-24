@@ -562,16 +562,29 @@ class Bus:
             if message.deadline and not message.deadline.startswith("0001-01-01T00:00:00") and datetime.fromisoformat(message.deadline.replace("Z", "+00:00")) <= datetime.now(timezone.utc):
                 _log.info("agent-bus skipped expired message %s", message.id)
                 return
-            message.ack()
+            self._told("ack", message, message.ack)
             answer = serving.handler(message)
-            if not message._completion.terminal:
-                if answer is None:
-                    message.done()
-                else:
-                    message.reply(answer)
         except Exception:
             # Avoid logging envelope/secret values or exception messages containing them.
             _log.error("agent-bus handler failed for message %s", message.id)
+            return
+        if not message._completion.terminal:
+            if answer is None:
+                self._told("done", message, message.done)
+            else:
+                self._told("answer", message, lambda: message.reply(answer))
+
+    def _told(self, what, message, send):
+        """Sends one of serve's own responses. The message is already taken, so one that fails is logged, never raised."""
+        try:
+            send()
+        except Exception as exc:
+            why = type(exc).__name__
+            if isinstance(exc, Refusal) and exc.status == 403 and exc.kind == "acl":
+                to = (message.reply_to or {}).get("name", message.envelope["from"])
+                why = f"refused; to allow it, add {self._name} to the Allow of {to}"
+            # Names and the type only: a message may carry the request or a private value.
+            _log.error("agent-bus could not send the %s for message %s: %s", what, message.id, why)
 
     def serve(self, handler, *, inbox=None, topic=None, share=False, workers=1,
               stop=None, drain_timeout=30, on_reply=None):

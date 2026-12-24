@@ -424,6 +424,48 @@ class LiveClient(unittest.TestCase):
         self.assertTrue(receipts)
         self.assertTrue(all(message.tag != "expired" for message in receipts))
 
+    def served_with_log(self, returned, count):
+        """Serves count requests on #worker; answers the bodies handled and the lines logged."""
+        handled = []
+        with self.assertLogs("agent_bus", "ERROR") as logs:
+            stop, thread, result = self.serve(self.worker, lambda m: handled.append(m.body) or returned)
+            end = time.monotonic() + 3
+            while len(handled) < count and time.monotonic() < end:
+                time.sleep(0.01)
+            stop.set()
+            thread.join(3)
+            result.result(timeout=1)
+        return handled, [line.getMessage() for line in logs.records]
+
+    def test_a_response_that_is_refused_is_logged_and_the_handler_runs_once(self):
+        self.owner._request("POST", "/manage", {"name": "#outsider@fixture", "allow": ["#caller@fixture"]})
+        outsider = self.bus("#outsider@fixture")
+        # The answer goes to the sender, or to the reply-to when there is one: that agent's Allow counts.
+        redirected = lambda: self.caller.send("#worker@fixture", "quiet", reply_to={"name": "#outsider@fixture"})
+        for what, returned, send in (("answer", "text", lambda: outsider.send("#worker@fixture", "quiet")),
+                                     ("done", None, lambda: outsider.send("#worker@fixture", "quiet")), ("answer", "text", redirected)):
+            with self.subTest(what, redirected=send is redirected):
+                sent = send()
+                self.caller.send("#worker@fixture", "next", topic="next", tag=what)
+                handled, lines = self.served_with_log(returned, 2)
+                self.assertEqual(handled, ["quiet", "next"])
+                self.assertEqual(lines, [f"agent-bus could not send the {w} for message {sent}: refused; "
+                                         "to allow it, add #worker@fixture to the Allow of #outsider@fixture" for w in ("ack", what)])
+                self.assertEqual(self.caller.consume(topic="next", tag=what, wait=1).receipt, "ack")
+                last = self.caller.consume(topic="next", tag=what, wait=1)
+                self.assertEqual((last.receipt, last.body), (None, "text") if returned else ("done", ""))
+
+    def test_an_ack_that_breaks_is_logged_and_the_handler_runs_once(self):
+        for error in (UncertainOutcome("private words"), Refusal(503, "private words", "unavailable"), Refusal(403, "private words", "other"),
+                      BusTimeout("private words")):
+            with self.subTest(repr(error)):
+                sent = self.caller.send("#worker@fixture", "work", topic="broken", tag="t")
+                with patch.object(self.worker, "ack", side_effect=error):
+                    handled, lines = self.served_with_log("ok", 1)
+                self.assertEqual(handled, ["work"])
+                self.assertEqual(lines, [f"agent-bus could not send the ack for message {sent}: {type(error).__name__}"])
+                self.assertEqual(self.caller.consume(topic="broken", tag="t", wait=1).body, "ok")
+
     def test_no_prefetch_and_stop_waits_for_taken_poll(self):
         entered, release = threading.Event(), threading.Event()
         original = self.worker._consume
