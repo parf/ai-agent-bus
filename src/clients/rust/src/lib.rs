@@ -996,27 +996,60 @@ fn spawn_work<H, F>(
         if message.deadline_expired()? {
             return Ok(());
         }
-        let ack = bus.ack(&message).await?;
-        if work.own {
-            let mut state = bus.inner.reader.lock().unwrap();
-            if let Some(pending) = state.pending.get_mut(message.tag()) {
-                pending.self_ack = Some(ack);
+        // The message is already taken, so the handler runs whatever happens to the ack.
+        // A failed ack alone is no failed request.
+        match bus.ack(&message).await {
+            Ok(ack) if work.own => {
+                let mut state = bus.inner.reader.lock().unwrap();
+                if let Some(pending) = state.pending.get_mut(message.tag()) {
+                    pending.self_ack = Some(ack);
+                }
             }
-        }
-        if message.deadline_expired()? {
-            return Ok(());
+            Ok(_) => {}
+            Err(error) => {
+                tell(&bus, "ack", &message, error);
+            }
         }
         match handler(message.clone()).await? {
             HandlerReply::Body(body) => {
-                bus.reply(&message, &body).await?;
+                bus.reply(&message, &body)
+                    .await
+                    .map_err(|error| tell(&bus, "answer", &message, error))?;
             }
             HandlerReply::Done => {
-                bus.done(&message).await?;
+                bus.done(&message)
+                    .await
+                    .map_err(|error| tell(&bus, "done", &message, error))?;
             }
             HandlerReply::Manual => {}
         }
         Ok(())
     });
+}
+/// Writes a line on stderr for one of serve's own responses that did not get through, and gives the error back.
+fn tell(bus: &Bus, what: &str, message: &Message, error: BusError) -> BusError {
+    use std::io::Write as _;
+    // Names and the kind of error only: a message may carry the request or a private value.
+    let why = match &error {
+        BusError::Refusal { status: 403, kind: Some(kind), .. } if kind == "acl" => {
+            let to = message.reply_to().map_or(message.from(), |to| to.name.as_str());
+            format!("refused; to allow it, add {} to the Allow of {to}", bus.name())
+        }
+        BusError::Refusal { .. } => "Refusal".into(),
+        BusError::UncertainOutcome { .. } => "UncertainOutcome".into(),
+        BusError::Transport(_) => "Transport".into(),
+        BusError::Timeout { .. } => "Timeout".into(),
+        BusError::Closed => "Closed".into(),
+        BusError::Protocol(_) => "Protocol".into(),
+        _ => "BusError".to_string(),
+    };
+    // A closed stderr must not stop the service.
+    let _ = writeln!(
+        std::io::stderr(),
+        "agent-bus: could not send the {what} for message {}: {why}",
+        message.id()
+    );
+    error
 }
 fn count(r: std::result::Result<Result<()>, tokio::task::JoinError>, report: &mut ServeReport) {
     match r {

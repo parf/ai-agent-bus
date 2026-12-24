@@ -90,7 +90,20 @@ async fn secret(State(s): State<Arc<Fixture>>) -> Response {
         "TOKEN=shh\n".into_response()
     }
 }
-async fn send(State(s): State<Arc<Fixture>>, Json(mut v): Json<Value>) -> Json<Value> {
+async fn send(state: State<Arc<Fixture>>, body: Json<Value>) -> Response {
+    // Receivers whose names say what becomes of a response sent to them.
+    let refuse = |status, kind| (status, Json(json!({"error":"private words","kind":kind}))).into_response();
+    match (body["to"].as_str().unwrap(), body["receipt"].as_str()) {
+        ("#refuses", _) => return refuse(StatusCode::FORBIDDEN, "acl"),
+        ("#breaks", Some("ack")) => return refuse(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
+        ("#hangs-up", Some("ack")) => panic!("the connection ends without a response"),
+        ("#other", Some("ack")) => return refuse(StatusCode::FORBIDDEN, "other"),
+        ("#late", Some("ack")) => tokio::time::sleep(Duration::from_millis(500)).await,
+        _ => {}
+    }
+    accept(state, body).await.into_response()
+}
+async fn accept(State(s): State<Arc<Fixture>>, Json(mut v): Json<Value>) -> Json<Value> {
     {
         let mut sent = s.sent.lock().unwrap();
         v["message_id"] = json!(format!("m{}", sent.len() + 1));
@@ -760,6 +773,88 @@ async fn serve_skips_expired_deadlines_before_acknowledging() {
         "expired message was acknowledged"
     );
     bus.close().await.unwrap();
+}
+
+/// Serves four requests whose responses do not all get through, then checks what was run and sent. It runs in a
+/// process of its own, so that the test below can read what serve writes on stderr.
+#[tokio::test]
+#[ignore = "run by a_response_that_does_not_get_through_is_told_and_the_handler_runs_once"]
+async fn serve_with_responses_that_do_not_get_through() {
+    let (bus, s) = fixture().await;
+    let from = |body: &str, id: &str, from: &str| {
+        let mut request = request(body, id);
+        request["from"] = json!(from);
+        request
+    };
+    s.push("#worker", from("one", "refused-answer", "#refuses"));
+    s.push("#worker", from("done", "refused-done", "#refuses"));
+    let mut redirected = from("two", "redirected", "#asker");
+    redirected["reply_to"] = json!({"name":"#refuses"});
+    s.push("#worker", redirected);
+    s.push("#worker", from("three", "broken", "#breaks"));
+    s.push("#worker", from("four", "other", "#other"));
+    s.push("#worker", from("six", "cut", "#hangs-up"));
+    let mut late = from("five", "late", "#late");
+    let at = time::OffsetDateTime::now_utc() + Duration::from_millis(400);
+    let ((hour, minute, second), milli) = (at.to_hms(), at.millisecond());
+    late["deadline"] = json!(format!("{}T{hour:02}:{minute:02}:{second:02}.{milli:03}Z", at.date()));
+    // First, so that its deadline is not past before the ack.
+    s.queues.lock().unwrap().get_mut("#worker").unwrap().push_front(late);
+    s.push("#worker", from("last", "last", "#asker"));
+    let stop = CancellationToken::new();
+    let cancel = stop.clone();
+    let handled = Arc::new(Mutex::new(Vec::new()));
+    let seen = handled.clone();
+    let report = tokio::time::timeout(
+        Duration::from_secs(5),
+        bus.serve(
+            move |m| {
+                seen.lock().unwrap().push(m.body().to_string());
+                let stop = cancel.clone();
+                async move {
+                    if m.body() == "last" {
+                        stop.cancel();
+                    }
+                    Ok(if m.body() == "done" { HandlerReply::Done } else { HandlerReply::Body("ok".into()) })
+                }
+            },
+            ServeOptions::default(),
+            stop,
+        ),
+    )
+    .await
+    .expect("serve did not go on")
+    .unwrap();
+    assert_eq!(*handled.lock().unwrap(), ["five", "one", "done", "two", "three", "four", "six", "last"]);
+    assert_eq!((report.completed, report.failed), (5, 3));
+    let answered: Vec<_> = s.sent.lock().unwrap().iter()
+        .filter(|v| v["body"] == "ok").map(|v| v["re"].as_str().unwrap().to_string()).collect();
+    assert_eq!(answered, ["late", "broken", "other", "cut", "last"]);
+    bus.close().await.unwrap();
+}
+#[test]
+fn a_response_that_does_not_get_through_is_told_and_the_handler_runs_once() {
+    let run = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "serve_with_responses_that_do_not_get_through", "--ignored", "--nocapture"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(run.stderr).unwrap();
+    assert!(run.status.success(), "{}{stderr}", String::from_utf8_lossy(&run.stdout));
+    let refused = "refused; to allow it, add #worker to the Allow of #refuses";
+    let lines: Vec<_> = stderr.lines().filter(|line| line.starts_with("agent-bus")).collect();
+    let want = [
+        ("ack", "refused-answer", refused),
+        ("answer", "refused-answer", refused),
+        ("ack", "refused-done", refused),
+        ("done", "refused-done", refused),
+        ("ack", "redirected", refused),
+        ("answer", "redirected", refused),
+        ("ack", "broken", "Refusal"),
+        ("ack", "other", "Refusal"),
+        ("ack", "cut", "UncertainOutcome"),
+    ]
+    .map(|(what, id, why)| format!("agent-bus: could not send the {what} for message {id}: {why}"));
+    assert_eq!(lines, want);
 }
 
 #[tokio::test]
