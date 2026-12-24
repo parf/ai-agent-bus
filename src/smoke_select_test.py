@@ -86,6 +86,14 @@ class Selection(unittest.TestCase):
                                 '^(TestEveryFileTheAgentPackagerWritesIsInTheBundleContract|TestPackagerOutputIsAcceptedBySetup)$']},
                       config['fast']['agent_pack'])
 
+    def test_a_packager_or_the_bump_script_changing_runs_the_test_of_what_the_bump_counts(self):
+        for path in ('src/agents/talk/package.sh', 'src/agents/standalone/tmux-sessions/package.sh', 'src/agents/package-tree.sh',
+                     'src/agents/package.sh', '.ai-team/deploy-bump.sh', '.ai-team/tests/deploy-bump-ship-test.py'):
+            with self.subTest(path=path):
+                self.assertEqual(self.plan([path], 'fast')['checks']['agent_pack'], 'fast')
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        self.assertIn({'argv': ['python3', '-B', '../.ai-team/tests/deploy-bump-ship-test.py'], 'beside': True}, config['fast']['agent_pack'])
+
     def test_a_shared_agent_helper_runs_the_agents_that_use_it_and_no_other(self):
         p = self.plan(['src/agents/shared/mail.py'])
         running = {name for name, level in p['checks'].items() if level != 'skip'}
