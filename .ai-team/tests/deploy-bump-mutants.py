@@ -52,6 +52,7 @@ AGENTS = [('a missed bump passed over', 'missed = bool(previous and', 'missed = 
      ('an import for types counted', 'IMPORT.finditer(text) if not m[1]]', 'IMPORT.finditer(text)]'),
      ('a late import of a bundle missed', 'm[2] or m[3]', "m[2] or 'none.ts'"),
      ('a module of its own taken for a shared one', "if at(commit, f'{folder}/{n}.py') is None and", 'if'),
+     ('the client of a standalone script not counted', "any(n.split('.')[0] == 'agent_bus' for n in names)", 'False'),
      ('the imports of an import missed', '            pending += imports(path, folder, commit) if', "            pending += imports(path, folder, commit) if '/shared/' not in path and"),
      ('an unknown package passed over', "        if not paths:\n            print(f'refuse", "        if False:\n            print(f'refuse"),
      ('missed by what it ships today', 'shipped_names(shipped(rel, baseline), previous, baseline)', 'shipped_names(paths, previous, baseline)')]

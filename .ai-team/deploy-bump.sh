@@ -14,8 +14,8 @@
 # missed nothing, and counts from the landing that brought it, which main's own log here shows as one step; until
 # something changes after that it ships at the version it was written with.
 # An agent ships what the packagers name, and nothing else counts: "$here/..." in its own package.sh and <agent dir>/... in the
-# list of src/agents/package.sh, with agent.json's picture and what a TypeScript bundle, or a standalone script, imports.
-# A test, a README or a fake server in its folder does not count; nor do the licences, the VERSION files, protocol.json and
+# list of src/agents/package.sh, with agent.json's picture and what a TypeScript bundle, or a standalone script, imports,
+# the client included. A test, a README or a fake server in its folder does not count; nor do the licences, the VERSION files, protocol.json and
 # package-tree.sh, which packages share, or CHANGELOG.md. package.sh itself counts when its commands change, not its comments.
 # .ai-team/tests/deploy-bump-ship-test.py holds this against the packages as they are really built.
 # --seed is the first per-agent bump: an agent.json without version gets 1.0.0 and without released the day;
@@ -145,19 +145,19 @@ def named(rel, commit):
         if word.startswith(f'{rel}/') or '/' in rel and os.path.dirname(word) == os.path.dirname(rel):
             yield f'src/agents/{word}'
 def imports(path, folder, commit):
-    """What a source file loads from this checkout: a TypeScript file by its path (.js is the .ts beside it), a Python file
-    by the name of a shared module, unless the agent has a module of that name itself."""
+    """What a source file loads from this checkout. TypeScript names a file by its path (.js is the .ts beside it); Python names
+    the client, or a shared module when the agent has no module of that name itself."""
     text = at(commit, path) if path.endswith(('.ts', '.py')) else None
     if text is None:
         return []
     if path.endswith('.ts'):
         beside = [os.path.normpath(f'{os.path.dirname(path)}/{m[2] or m[3]}') for m in IMPORT.finditer(text) if not m[1]]
-        beside = [f'{name[:-3]}.ts' if name.endswith('.js') and at(commit, name) is None else name for name in beside]
-        return [name for name in beside if not name.startswith('src/clients/')]  # the client it loads is not counted
+        return [f'{name[:-3]}.ts' if name.endswith('.js') and at(commit, name) is None else name for name in beside]
     names = set()
     for node in ast.walk(ast.parse(text)):
         names |= {a.name for a in node.names} if isinstance(node, ast.Import) else {node.module or ''} if isinstance(node, ast.ImportFrom) else set()
-    return [f'src/agents/shared/{n}.py' for n in sorted(names) if at(commit, f'{folder}/{n}.py') is None and at(commit, f'src/agents/shared/{n}.py') is not None]
+    client = ['src/clients/python/agent_bus/*.py'] * any(n.split('.')[0] == 'agent_bus' for n in names)
+    return client + [f'src/agents/shared/{n}.py' for n in sorted(names) if at(commit, f'{folder}/{n}.py') is None and at(commit, f'src/agents/shared/{n}.py') is not None]
 def shipped(rel, commit='HEAD'):
     """What an agent's package is made of as of a commit, read from the packagers alone: the files they name, the picture
     agent.json names, and what a bundle, or a script that runs from the checkout, imports in turn. Empty when none names it."""

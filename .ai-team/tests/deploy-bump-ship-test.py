@@ -41,7 +41,10 @@ def loaded(folder):
     finder = modulefinder.ModuleFinder([str(folder), str(tmp / 'pack/agents/shared'), str(tmp / 'pack/clients/python')])
     for script in sorted(p for p in folder.glob('*.py') if p.name != 'install.py'):
         finder.run_script(str(script))
-    return {f'src/{Path(m.__file__).relative_to(tmp / "pack")}' for m in finder.modules.values() if m.__file__}
+    found = {f'src/{Path(m.__file__).relative_to(tmp / "pack")}' for m in finder.modules.values() if m.__file__}
+    # The pack holds the client whole, whichever of its modules a script needs.
+    client = {f'src/clients/python/agent_bus/{p.name}' for p in (tmp / 'pack/clients/python/agent_bus').glob('*.py')}
+    return found | client if found & client else found
 fails = 0
 try:
     (tmp / 'bin').mkdir()
@@ -66,9 +69,7 @@ try:
         for name in listed:
             path = ROOT / name
             have |= {str(Path(p).relative_to(ROOT)) for p in (path.rglob('*') if path.is_dir() else map(Path, glob.glob(str(path)))) if p.is_file() and '__pycache__' not in p.parts}
-        # The client is counted where a package.sh copies it, not where a bundle or a script loads it.
-        client = any(n.startswith('src/clients/') for n in have)
-        want = {n for n in want if n not in COMMON and Path(n).name not in DECIDE | {'CHANGELOG.md'} and (client or not n.startswith('src/clients/'))}
+        want = {n for n in want if n not in COMMON and Path(n).name not in DECIDE | {'CHANGELOG.md'}}
         have = {n for n in have if Path(n).name not in DECIDE | {'CHANGELOG.md'}}
         fails += want != have
         print(f'{"ok  " if want == have else "FAIL"} {rel}: {len(have)} files' + (f'; listed, not in the package: {sorted(have - want)}; in the package, not listed: {sorted(want - have)}' if want != have else ''))

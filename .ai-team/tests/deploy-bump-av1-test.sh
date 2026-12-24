@@ -79,13 +79,13 @@ touch_commit src/agents/shared/sn.py
 out=$(run --agents-summary='n'); echo "$out" | tail -2
 check "c2 A unchanged" "$(ver src/agents/a/agent.json)" "1.0.0 2026-01-01"
 check "c2 B unchanged" "$(ver src/agents/b/agent.json)" "1.0.0 2026-01-01"
-# (c3) the bundled client bumps exactly the agents that bundle it
+# (c3) the client bumps exactly the agents that copy or load it
 mkrepo $base/c3; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 touch_commit src/clients/python/agent_bus/client.py
 out=$(run); echo "$out" | tail -2
 check "c3 A (bundles the client) bumped" "$(ver src/agents/a/agent.json)" "1.0.1 $today"
 check "c3 B unchanged" "$(ver src/agents/b/agent.json)" "1.0.0 2026-01-01"
-check "c3 standalone/c unchanged" "$(ver src/agents/standalone/c/agent.json)" "1.0.0 2026-01-01"
+check "c3 standalone/c (its script imports the client) bumped" "$(ver src/agents/standalone/c/agent.json)" "1.0.1 $today"
 # (m2) a Go file, a client test and a shared test never bump an agent
 mkrepo $base/m2; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 check "m2 the plan right after seeding prints no bump" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
@@ -137,8 +137,8 @@ src/agents/shared/deep.ts d an imported file exports from it
 src/agents/shared/types.ts - imported for its types alone
 src/agents/d/own.ts d imported late
 src/agents/d/fake.ts - not imported
-src/clients/python/agent_bus/client.py a copied by a pattern; standalone/c only loads it
-src/clients/typescript/src/bus.ts - a bundle only loads it
+src/clients/python/agent_bus/client.py a,standalone/c copied by a pattern, and imported late
+src/clients/typescript/src/bus.ts d in its bundle
 src/clients/LICENSE.md - shared by packages
 src/agents/VERSION - shared by packages
 src/agents/protocol.json - shared by packages
