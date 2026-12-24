@@ -16,6 +16,7 @@ type Start struct {
 	resume   string // --resume's ID or title
 	newID    string // --session-id's
 	resuming bool   // --resume is there
+	askAI    bool   // Ask AI's own start
 }
 
 var (
@@ -30,8 +31,20 @@ var (
 // one session before anything is locked, asked or written. It reads nothing in
 // prompt, which starts with "--" and goes to Claude as it is.
 func NewStart(args, prompt []string, fresh bool) (Start, error) {
-	s := Start{args: args, prompt: prompt, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...)}
+	return newStart(args, prompt, fresh, false)
+}
+
+// NewAskAIStart is NewStart for the start that Ask AI's runner makes. It names
+// its session by --session-id, and a restart finds that session's binding.
+func NewAskAIStart(args, prompt []string, fresh bool) (Start, error) {
+	return newStart(args, prompt, fresh, true)
+}
+
+func newStart(args, prompt []string, fresh, askAI bool) (Start, error) {
+	s := Start{askAI: askAI, args: args, prompt: prompt, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...)}
 	switch {
+	case askAI && s.newID == "":
+		return Start{}, errors.New("an Ask AI start needs --session-id <uuid>")
 	case fresh && (s.resuming || has(args, continueFlags...) || has(args, "--session-id")):
 		return Start{}, errors.New("--fresh starts a new session; it cannot be combined with a resume selector")
 	case has(args, unboundFlags...):
@@ -51,9 +64,10 @@ func NewStart(args, prompt []string, fresh bool) (Start, error) {
 // An explicit name takes the newest session that has it. When none does, it
 // takes the directory's newest unless that has a name already.
 //
-// This is an ordinary start: it passes over the sessions that Ask AI opened,
-// and refuses one that is asked for. A binding that makes no sense stops only a
-// start that needs it.
+// An ordinary start passes over the sessions that Ask AI opened, and refuses one
+// that is asked for; Ask AI's own start does not. A binding that makes no sense
+// stops only a start that needs it. One without a selector and under an explicit
+// name needs them all: any of them may hold that name.
 func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string) ([]Session, error) {
 	asked := sessions
 	if s.newID != "" {
@@ -61,7 +75,7 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 	}
 	ours := slices.DeleteFunc(slices.Clone(asked), func(session Session) bool {
 		saved, err := bindings.Saved(session.ID)
-		return err == nil && saved != nil && saved.askAI()
+		return !s.askAI && err == nil && saved != nil && saved.askAI()
 	})
 	if (s.newID != "" || s.resume != "") && slices.ContainsFunc(asked, s.asksFor) && !slices.ContainsFunc(ours, s.asksFor) {
 		return nil, errors.New("that session was opened by Ask AI; an ordinary start does not resume it")

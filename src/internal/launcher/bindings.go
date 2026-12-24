@@ -23,7 +23,8 @@ type Binding struct {
 func (b Binding) fits(name string) bool { return b.Name == name || b.Base == name }
 
 // askAI: Ask AI opened the session. Its Codex and OpenCode sessions have the
-// label, its Claude sessions the person's Ask AI name (askai.SessionName).
+// label, its Claude sessions the person's Ask AI name (askai.SessionName). Only
+// the name says so: an ordinary session's base may be any text.
 func (b Binding) askAI() bool { return b.Name == "Ask AI" || strings.HasPrefix(b.Name, "#bus/ask-ai-") }
 
 // Bindings keeps which name each session of a runtime has. Both launchers read

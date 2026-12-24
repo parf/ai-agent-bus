@@ -89,11 +89,13 @@ writeFileSync(marks.file(B), '{"name":"n","base":"b"}');
 const explicit = ["", "n", "b", "other"].map(name => ({ name, ...attempt(() => ({ saved: marks.saved({ id: B }, name) })) }));
 
 // ── Whole starts ────────────────────────────────────────────────────────────
-type Start = { what: string; args: string[]; name?: string; config?: string };
+type Start = { what: string; args: string[]; name?: string; config?: string; askAI?: true };
 type Room = { what: string; transcripts: { id: string; title?: string; at: number; bound?: { name: string; base: string }; mark?: string }[]; starts: Start[] };
 const bound = (name: string, base = name) => ({ name, base });
 const ASK = "#bus/ask-ai-owner@test";
 const plain = (args: string[], name?: string): Start => ({ what: args.join(" ") || "no arguments", args, ...(name ? { name } : {}) });
+// The start that Ask AI's runner makes.
+const asking = (args: string[], name = ASK): Start => ({ ...plain(args, name), askAI: true });
 const rooms: Room[] = [
   { what: "an empty directory", transcripts: [], starts: [
     plain([]), plain(["-c"]), plain(["--fresh", "say hi"]), plain(["--resume", "x"]), plain(["--session-id", D]), plain(["--session-id", D.toUpperCase()]), plain([`--session-id=${D}`]),
@@ -131,6 +133,13 @@ const rooms: Room[] = [
     plain(["--session-id", B]), plain(["--session-id", E]), plain(["--session-id", A, "--resume", B]), plain(["--resume", A, "--dangerously-load-development-channels"]), plain(["--session-id", A, "--dangerously-load-development-channels"]),
   ] },
   { what: "only sessions Ask AI opened", transcripts: [{ id: A, at: 1000, bound: bound(ASK) }], starts: [plain([]), plain(["-c"]), plain([], "#claude/new"), plain(["--fresh"]), plain(["--resume", A]), plain(["--session-id", B])] },
+  { what: "Ask AI's own start", transcripts: [{ id: A, at: 5000, title: "asked", bound: bound(ASK) }, { id: B, at: 4000 }, { id: C, at: 3000, mark: "{" }, { id: D, at: 2000, bound: bound("#claude/d") }], starts: [
+    asking(["--session-id", A]), asking([`--session-id=${A}`, "--verbose"]), asking(["--session-id", B]), asking(["--session-id", C]), asking(["--session-id", D]), asking(["--session-id", E]),
+    asking(["--session-id", A, "--permission-mode", "plan", "--enable-auto-mode"]), asking(["--session-id", A, "--resume", "asked"]), asking(["--session-id", A, "--", "-c"]),
+    asking([]), asking(["-c"]), asking(["--resume", A]), asking(["--session-id"]), asking(["--session-id="]), asking(["--session-id", "x"]), asking(["--bg"]), asking(["--session-id", A, "--bg"]),
+    asking(["--fresh"]), asking(["--fresh", "--resume", A]), asking(["--fresh", "--session-id", A]), asking(["--", "--session-id", A]), asking(["--session-id", A, "--dangerously-load-development-channels"]),
+    plain(["--session-id", A], ASK), plain(["--session-id", A]),
+  ] },
 ];
 const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
 // Each account flag beside the home it finds.
@@ -177,6 +186,8 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
   const proc = Bun.spawn([process.execPath, "--no-install", LAUNCHER, "claude", ...start.args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: {
     PATH: process.env.PATH!, HOME, XDG_STATE_HOME, XDG_RUNTIME_DIR: join(HOME, "run"), TMPDIR: dir, CLAUDE_BIN: fake, NO_COLOR: "1", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller",
     ...(start.name ? { AGENT_BUS_NAME: start.name } : {}), ...(start.config ? { CLAUDE_CONFIG_DIR: HOME + start.config } : {}),
+    // Nobody listens there: the stand-in for Claude starts no face.
+    ...(start.askAI ? { AGENT_BUS_ASK_AI_BRIDGE: join(HOME, "bridge.sock"), ASK_AI_CLI: "/nowhere/agent-bus" } : {}),
   } });
   const timer = setTimeout(() => proc.kill("SIGKILL"), 60_000);
   const said = await new Response(proc.stderr).text();
@@ -191,7 +202,7 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
   const got = JSON.parse(readFileSync(started, "utf8")) as { args: string[]; config: string };
   // The tools and the channel come first and are the same for all; the settings and a new session's ID are not decided here.
   const known = [...start.args.join(" ").matchAll(UUID), ...transcripts.map(t => [t.id])].map(m => m[0]);
-  const claude = got.args.slice(4).map(a => a.startsWith('{"enableAll') ? "<settings>" : a.replace(UUID, id => known.includes(id) ? id : "<new>"));
+  const claude = got.args.slice(got.args.indexOf("--channels") + 2).map(a => a.startsWith('{"enableAll') ? "<settings>" : a.replace(UUID, id => known.includes(id) ? id : "<new>"));
   return { ...start, claude, home: got.config.replace(HOME, "~") };
 }
 // A few at a time: every start is a whole launcher.

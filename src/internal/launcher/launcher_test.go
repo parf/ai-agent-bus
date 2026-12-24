@@ -64,6 +64,7 @@ type examples struct {
 type start struct {
 	What, Name, Config, Error, Home string
 	Args, Claude                    []string
+	AskAI                           bool
 }
 
 func load(t *testing.T) (e examples) {
@@ -288,7 +289,12 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if err != nil {
 		return nil, "", err
 	}
-	s, err := NewStart(append(rest, "--settings", "<settings>"), o.Prompt, o.Fresh)
+	s := Start{}
+	if c.AskAI {
+		s, err = NewAskAIStart(rest, o.Prompt, o.Fresh)
+	} else {
+		s, err = NewStart(append(rest, "--settings", "<settings>"), o.Prompt, o.Fresh)
+	}
 	if err != nil {
 		return nil, "", err
 	}
@@ -319,7 +325,7 @@ func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
 		args, configDir, err := decide(c, home, b, cwd)
 		want := strings.Replace(here(c.Error), "<marks>", b.dir, 1)
 		if configDir = strings.Replace(configDir, home, "~", 1); !sameWords(err, want) || !reflect.DeepEqual(args, c.Claude) || configDir != c.Home {
-			t.Errorf("%s (as %q):\n got %q %q %q\nwant %q %q %q", c.What, c.Name, args, configDir, said(err), c.Claude, c.Home, want)
+			t.Errorf("%s (as %q, Ask AI %v):\n got %q %q %q\nwant %q %q %q", c.What, c.Name, c.AskAI, args, configDir, said(err), c.Claude, c.Home, want)
 		}
 	}
 	for _, room := range e.Rooms {
@@ -438,6 +444,14 @@ func TestAskAIsSessionsOfEachRuntime(t *testing.T) {
 	for id, taken := range map[string]int{"label": 0, "named": 0, "mine": 1, "near": 1} {
 		if got, err := s.Candidates([]Session{{ID: id}}, b, ""); err != nil || len(got) != taken {
 			t.Errorf("%s: %v, %v; want %d", id, got, err, taken)
+		}
+	}
+	for _, base := range []string{"Ask AI", "#bus/ask-ai-owner@h"} {
+		if err := b.Save("base", Binding{"#codex/x", base}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.Candidates([]Session{{ID: "base"}}, b, ""); err != nil || len(got) != 1 {
+			t.Errorf("based on %s: %v, %v", base, got, err)
 		}
 	}
 	sessions := []Session{{ID: "label"}, {ID: "named"}, {ID: "near"}, {ID: "mine"}}
