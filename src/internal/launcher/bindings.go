@@ -66,27 +66,6 @@ func (b Bindings) Saved(id string) (*Binding, error) {
 	return &Binding{name, base}, nil
 }
 
-// Taken is a session whose binding has been read. Only Take makes one with a
-// session in it, and Start.Args wants it: no start can pass over a binding that
-// makes no sense.
-type Taken struct {
-	Saved   *Binding // nil without one
-	session Session
-}
-
-// Take reads the binding of the session that a start locked. Under an explicit
-// name, a resumed session must have that name already.
-func (b Bindings) Take(session Session, explicit string) (Taken, error) {
-	saved, err := b.Saved(session.ID)
-	if err != nil {
-		return Taken{}, err
-	}
-	if saved != nil && explicit != "" && !saved.fits(explicit) {
-		return Taken{}, errors.New("resumed session has a different bus name; use its existing identity")
-	}
-	return Taken{saved, session}, nil
-}
-
 // Save binds a session. A reader sees the old binding or the new one, never half.
 func (b Bindings) Save(id string, binding Binding) error {
 	var text bytes.Buffer

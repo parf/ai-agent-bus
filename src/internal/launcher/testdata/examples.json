@@ -1851,6 +1851,11 @@
      "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
      "at": 2000,
      "mark": "{\"name\":\"n\"}"
+    },
+    {
+     "id": "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+     "at": 1000,
+     "mark": ""
     }
    ],
    "starts": [
@@ -1992,6 +1997,179 @@
       "auto"
      ],
      "home": ""
+    },
+    {
+     "what": "--resume eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+     "args": [
+      "--resume",
+      "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+     ],
+     "error": "invalid session binding <marks>/8da1a4ae36969b24177c1e3749e68834017b395b29c2b3e52c92d407298fe8c3.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--dangerously-load-development-channels",
+     "args": [
+      "--dangerously-load-development-channels"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--dangerously-load-development-channels",
+     "args": [
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/b",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--dangerously-load-development-channels",
+     "args": [
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/new",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "--resume nobody --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "nobody",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--resume nobody --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "nobody",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/b",
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--resume nobody --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "nobody",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/new",
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/b",
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/new",
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/b",
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb --dangerously-load-development-channels",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/new",
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/b",
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/new",
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "-c --dangerously-load-development-channels",
+     "args": [
+      "-c",
+      "--dangerously-load-development-channels"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "-c --dangerously-load-development-channels",
+     "args": [
+      "-c",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/b",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
+    },
+    {
+     "what": "-c --dangerously-load-development-channels",
+     "args": [
+      "-c",
+      "--dangerously-load-development-channels"
+     ],
+     "name": "#claude/new",
+     "error": "invalid session binding <marks>/35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json: <parser>; remove it to continue"
     }
    ]
   }

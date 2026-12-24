@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"errors"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,8 +40,6 @@ func NewStart(args, prompt []string, fresh bool) (Start, error) {
 		return Start{}, errors.New("give a session ID or name to resume")
 	case s.newID != "" && !sessionID.MatchString(s.newID):
 		return Start{}, errors.New("invalid session ID")
-	case has(args, "--dangerously-load-development-channels"):
-		return Start{}, errors.New("use the approved agent-bus channel plugin; development channels are not supported")
 	}
 	return s, nil
 }
@@ -89,13 +88,51 @@ func (s Start) Candidates(sessions []Session, bindings Bindings, explicit string
 	return mine, nil
 }
 
-// Args are Claude's arguments for the session this start took. The mode is
-// always auto, whatever the person asked for. The prompt is last: Claude reads
-// no option behind "--".
-func (s Start) Args(taken Taken) []string {
+// Taken is what a start needs of the session it took. Take alone gives the
+// arguments, so no start can pass over a binding that makes no sense.
+type Taken struct {
+	Saved *Binding // nil without one
+	Args  []string // Claude's
+}
+
+// Take reads the binding of the session this start locked, one of its
+// Candidates or a new one. Under an explicit name, a resumed session must have
+// that name already.
+func (s Start) Take(session Session, bindings Bindings, explicit string) (Taken, error) {
+	if has(s.args, "--dangerously-load-development-channels") {
+		return Taken{}, errors.New("use the approved agent-bus channel plugin; development channels are not supported")
+	}
+	if !s.asksFor(session) {
+		return Taken{}, fmt.Errorf("session %q is not the one this start asks for", session.ID)
+	}
+	saved, err := bindings.Saved(session.ID)
+	if err != nil {
+		return Taken{}, err
+	}
+	if saved != nil && explicit != "" && !saved.fits(explicit) {
+		return Taken{}, errors.New("resumed session has a different bus name; use its existing identity")
+	}
+	return Taken{saved, s.claudeArgs(session)}, nil
+}
+
+func (s Start) asksFor(session Session) bool {
+	switch {
+	case session.ID == "":
+		return false
+	case s.newID != "":
+		return session.ID == s.newID
+	case s.resume != "":
+		return session.ID == s.resume || session.Title == s.resume
+	}
+	return !s.fresh || session.File == ""
+}
+
+// claudeArgs opens session. The mode is always auto, whatever the person asked
+// for. The prompt is last: Claude reads no option behind "--".
+func (s Start) claudeArgs(session Session) []string {
 	args := s.args
 	if s.newID == "" && (!s.resuming || has(args, continueFlags...)) {
-		args = append(taken.session.startArgs(), slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return slices.Contains(continueFlags, arg) })...)
+		args = append(session.startArgs(), slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return slices.Contains(continueFlags, arg) })...)
 	}
 	out := []string{}
 	for i := 0; i < len(args); i++ {

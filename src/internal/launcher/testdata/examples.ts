@@ -26,7 +26,7 @@ const attempt = <T>(f: () => T): T | { error: string } => {
 // What the parser says about broken text is its own; the words around it are ours.
 const markError = (error: string, marks: string) => error.replace(marks, "<marks>").replace(/^(invalid session binding [^:]+: )(?!name and base).*(; remove it to continue)$/s, "$1<parser>$2");
 const id = (letter: string) => [8, 4, 4, 4, 12].map(n => letter.repeat(n)).join("-");
-const [A, B, C, D] = ["a", "b", "c", "d"].map(id) as [string, string, string, string];
+const [A, B, C, D, E] = ["a", "b", "c", "d", "e"].map(id) as [string, string, string, string, string];
 
 // ── The launcher's own flags ────────────────────────────────────────────────
 const flags = [
@@ -116,9 +116,11 @@ const rooms: Room[] = [
     plain([], "#claude/a"), plain([], "#claude/b"), plain([], "#claude/b.2"), plain([], "#claude/new"), plain(["-c"], "#claude/a"), plain(["--fresh"], "#claude/a"),
     plain(["--resume", A], "#claude/a"), plain(["--resume", B], "#claude/a"),
   ] },
-  { what: "marks that make no sense", transcripts: [{ id: A, at: 4000, mark: "{" }, { id: B, at: 3000, bound: bound("#claude/b") }, { id: C, at: 2000, mark: '{"name":"n"}' }], starts: [
+  { what: "marks that make no sense", transcripts: [{ id: A, at: 4000, mark: "{" }, { id: B, at: 3000, bound: bound("#claude/b") }, { id: C, at: 2000, mark: '{"name":"n"}' }, { id: E, at: 1000, mark: "" }], starts: [
     plain([]), plain(["-c", "x"]), plain([], "#claude/b"), plain([], "#claude/new"), plain(["--resume", A]), plain(["--resume", A], "#claude/b"), plain(["--resume", B]), plain(["--resume", B], "#claude/b"),
-    plain(["--resume", C]), plain(["--session-id", A]), plain(["--session-id", D], "#claude/b"), plain(["--fresh"]), plain(["--fresh"], "#claude/b"),
+    plain(["--resume", C]), plain(["--session-id", A]), plain(["--session-id", D], "#claude/b"), plain(["--fresh"]), plain(["--fresh"], "#claude/b"), plain(["--resume", E]),
+    // Refused after the session is chosen, before its mark is read.
+    ...[[], ["--resume", "nobody"], ["--resume", A], ["--resume", B], ["--session-id", A], ["-c"]].flatMap(args => ["", "#claude/b", "#claude/new"].map(name => plain([...args, "--dangerously-load-development-channels"], name))),
   ] },
 ];
 const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
@@ -150,7 +152,7 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
     writeFileSync(join(projects, `${t.id}.jsonl`), t.title ? title(t.title) : "{}\n");
     utimesSync(join(projects, `${t.id}.jsonl`), t.at, t.at);
     if (t.bound) saved.save(t.id, t.bound.name, t.bound.base);
-    if (t.mark) writeFileSync(saved.file(t.id), t.mark);
+    if (t.mark !== undefined) writeFileSync(saved.file(t.id), t.mark);
   }
   let session = "";
   const bus = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
