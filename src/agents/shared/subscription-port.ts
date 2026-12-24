@@ -182,7 +182,7 @@ export class ChatSubscriptions {
       this.validate(selector);
       // Taken for a filter, it would wait for those very words and never say so. Only a new subscription is
       // refused: a stored one would turn damaged, and its creator could neither see nor delete it.
-      if (!this.options.selectors?.kinds && filter.trimStart().startsWith("kinds=")) throw noKinds();
+      if (!this.options.selectors?.kinds && /^\s*kinds=/i.test(filter)) throw noKinds();
     } catch (e) { return Promise.reject(e); }
     return this.run(() => this.engine.add(caller, target, selector, filter));
   }

@@ -383,14 +383,14 @@ const noKinds = "kinds= is not supported by this agent";
 test("an agent that offers no kinds refuses them by name, and the code says it all", async () => {
   const { subs, add, sent, writes } = chat(undefined);
   const why = (kinds?: string[], filter?: string) => add(kinds, filter).then(() => "stored", e => (e instanceof SubscriptionError ? e.code : `not a SubscriptionError: ${e}`));
-  // A JSON call can have white space in front.
-  for (const filter of ["kinds=edits", "kinds=messages,edits /x/", "kinds=", " kinds=edits", "\n\tkinds=edits"]) expect({ filter, why: await why(undefined, filter) }).toEqual({ filter, why: noKinds });
+  // A JSON call can have white space in front, and capitals are a slip.
+  for (const filter of ["kinds=edits", "kinds=messages,edits /x/", "kinds=", " kinds=edits", "\n\tkinds=edits", "Kinds=edits", " KINDS=edits"]) expect({ filter, why: await why(undefined, filter) }).toEqual({ filter, why: noKinds });
   expect(await why(["edits"])).toBe(noKinds);
   expect(writes()).toBe(0);
   // Whoever looks for the words themselves still can.
-  for (const filter of ["/kinds=/", "we use kinds="]) expect({ filter, why: await why(undefined, filter) }).toEqual({ filter, why: "stored" });
+  for (const filter of ["/kinds=/", "/Kinds=/i", "we use kinds="]) expect({ filter, why: await why(undefined, filter) }).toEqual({ filter, why: "stored" });
   await subs.deliver("C1", "U1", "we use kinds=edits", "x", "chat");
-  expect(sent).toHaveLength(2);
+  expect(sent).toHaveLength(3);
   subs.close();
 });
 

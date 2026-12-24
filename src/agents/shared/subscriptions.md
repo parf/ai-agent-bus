@@ -60,9 +60,9 @@ filter values remain inert and visible, rather than becoming match-all.
 `SubscriptionError.code` is stable; prose is not the parity contract. Initial
 codes: `invalid_target`, `invalid_selector`, `invalid_filter`, `invalid_id`,
 `limit`, `not_found`, `not_author`, `admission_refused`, `admission_unavailable`,
-`store_unknown`. The TypeScript chat adapters answer with the code alone, so
-they have one that is a whole sentence: `kinds= is not supported by this agent`,
-for a `sub add` that names kinds at an agent that offers none.
+`store_unknown`. `#telegram`, `#slack` and `#talk` answer with the code alone, so
+one code is a whole sentence: `kinds= is not supported by this agent`, for a
+`sub add` that names kinds at an agent that offers none.
 State is reloaded after an uncertain KV mutation; no send is
 retried to repair a counter write. Delivery warnings use `admission_refused`,
 `admission_unavailable`, `filter_invalid`, `filter_timeout`, `send_refused`,
