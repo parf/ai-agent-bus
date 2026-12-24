@@ -15,9 +15,11 @@ import { assertTestLoopback } from "../shared/test-network.ts";
 export type Login = { server: string; user: string; password: string; secret_sha: string };
 /** An HTTP answer. `data` is Talk's own payload; undefined with a 2xx means it was not Talk's. */
 export type Answer = { status: number; data?: any; given?: string; stamp?: string; retryAfter?: number; maintenance?: boolean };
-export type Request = { method: "GET" | "POST"; path: string; params?: Record<string, string | number>; waitS?: number };
+export type Request = { method: "GET" | "POST" | "PUT" | "DELETE"; path: string; params?: Record<string, string | number>; waitS?: number };
 
 export const chatPath = (token: string) => `/ocs/v2.php/apps/spreed/api/v1/chat/${encodeURIComponent(token)}`;
+export const messagePath = (token: string, id: string) => `${chatPath(token)}/${id}`;
+export const reactionPath = (token: string, id: string) => `/ocs/v2.php/apps/spreed/api/v1/reaction/${encodeURIComponent(token)}/${id}`;
 export const roomPath = "/ocs/v2.php/apps/spreed/api/v4/room";
 export const mePath = "/ocs/v2.php/cloud/user";
 export const capabilitiesPath = "/ocs/v2.php/cloud/capabilities";

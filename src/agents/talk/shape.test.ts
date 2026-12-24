@@ -14,12 +14,11 @@ test("the fake server answers in the shape the agent relies on", async () => {
   try {
     const written: Written[] = [];
     const acts: Acts = {
-      remove: async w => fake.remove("team1234", w.id, w.by.user), edit: async (w, message) => fake.edit("team1234", w.id, w.by.user, message),
-      react: async (w, emoji) => fake.react("team1234", w.id, w.by.user, emoji), unreact: async (w, emoji) => fake.unreact("team1234", w.id, w.by.user, emoji),
+      unreact: async (w, emoji) => fake.unreact("team1234", w.id, w.by.user, emoji),
       takeOut: async who => fake.people("team1234", a.user, "removed", who.user), putIn: async who => fake.people("team1234", a.user, "added", who.user),
     };
     expect(await shapeFaults(a, b, "team1234", written, acts)).toEqual([]);
-    expect(written.length).toBe(8);
+    expect(written.length).toBe(9);
     // What a real server with a memory cache does as well: asked for the place itself, it does not see a reaction at once.
     const last = fake.say("team1234", "ann", "the last one").id, ask = async (from: number) => (await talkCall(a, { method: "GET", path: chatPath("team1234"), params: { lookIntoFuture: 1, lastKnownMessageId: from, timeout: 0 } })).data?.map((row: any) => row.systemMessage);
     expect(await ask(last)).toBeUndefined();

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { changed, FakeTalk, ocs } from "./fake-talk.ts";
-import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, readRefusal, Stopped, Talk, talkCall, whyNoList, whyNot, type Answer, type Login, type Refusal } from "./talkapi.ts";
+import { chatPath, DeadlinePassed, LoginRefused, mePath, messagePath, NoAnswer, noTalk, readRefusal, Stopped, Talk, talkCall, whyNoList, whyNot, type Answer, type Login, type Refusal } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
 setDefaultTimeout(30_000);
 
@@ -45,8 +45,9 @@ test("a read is asked again once after a 5xx, a write never", async () => {
   expect(fake.requests.length).toBe(2);
   fake.rules = [{ path: /./, answer: () => ocs(502, null) }];
   fake.requests.length = 0;
-  expect((await talkCall(login, post)).status).toBe(502);
-  expect(fake.requests.length).toBe(1);
+  const edit = { method: "PUT", path: messagePath("team1234", "5"), params: { message: "ü" } } as const, remove = { method: "DELETE", path: messagePath("team1234", "5") } as const;
+  for (const write of [post, edit, remove]) expect((await talkCall(login, write)).status).toBe(502);
+  expect(fake.requests.map(r => [r.method, r.path.split("/chat/")[1], r.params])).toEqual([["POST", "team1234", post.params], ["PUT", "team1234/5", edit.params], ["DELETE", "team1234/5", {}]]);
   fake.rules = [{ path: /./, answer: () => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }) }];
   fake.requests.length = 0;
   expect(whyNot(await talkCall(login, me))).toBe("the server is in maintenance mode (503)");

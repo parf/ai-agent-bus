@@ -129,7 +129,7 @@ export class FakeTalk {
 
   private async answer(r: Request): Promise<Response> {
     const url = new URL(r.url), params = Object.fromEntries(url.searchParams);
-    if (r.method === "POST") for (const [k, v] of new URLSearchParams(await r.text())) params[k] = v;
+    if (r.method !== "GET") for (const [k, v] of new URLSearchParams(await r.text())) params[k] = v;
     const basic = Buffer.from((r.headers.get("authorization") ?? "").replace(/^Basic /, ""), "base64").toString(), colon = basic.indexOf(":");
     const user = basic.slice(0, Math.max(0, colon)), password = basic.slice(colon + 1);
     const seen: Seen = { method: r.method, path: url.pathname, params, user, agent: r.headers.get("user-agent") ?? "" };
@@ -142,12 +142,40 @@ export class FakeTalk {
     if (path === "/cloud/user") return ocs(200, { id: user, enabled: true, displayname: this.accounts.get(user)!.name, "display-name": this.accounts.get(user)!.name });
     if (path === "/cloud/capabilities") return ocs(200, { version: { string: "35.0.4" }, capabilities: { spreed: { features: ["chat-v2"], config: { chat: { "max-length": 32000 } }, version: "25.0.10" } } });
     if (path === "/apps/spreed/api/v4/room") return this.list(user, Number(params.modifiedSince ?? 0));
-    const [, kind, token, rest] = /^\/apps\/spreed\/api\/(?:v4\/(room)|v1\/chat)\/([a-z0-9]{4,30})(?:\/(\w+))?$/.exec(path) ?? [];
+    const [, kind, token, rest] = /^\/apps\/spreed\/api\/(v4\/room|v1\/chat|v1\/reaction)\/([a-z0-9]{4,30})(?:\/(\w+))?$/.exec(path) ?? [];
     const room = token === undefined ? undefined : this.rooms.get(token);
     if (!room || !room.members.includes(user)) return ocs(404, token === undefined ? [] : null);
-    if (kind) return rest === "participants" ? ocs(200, room.members.map((id, i) => ({ attendeeId: i + 1, actorType: "users", actorId: id, displayName: this.accounts.get(id)?.name ?? id, participantType: i === 0 ? 1 : 3, sessionIds: [], inCall: 0 }))) : ocs(404, []);
+    if (kind === "v4/room") return rest === "participants" ? ocs(200, room.members.map((id, i) => ({ attendeeId: i + 1, actorType: "users", actorId: id, displayName: this.accounts.get(id)?.name ?? id, participantType: i === 0 ? 1 : 3, sessionIds: [], inCall: 0 }))) : ocs(404, []);
     if (room.lobby) return ocs(412, null);
-    return r.method === "POST" ? this.post(room, user, params) : this.chat(room, params, r.signal);
+    if (rest === undefined) return r.method === "POST" ? this.post(room, user, params) : this.chat(room, params, r.signal);
+    if (room.readOnly) return ocs(403, null);
+    const row = room.messages.find(m => m.id === Number(rest));
+    return kind === "v1/reaction" ? this.reaction(room, user, row, params.reaction ?? "") : this.change(room, user, row, r.method === "DELETE" ? undefined : params.message ?? "");
+  }
+
+  /** Change one message to `text`, or delete it without one, as far as the account may. */
+  private change(room: FakeRoom, user: string, row: Row | undefined, text: string | undefined): Response {
+    if (!row) return ocs(404, { error: "message" });
+    // A moderator, here the first member, may change everybody's messages, except in a one-to-one conversation.
+    if (row.actorId !== user && (room.type === 1 || room.members[0] !== user)) return ocs(403, { error: "permission" });
+    if (row.messageType !== "comment") return ocs(405, { error: "message" });
+    if (text === undefined) this.remove(room.token, row.id, user);
+    else {
+      if (row.timestamp < this.now() - 24 * 3600) return ocs(400, { error: "age" });
+      if (text.trim() === "") return ocs(400, { error: "message" });
+      if ([...text].length > 32000) return ocs(413, { error: "message" });
+      this.edit(room.token, row.id, user, text);
+    }
+    return ocs(200, room.messages.at(-1));
+  }
+
+  /** React to one message. The answer has everybody's reactions to it, and a refusal does not say why. */
+  private reaction(room: FakeRoom, user: string, row: Row | undefined, emoji: string): Response {
+    if (!row) return ocs(404, null);
+    if (row.messageType !== "comment" || !/^\p{RGI_Emoji}$/v.test(emoji)) return ocs(400, null);
+    const all = () => room.messages.filter(m => m.systemMessage === "reaction" && m.parent?.id === row.id), again = all().some(m => m.actorId === user && m.message === emoji);
+    if (!again) this.react(room.token, row.id, user, emoji);
+    return ocs(again ? 200 : 201, Object.groupBy(all(), m => m.message));
   }
 
   private list(user: string, since: number): Response {
