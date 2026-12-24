@@ -444,6 +444,11 @@ func TestARecordThatSomebodyUsedStays(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "#tool names it"},
+		"a grant to it with a role": {func(t *testing.T, c *busclient.Client) {
+			if _, err := c.Register(t.Context(), protocol.Record{Name: "#tool", Kind: protocol.KindAgent, Allow: []string{auto + "(read)"}}, true); err != nil {
+				t.Fatal(err)
+			}
+		}, "#tool names it"},
 		"nothing": {func(*testing.T, *busclient.Client) {}, ""},
 		"its removal": {func(t *testing.T, c *busclient.Client) {
 			if err := c.Unregister(t.Context(), auto); err != nil {

@@ -394,7 +394,9 @@ var liveFields = []string{"can_manage", "can_transfer", "readers", "last_used", 
 // used it since, or another record names it: the bus takes a dropped name out of
 // every access list. The bus has no "drop it if it is unchanged", so a change
 // between the look and the drop is lost, and so are a lock, a big file and a
-// grant in a record that the person cannot see: no listing shows them.
+// grant in a record that the person cannot see: no listing shows them. When a
+// drop hangs until the time is up, the binding stays, though the record may be
+// gone.
 func (c *Claim) giveBack(ctx context.Context) error {
 	all, at, err := c.look(ctx)
 	if err != nil {
@@ -463,11 +465,13 @@ func (c *Claim) look(ctx context.Context) (all []map[string]any, at int, err err
 	return all, slices.IndexFunc(all, func(r map[string]any) bool { return r["name"] == c.name }), nil
 }
 
-// names says whether name is one of the values in v.
+// names says whether name is one of the values in v, or a grant to it with
+// roles, "#a(read)", which the bus drops with the name too.
 func names(v any, name string) bool {
 	switch v := v.(type) {
 	case string:
-		return v == name
+		actor, _, _ := strings.Cut(v, "(")
+		return strings.TrimSpace(actor) == name
 	case []any:
 		return slices.ContainsFunc(v, func(v any) bool { return names(v, name) })
 	case map[string]any:
