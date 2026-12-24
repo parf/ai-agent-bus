@@ -669,6 +669,26 @@ test("positions of another server or account are not used", async () => {
   }
 });
 
+test("what a poll of the old account brings is asked for again by the new one, and comes once, also after a restart", async () => {
+  begin();
+  const other = fake.account("agentbus2", "AgentBus Two");
+  fake.room("team1234", ["agentbus", "agentbus2", "ann"]);
+  fake.say("team1234", "ann", "old");
+  const r = agent(); r.need.add("team1234");
+  await r.start();
+  await until("the poll", () => fake.held === 1);
+  r.login = other; r.receiver.refresh();
+  await until("the change", () => r.lines.length > 0);
+  await r.looks();
+  const said = fake.say("team1234", "ann", "for the new one");
+  await until("it", () => r.heard.length > 0);
+  await until("the save", () => spots(r).team1234?.last === String(said.id));
+  me = other;
+  const again = await agent(await r.end()).start();
+  await again.looks();
+  expect([r.texts(), again.texts(), r.lines]).toEqual([["for the new one"], [], ["the server or the account changed; receiving starts from now"]]);
+});
+
 test("a server that does not hold a poll is not asked without a pause", async () => {
   begin();
   fake.room("team1234", ["agentbus", "ann"]);
