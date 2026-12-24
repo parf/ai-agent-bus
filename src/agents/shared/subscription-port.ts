@@ -81,6 +81,9 @@ export class ChatPort implements Port {
         // and catchup to the Slack catch-up's marks.
         if (kind === "string" && typeof name === "string" &&
             (["reply_routes", "offset", "chats", "users", "catchup"].includes(name) || /^seen:-?[0-9]+$/.test(name))) continue;
+        // Set aside for what an agent writes on its own page. No agent writes it
+        // yet: one that does can then be put back to a version that knows the key.
+        if (kind === "json" && name === "notices") continue;
         if (kind !== "json" || typeof name !== "string" || !/^sub\.[0-9a-f]{12}$/.test(name))
           throw Error("unsupported subscription state: key");
         try {

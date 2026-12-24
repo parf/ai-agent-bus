@@ -263,6 +263,17 @@ m('kinds-key-unnamed', PORT, 'if (Object.hasOwn(selector, "kinds") && !caps.kind
 m('kinds-damaged-by-filter', PORT, 'rows.set(name, value);', 'rows.set(name, String(value.filter).startsWith("kinds=") ? "damaged" : value);', S, 'from before stays')
 m('kinds-unlisted', PORT, '${named(r.selector, "kinds", "kinds")}', '', S, LIST)
 m('kinds-listed-last', PORT, '${named(r.selector, "kinds", "kinds")} filter=${JSON.stringify(r.filter)}', ' filter=${JSON.stringify(r.filter)}${named(r.selector, "kinds", "kinds")}', S, LIST)
+# --- the one key beside the rows that the loader passes over
+SUBS, KNOWN, UNKNOWN = '../slack/subs.test.ts', 'unrelated current chat state', 'unsupported subscription formats'
+NOTICES = 'if (kind === "json" && name === "notices") continue;'
+m('notices-refused', PORT, NOTICES, '', SUBS, KNOWN)
+m('notices-read-first', PORT, NOTICES, 'if (kind === "json" && name === "notices") { await kv.get("json", name, this.operation()); continue; }', SUBS, KNOWN)
+m('notices-any-kind', PORT, NOTICES, 'if (name === "notices") continue;', SUBS, UNKNOWN)
+m('notices-by-beginning', PORT, NOTICES, 'if (kind === "json" && String(name).startsWith("notices")) continue;', SUBS, UNKNOWN)
+m('notices-by-end', PORT, NOTICES, 'if (kind === "json" && String(name).endsWith("notices")) continue;', SUBS, UNKNOWN)
+m('notices-any-case', PORT, NOTICES, 'if (kind === "json" && String(name).toLowerCase() === "notices") continue;', SUBS, UNKNOWN)
+m('notices-every-json', PORT, NOTICES, 'if (kind === "json" && !/^sub\\.[0-9a-f]{12}$/.test(String(name))) continue;', SUBS, UNKNOWN)
+m('notices-ends-the-list', PORT, NOTICES, 'if (kind === "json" && name === "notices") break;', SUBS, UNKNOWN)
 
 
 def tests(file):

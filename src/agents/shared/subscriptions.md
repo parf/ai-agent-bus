@@ -51,9 +51,11 @@ A damaged stored row is listed only to direct source Owner/Maintainers as
 and it counts toward the subscription limit ([decision](../../../Plans/R1.0-Release/subscriptions.md#one-behaviour)).
 
 Persist only the current `sub.<id>` shape. Adapters refuse unsupported IDs,
-fields, journals and standalone counters before serving or forwarding; they never
-convert, guess, delete or replay that state. Current malformed filter values remain
-inert and visible, rather than becoming match-all.
+fields, journals and standalone counters before serving or forwarding; they
+never convert, guess, delete or replay that state. The TypeScript chat adapters
+(telegram, slack, talk) pass over one JSON key beside the rows, unread:
+`notices`, set aside for what an agent writes on its own page. Current malformed
+filter values remain inert and visible, rather than becoming match-all.
 
 `SubscriptionError.code` is stable; prose is not the parity contract. Initial
 codes: `invalid_target`, `invalid_selector`, `invalid_filter`, `invalid_id`,

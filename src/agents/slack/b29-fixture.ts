@@ -9,14 +9,14 @@ export const owner = { from: "owner@fixture", roles: ["owner"] };
 export const row = (id = "000000000001", changes: Partial<Row> = {}): Row => ({ id, target: "#target", selector: { channel: "C1" }, filter: "", created_by: caller.from, created_at: "2026-10-30T00:00:00.000Z", sent: 0, dropped: 0, ...changes });
 export function fixture(initial: Record<string, any> = {}) {
   const values = new Map(Object.entries(structuredClone(initial)));
-  const sent: { target: string; body: string; options: any }[] = [], warnings: string[] = [], checks: string[] = [];
+  const sent: { target: string; body: string; options: any }[] = [], warnings: string[] = [], checks: string[] = [], reads: string[] = [];
   let writes = 0;
   const state = { allowed: true, sourceAllowed: true, unavailable: false, kind: "agent", refusal: false, uncertain: false,
     beforeWrite: undefined as undefined | ((kind: string, key: string, value: any) => void),
     afterWrite: undefined as undefined | ((kind: string, key: string, value: any) => void),
   };
   const kv = {
-    async get(kind: string, key: string) { if (!values.has(`${kind}:${key}`)) throw new KVNotFound("none"); return { value: structuredClone(values.get(`${kind}:${key}`)) }; },
+    async get(kind: string, key: string) { reads.push(`${kind}:${key}`); if (!values.has(`${kind}:${key}`)) throw new KVNotFound("none"); return { value: structuredClone(values.get(`${kind}:${key}`)) }; },
     async list() { return Object.fromEntries(["json", "int", "string"].map(kind => [kind, [...values.keys()].filter(k => k.startsWith(kind + ":")).map(k => ({ name: k.slice(kind.length + 1) }))])); },
     async set(kind: string, key: string, value: any, options: { mode: string }) {
       state.beforeWrite?.(kind, key, value);
@@ -48,5 +48,5 @@ export function fixture(initial: Record<string, any> = {}) {
   const port = new ChatPort(bus, source);
   const make = (selectors: { mentions?: boolean; thread_reply?: boolean } = { mentions: true, thread_reply: true }) =>
     new ChatSubscriptions(port, { resolve: async channel => channel === "#dev" ? "C1" : channel, warning: (code, id) => warnings.push(`${id}:${code}`), selectors });
-  return { values, sent, warnings, checks, state, kv, port, make, bus, writes: () => writes };
+  return { values, sent, warnings, checks, reads, state, kv, port, make, bus, writes: () => writes };
 }

@@ -63,6 +63,15 @@ test("unsupported subscription formats refuse without writes or delivery", async
     {"json:migration.sub.deadbeef": {oldKey:"sub.deadbeef",nextKey:"sub.deadbeef0000"}},
     {"int:stat.deadbeef.forwarded": 7n},
     {"string:stat.deadbeef.last_error": "refused"},
+    // Of the notices, only the one JSON key by its whole name is known.
+    {"string:notices": "{}"},
+    {"int:notices": 7n},
+    {"json:notices2": {v:1}},
+    {"json:notices.old": {v:1}},
+    {"json:my-notices": {v:1}},
+    {"json:Notices": {v:1}},
+    {"json:notice": {v:1}},
+    {"json:notices": {v:1}, "json:other": {v:1}},
   ]) {
     const f=fixture(initial), s=f.make(), before=structuredClone(f.values);
     await expect(s.ready()).rejects.toMatchObject({code:"store_unknown"});
@@ -72,9 +81,10 @@ test("unsupported subscription formats refuse without writes or delivery", async
 });
 
 test("current rows and unrelated current chat state reload unchanged", async () => {
-  const f=fixture({"json:sub.000000000001":row("000000000001",{sent:7,dropped:3}),"string:reply_routes":"{}","string:offset":"12","string:seen:123":"[]","string:users":"[]","string:chats":"[]"}), s=f.make();
+  const f=fixture({"json:sub.000000000001":row("000000000001",{sent:7,dropped:3}),"string:reply_routes":"{}","string:offset":"12","string:seen:123":"[]","string:users":"[]","string:chats":"[]","json:notices":{v:1}}), s=f.make();
   const before=structuredClone(f.values);
-  await s.ready();
+  await expect(s.ready()).resolves.toBeUndefined();
+  expect(f.reads).toEqual(["json:sub.000000000001"]);
   expect(await s.list(owner)).toEqual([row("000000000001",{sent:7,dropped:3})]);
   expect(f.values).toEqual(before); expect(f.writes()).toBe(0); s.close();
 });
