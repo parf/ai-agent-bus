@@ -146,6 +146,9 @@ func (s Start) asksFor(session Session) bool {
 // for. The prompt is last: Claude reads no option behind "--".
 func (s Start) claudeArgs(session Session) []string {
 	args := s.args
+	if s.newID == "" && s.resuming {
+		args = resumeByID(args, session.ID)
+	}
 	if s.newID == "" && (!s.resuming || has(args, continueFlags...)) {
 		args = append(session.startArgs(), slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return slices.Contains(continueFlags, arg) })...)
 	}
@@ -164,6 +167,25 @@ func (s Start) claudeArgs(session Session) []string {
 
 // option is the value of the first of names that has one. A next argument that
 // starts with a dash is none.
+// resumeByID puts the chosen session's ID in every place where the start asks
+// for one: a title may have two sessions, and Claude would look for itself.
+func resumeByID(args []string, id string) []string {
+	var out []string
+	for i, arg := range args {
+		name, _, valued := strings.Cut(arg, "=")
+		switch {
+		case slices.Contains(resumeFlags, arg):
+			out = append(out, arg, id)
+		case i > 0 && slices.Contains(resumeFlags, args[i-1]) && !strings.HasPrefix(arg, "-"):
+		case valued && slices.Contains(resumeFlags, name):
+			out = append(out, name+"="+id)
+		default:
+			out = append(out, arg)
+		}
+	}
+	return out
+}
+
 func option(args []string, names ...string) string {
 	for i, arg := range args {
 		for _, name := range names {
