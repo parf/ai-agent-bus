@@ -1,0 +1,513 @@
+package launcher
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// The tests start this binary again as the other launcher, one that can be killed.
+func TestMain(m *testing.M) {
+	if dir := os.Getenv("LOCK_PEER"); dir != "" {
+		servePeer(dir)
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func servePeer(dir string) {
+	time.AfterFunc(time.Minute, func() { os.Exit(3) }) // never outlives its test for long
+	b, err := OpenBindings(dir, "claude")
+	l, err2 := OpenLocks(b)
+	if err != nil || err2 != nil {
+		panic(fmt.Sprint(err, err2))
+	}
+	for in := bufio.NewScanner(os.Stdin); in.Scan(); {
+		var o [3]string
+		if err := json.Unmarshal(in.Bytes(), &o); err != nil {
+			panic(err)
+		}
+		var said any
+		var err error
+		switch o[0] {
+		case "pid":
+			said = os.Getpid()
+		case "lock":
+			said, err = l.Lock(o[1])
+		case "holds":
+			said = l.Holds(o[1])
+		case "holder":
+			said, err = l.Holder(o[1])
+		case "pass":
+			said, err = l.Pass(o[1], o[2])
+		case "settle":
+			said, err = l.Settle(o[1], o[2])
+		case "unlock":
+			said, err = 0, l.Unlock(o[1])
+		case "close":
+			said, err = 0, l.Close()
+		}
+		if err != nil {
+			said = err.Error()
+		}
+		text, _ := json.Marshal(said)
+		fmt.Println(string(text))
+	}
+}
+
+type peer struct {
+	t    *testing.T
+	kind string
+	cmd  *exec.Cmd
+	in   *json.Encoder
+	out  *json.Decoder
+	pid  int
+}
+
+// startPeer is a launcher of its own, "go" or "bun", with its locks in dir.
+func startPeer(t *testing.T, kind, dir string) *peer {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/locks.ts", dir)
+	if kind == "go" {
+		cmd = exec.CommandContext(t.Context(), os.Args[0])
+		cmd.Env = append(os.Environ(), "LOCK_PEER="+dir)
+	}
+	cmd.Stderr = os.Stderr
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	p := &peer{t: t, kind: kind, cmd: cmd, in: json.NewEncoder(in), out: json.NewDecoder(out), pid: cmd.Process.Pid}
+	t.Cleanup(p.kill)
+	p.out.UseNumber() // a pid may have seven digits
+	p.is(p.pid, "pid")
+	return p
+}
+
+func (p *peer) kill() { _ = p.cmd.Process.Kill(); _ = p.cmd.Wait() }
+
+// is gives an order and compares the answer.
+func (p *peer) is(want any, order ...string) {
+	p.t.Helper()
+	if err := p.in.Encode(append(order, "", "")[:3]); err != nil {
+		p.t.Fatal(err)
+	}
+	var said any
+	if err := p.out.Decode(&said); err != nil {
+		p.t.Fatalf("%s %v: %v", p.kind, order, err)
+	}
+	if fmt.Sprint(said) != fmt.Sprint(want) {
+		p.t.Errorf("%s %v: %v, want %v", p.kind, order, said, want)
+	}
+}
+
+func lockDir(dir, key string) string { return filepath.Join(dir, hash(key)+".lock") }
+
+func filesIn(dir string) (names []string) {
+	in, _ := os.ReadDir(dir)
+	for _, f := range in {
+		names = append(names, f.Name())
+	}
+	return names
+}
+
+func owned(t *testing.T, dir, key string, want ...string) {
+	t.Helper()
+	if got := filesIn(lockDir(dir, key)); !slices.Equal(got, want) {
+		t.Errorf("the lock %s has %v, want %v", key, got, want)
+	}
+}
+
+// Each scenario with both launchers in every place, bun beside bun too: that is what today's do.
+func TestLocksAreSharedWithTodaysLauncher(t *testing.T) {
+	const name, offer = "bus:#claude/ä@h", "take-over:#claude/ä@h"
+	for _, s := range []struct {
+		name string
+		run  func(t *testing.T, dir string, a, b, c *peer)
+	}{
+		{"a living launcher's lock is refused, and an ended one's is gone", func(t *testing.T, dir string, a, b, c *peer) {
+			b.is(0, "holder", name)
+			a.is(true, "lock", name)
+			a.is(true, "lock", name)
+			b.is(false, "lock", name)
+			b.is(a.pid, "holder", name)
+			b.is(0, "unlock", name) // not b's
+			b.is(0, "close")
+			a.is(true, "holds", name)
+			b.is(false, "holds", name)
+			b.is(true, "lock", offer) // another key
+			a.is(0, "unlock", name)
+			a.is(false, "holds", name)
+			b.is(true, "lock", name)
+			b.is(0, "close")
+			if left := filesIn(dir); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		}},
+		{"a killed launcher's lock is free", func(t *testing.T, dir string, a, b, c *peer) {
+			a.is(true, "lock", name)
+			a.kill()
+			b.is(a.pid, "holder", name)
+			b.is(true, "lock", name)
+			b.is(b.pid, "holder", name)
+			c.is(false, "lock", name)
+		}},
+		{"a lock is passed on", func(t *testing.T, dir string, a, b, c *peer) {
+			a.is(true, "lock", name)
+			b.is(true, "lock", offer)
+			theirs := filesIn(lockDir(dir, offer))
+			c.is(0, "pass", name, offer) // not c's to give
+			a.is(b.pid, "pass", name, offer)
+			a.is(false, "holds", name)
+			owned(t, dir, name, theirs...)
+			c.is(false, "lock", name)
+			b.is(true, "settle", name, offer)
+			b.is(false, "holds", offer)
+			if _, err := os.Lstat(lockDir(dir, offer)); err == nil {
+				t.Error("the offer is still there")
+			}
+			c.is(b.pid, "holder", name)
+			a.is(0, "close") // the old launcher's end leaves it alone
+			c.is(false, "lock", name)
+			b.is(0, "unlock", name)
+			c.is(true, "lock", name)
+		}},
+		{"who waits no more gets nothing", func(t *testing.T, dir string, a, b, c *peer) {
+			a.is(true, "lock", name)
+			mine := filesIn(lockDir(dir, name))
+			a.is(0, "pass", name, offer)
+			b.is(true, "lock", offer)
+			b.is(false, "settle", name, offer)
+			b.is(false, "settle", name, offer)
+			a.is(0, "pass", name, offer)
+			b.is(true, "lock", offer)
+			b.kill()
+			a.is(0, "pass", name, offer)
+			owned(t, dir, name, mine...)
+			a.is(true, "holds", name)
+		}},
+		{"the old launcher died before it removed its own", func(t *testing.T, dir string, a, b, c *peer) {
+			a.is(true, "lock", name)
+			b.is(true, "lock", offer)
+			theirs := filesIn(lockDir(dir, offer))
+			if err := os.Rename(filepath.Join(lockDir(dir, offer), theirs[0]), filepath.Join(lockDir(dir, name), theirs[0])); err != nil {
+				t.Fatal(err)
+			}
+			c.is(0, "holder", name)
+			c.is(false, "lock", name)
+			a.kill()
+			c.is(false, "lock", name)
+			b.is(true, "settle", name, offer)
+			owned(t, dir, name, theirs...)
+		}},
+		{"the old launcher ends before it removed its own", func(t *testing.T, dir string, a, b, c *peer) {
+			a.is(true, "lock", name)
+			b.is(true, "lock", offer)
+			theirs := filesIn(lockDir(dir, offer))
+			if err := os.Rename(filepath.Join(lockDir(dir, offer), theirs[0]), filepath.Join(lockDir(dir, name), theirs[0])); err != nil {
+				t.Fatal(err)
+			}
+			a.is(0, "close")
+			owned(t, dir, name, theirs...)
+			c.is(false, "lock", name)
+		}},
+		{"both died in the middle", func(t *testing.T, dir string, a, b, c *peer) {
+			a.is(true, "lock", name)
+			b.is(true, "lock", offer)
+			theirs := filesIn(lockDir(dir, offer))
+			if err := os.Rename(filepath.Join(lockDir(dir, offer), theirs[0]), filepath.Join(lockDir(dir, name), theirs[0])); err != nil {
+				t.Fatal(err)
+			}
+			b.kill()
+			c.is(false, "lock", name)
+			a.kill()
+			c.is(true, "lock", name)
+			c.is(true, "lock", offer)
+		}},
+		{"what a launcher left that died while it took or gave up a lock", func(t *testing.T, dir string, a, b, c *peer) {
+			if err := os.Mkdir(lockDir(dir, name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			a.is(true, "lock", name)
+			// No launcher of today wrote these: nobody touches them.
+			for file, text := range map[string]string{"pid": "999999999", "pid.0": "", "pid.1": "0", "pid.2": "1 2", "pid.3": "-999999", "other": "1"} {
+				key := "odd " + file
+				if err := os.MkdirAll(lockDir(dir, key), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(lockDir(dir, key), file), []byte(text), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				a.is(false, "lock", key)
+				a.is(0, "holder", key)
+				owned(t, dir, key, file)
+			}
+		}},
+	} {
+		for _, kinds := range []string{"go go go", "go bun go", "bun go go", "bun go bun", "go go bun", "go bun bun", "bun bun go", "bun bun bun"} {
+			t.Run(s.name+": "+kinds, func(t *testing.T) {
+				t.Parallel()
+				dir, k := filepath.Join(t.TempDir(), "sessions"), strings.Fields(kinds)
+				s.run(t, dir, startPeer(t, k[0], dir), startPeer(t, k[1], dir), startPeer(t, k[2], dir))
+			})
+		}
+	}
+}
+
+func openLocks(t *testing.T, dir string) *Locks {
+	t.Helper()
+	b, err := OpenBindings(dir, "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := OpenLocks(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+func putOwner(t *testing.T, dir, key, file string, pid int) {
+	t.Helper()
+	if err := os.MkdirAll(lockDir(dir, key), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(lockDir(dir, key), file), []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deadPid(t *testing.T) int {
+	t.Helper()
+	gone := exec.Command("true")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return gone.Process.Pid
+}
+
+func TestAnotherProgramWithADeadLaunchersPidHoldsNothing(t *testing.T) {
+	if _, err := OpenLocks(Bindings{}); err == nil {
+		t.Error("locks in no directory")
+	}
+	dir := t.TempDir()
+	l, id := openLocks(t, dir), "pid.00000000-0000-4000-8000-000000000000"
+	if ok, err := l.Lock("mine"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	mine, other := filesIn(lockDir(dir, "mine")), os.Getppid()
+	if runtime.GOOS != "linux" {
+		if !ownerName.MatchString(mine[0]) || ownerStart.MatchString(mine[0]) {
+			t.Errorf("wrote %v", mine)
+		}
+		return
+	}
+	now, space := startTime(other), pidSpace()
+	if !strings.HasSuffix(mine[0], "-"+startTime(os.Getpid())+"-"+space) || !ownerStart.MatchString(mine[0]) || !ownerName.MatchString(mine[0]) || now == "" || space == "" {
+		t.Fatalf("wrote %v; start time %q in %q", mine, now, space)
+	}
+	for says, free := range map[string]bool{
+		"-" + now + "-" + space:                 false,
+		"-" + now + "0-" + space:                true,
+		"-" + now[:len(now)-1] + "-" + space:    true,
+		"-1-" + space:                           true,
+		"-" + now + "0-" + space + "0":          false, // another container's
+		"-" + now + "0-" + space[:len(space)-1]: false,
+		"-" + now + "0":                         false, // says not where it counts
+		"":                                      false, // an older launcher's
+		"-" + now + "0-" + space + "-1":         false, // a later one's
+	} {
+		putOwner(t, dir, "x"+says, id+says, other)
+		if pid, err := l.Holder("x" + says); pid != other || err != nil {
+			t.Errorf("%q: held by %d, %v", says, pid, err)
+		}
+		if ok, err := l.Lock("x" + says); ok != free || err != nil {
+			t.Errorf("%q: taken %v, %v; want %v", says, ok, err, free)
+		}
+		// Nor is a lock passed to it.
+		putOwner(t, dir, "offer"+says, id+says, other)
+		if _, err := l.Lock("given" + says); err != nil {
+			t.Fatal(err)
+		}
+		if pid, err := l.Pass("given"+says, "offer"+says); pid != 0 == free || err != nil {
+			t.Errorf("%q: passed to %d, %v", says, pid, err)
+		}
+	}
+	for _, says := range []string{"", "-1-" + space, "-1-1"} {
+		putOwner(t, dir, "dead"+says, id+says, deadPid(t))
+		if ok, err := l.Lock("dead" + says); !ok || err != nil {
+			t.Errorf("a dead launcher's, %q: %v, %v", says, ok, err)
+		}
+	}
+	// Another account's process, which this one may not signal, is there all the same.
+	putOwner(t, dir, "root", id, 1)
+	if ok, err := l.Lock("root"); ok || err != nil {
+		t.Errorf("a lock with a living pid of another account: %v, %v", ok, err)
+	}
+	// A program may be called anything.
+	odd := filepath.Join(t.TempDir(), "a) b (c) 1 2")
+	if err := os.Symlink("/bin/sleep", odd); err != nil {
+		t.Fatal(err)
+	}
+	sleep := exec.CommandContext(t.Context(), odd, "60")
+	if err := sleep.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sleep.Process.Kill(); _ = sleep.Wait() })
+	mineAt, _ := strconv.Atoi(startTime(os.Getpid()))
+	if at, err := strconv.Atoi(startTime(sleep.Process.Pid)); err != nil || at < mineAt || at > mineAt+6000 {
+		t.Errorf("%s started at %d, %v; this test at %d", odd, at, err, mineAt)
+	}
+	// One living owner is enough.
+	putOwner(t, dir, "two", id+"-1-"+space, other)
+	putOwner(t, dir, "two", "pid.f0000000-0000-4000-8000-000000000000", other)
+	if ok, err := l.Lock("two"); ok || err != nil {
+		t.Errorf("a lock with a living owner beside a dead one: %v, %v", ok, err)
+	}
+}
+
+// macOS has no /proc, and one may hide its processes.
+func TestWithoutAStartTimeThePidAloneDecides(t *testing.T) {
+	space := pidSpace()
+	defer func(was string) { proc = was }(proc)
+	proc = t.TempDir()
+	dir, id := t.TempDir(), "pid.00000000-0000-4000-8000-000000000000"
+	l := openLocks(t, dir)
+	if ok, err := l.Lock("mine"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	mine := filesIn(lockDir(dir, "mine"))[0]
+	if !ownerName.MatchString(mine) || len(mine) != len(id) {
+		t.Errorf("wrote %s", mine)
+	}
+	if st, err := os.Stat(filepath.Join(lockDir(dir, "mine"), mine)); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("an owner file is the person's alone: %v, %v", st.Mode(), err)
+	}
+	if space == "" {
+		return
+	}
+	if err := os.MkdirAll(filepath.Join(proc, "self/ns"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pid:["+space+"]", filepath.Join(proc, "self/ns/pid")); err != nil {
+		t.Fatal(err)
+	}
+	putOwner(t, dir, "hidden", id+"-1-"+space, os.Getppid())
+	if ok, err := l.Lock("hidden"); ok || err != nil {
+		t.Errorf("a living launcher whose start time is hidden: %v, %v", ok, err)
+	}
+}
+
+func TestALockThatIsNoneIsLeftAsItIs(t *testing.T) {
+	dir := t.TempDir()
+	l := openLocks(t, dir)
+	if err := os.WriteFile(lockDir(dir, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := l.Lock("file"); ok || err == nil || !strings.HasPrefix(err.Error(), "lock ") {
+		t.Errorf("a file in the lock's place: %v, %v", ok, err)
+	}
+	if _, err := os.Stat(lockDir(dir, "file")); err != nil {
+		t.Error(err)
+	}
+	putOwner(t, dir, "huge", "pid.0", 1<<40)
+	if ok, err := l.Lock("huge"); ok || err != nil {
+		t.Errorf("a pid that no process can have: %v, %v", ok, err)
+	}
+	if left := filesIn(dir); len(left) != 2 {
+		t.Errorf("left behind: %v", left)
+	}
+}
+
+func TestADeadLaunchersLockGoesToOneClaimant(t *testing.T) {
+	dir, dead := t.TempDir(), deadPid(t)
+	for round := range 300 {
+		key := fmt.Sprint("stale ", round)
+		if round%2 == 0 {
+			putOwner(t, dir, key, "pid.00000000-0000-4000-8000-000000000000", dead)
+		}
+		var won atomic.Int32
+		var all sync.WaitGroup
+		start := make(chan struct{})
+		for range 6 {
+			l := openLocks(t, dir)
+			all.Go(func() {
+				<-start
+				for range 3 {
+					if ok, err := l.Lock(key); err != nil {
+						t.Error(err)
+					} else if ok {
+						won.Add(1)
+						return
+					}
+				}
+			})
+		}
+		close(start)
+		all.Wait()
+		if won.Load() != 1 || len(filesIn(lockDir(dir, key))) != 1 {
+			t.Fatalf("round %d: %d claimants got the lock, which has %v", round, won.Load(), filesIn(lockDir(dir, key)))
+		}
+	}
+	if left := filesIn(dir); len(left) != 300 {
+		t.Errorf("%d entries for 300 locks", len(left))
+	}
+}
+
+func TestALockIsNeverFreeWhileItIsPassedOn(t *testing.T) {
+	dir := t.TempDir()
+	a, b := openLocks(t, dir), openLocks(t, dir)
+	if ok, err := a.Lock("name"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	var stop atomic.Bool
+	var tries atomic.Int64
+	var all sync.WaitGroup
+	for range 3 {
+		c := openLocks(t, dir)
+		all.Go(func() {
+			for !stop.Load() {
+				tries.Add(1)
+				if ok, err := c.Lock("name"); ok || err != nil {
+					t.Errorf("a third claimant: %v, %v", ok, err)
+					return
+				}
+			}
+		})
+	}
+	for range 1500 {
+		if ok, err := b.Lock("offer"); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		if pid, err := a.Pass("name", "offer"); pid != os.Getpid() || err != nil {
+			t.Fatal(pid, err)
+		}
+		if ok, err := b.Settle("name", "offer"); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		a, b = b, a
+	}
+	stop.Store(true)
+	all.Wait()
+	if tries.Load() < 1500 {
+		t.Errorf("only %d tries in between", tries.Load())
+	}
+}

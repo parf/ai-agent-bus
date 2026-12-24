@@ -40,8 +40,12 @@ func OpenBindings(dir, runtime string) (Bindings, error) {
 }
 
 func (b Bindings) file(id string) string {
-	sum := sha256.Sum256([]byte(b.runtime + ":" + id))
-	return filepath.Join(b.dir, hex.EncodeToString(sum[:])+".json")
+	return filepath.Join(b.dir, hash(b.runtime+":"+id)+".json")
+}
+
+func hash(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }
 
 // Saved is a session's binding, or nil without one. A file that makes no sense
