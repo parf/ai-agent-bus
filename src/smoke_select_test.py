@@ -59,6 +59,14 @@ class Selection(unittest.TestCase):
         self.assertEqual(whole, {'agent_ai'})
         self.assertIn('agent_git', running)
 
+    def test_an_agent_change_beside_another_layers_keeps_every_check_that_layer_selects(self):
+        for path in ('src/internal/core/core.go', 'src/clients/python/agent_bus.py'):
+            for mode in ('fast', 'normal'):
+                with self.subTest(path=path, mode=mode):
+                    alone, both = (self.plan(paths, mode)['checks'] for paths in ([path], [path, 'src/agents/ai/ai.py']))
+                    order = ('skip', 'fast', 'normal').index
+                    self.assertEqual([name for name in alone if order(both[name]) < order(alone[name])], [])
+
     def test_an_agent_change_runs_setups_bundle_contract(self):
         # An agent file setup's bundle contract does not list makes setup refuse the release archive,
         # and an agent-only change selects no Go check: the pack contract runs the two setup tests that see it.

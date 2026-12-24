@@ -169,9 +169,9 @@ def plan(root, mode, targets='', paths=None):
     while todo:
         source = todo.pop()
         for target in config['reverse'].get(source, ''):
+            broad.add(target)
             if target not in promoted:
                 promoted.add(target)
-                broad.add(target)
                 why[target] = 'reverse dependency of '+source
                 todo.append(target)
     # The agent pack has its own tests and version: a change inside it runs
