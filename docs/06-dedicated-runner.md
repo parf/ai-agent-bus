@@ -71,6 +71,7 @@ agent-bus run -5 - < agent.json
 
 - With `--pass-token`, the script holds the agent's own `AGENT_BUS_TOKEN`, pointed at the bus `run` reads and never one the Secret names, so a call it makes goes out there as the agent, never as you.
 - Without it the script holds no token: a call it makes on your account socket goes out as you ([local socket](02-access.md#local-socket)).
+- A client library refuses that call unless you give it your own name as the expected one: it finds the agent's name in `AGENT_BUS_NAME`, and the bus answers with yours.
 - The flag takes no value, has no JSON field and works only with `--sandbox=off`.
 - The token is the one `run` obtained for the agent, masked in `agent-bus logs` like a Secret value; the answer is what the script prints, so never print it. The launcher's session file, roles and configuration from the runner's environment, and anything the Secret says of them, stay out.
 - The agent's allow list must admit each agent the script calls, or the answer is refused ([answers](02-access.md#answers)).

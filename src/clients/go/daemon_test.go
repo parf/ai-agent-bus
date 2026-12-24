@@ -504,7 +504,7 @@ func TestRealDaemonCancelledCallReadLeavesTheReply(t *testing.T) {
 // another realm, another agent and a user's realm spelling never match.
 func TestSN1ExpectedNameMatchesOnlyTheRecordTheDaemonResolves(t *testing.T) {
 	addr, tokens := realFixture(t)
-	as := func(name, expected string) error {
+	dial := func(name, expected string) error {
 		b, e := Dial(Options{Addr: addr, Token: tokens[name], ExpectedName: expected, Timeout: 2 * time.Second})
 		if e != nil {
 			t.Fatal(e)
@@ -513,6 +513,16 @@ func TestSN1ExpectedNameMatchesOnlyTheRecordTheDaemonResolves(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_, e = b.Status(ctx)
+		return e
+	}
+	// The name from the environment is checked in the same way.
+	as := func(name, expected string) error {
+		t.Setenv("AGENT_BUS_NAME", "")
+		e := dial(name, expected)
+		t.Setenv("AGENT_BUS_NAME", expected)
+		if env := dial(name, ""); (env == nil) != (e == nil) {
+			t.Errorf("%s as %s: %v by ExpectedName, %v by AGENT_BUS_NAME", name, expected, e, env)
+		}
 		return e
 	}
 	for _, expected := range []string{"#worker", "#WORKER@Fixture"} {

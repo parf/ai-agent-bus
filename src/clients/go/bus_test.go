@@ -53,3 +53,9 @@ func TestDialDiscoversAccountSocket(t *testing.T) {
 		t.Fatalf("identity %q, want test@h", st.You)
 	}
 }
+
+// The person's own bus name is not these tests'.
+func TestMain(m *testing.M) {
+	os.Unsetenv("AGENT_BUS_NAME")
+	os.Exit(m.Run())
+}

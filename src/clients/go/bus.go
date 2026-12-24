@@ -235,12 +235,20 @@ func random() string {
 	}
 	return hex.EncodeToString(b[:])
 }
+
+// Dial makes a client without network I/O. What Options leaves empty comes from
+// AGENT_BUS_ADDR, AGENT_BUS_TOKEN, AGENT_BUS_NAME and AGENT_BUS_TLS_FINGERPRINT,
+// read here once. The first operation refuses with IdentityMismatch when the
+// bus takes the credential for another caller than the expected one.
 func Dial(o Options) (*Bus, error) {
 	if o.Addr == "" {
 		o.Addr = os.Getenv("AGENT_BUS_ADDR")
 	}
 	if o.Token == "" {
 		o.Token = os.Getenv("AGENT_BUS_TOKEN")
+	}
+	if o.ExpectedName == "" {
+		o.ExpectedName = strings.ToLower(strings.TrimSpace(os.Getenv("AGENT_BUS_NAME")))
 	}
 	if o.TLSFingerprint == "" {
 		o.TLSFingerprint = os.Getenv("AGENT_BUS_TLS_FINGERPRINT")

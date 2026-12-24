@@ -57,6 +57,45 @@ func TestExpectedNameCheckedBeforeWriteAndCanceledVerificationRetries(t *testing
 		t.Fatal(e)
 	}
 }
+
+// AGENT_BUS_NAME is the expected name of a caller that gives none, read once.
+func TestTheNameInTheEnvironmentIsExpected(t *testing.T) {
+	var writes atomic.Int32
+	s := httptest.NewServer(protocolFixtureHandler(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			statusReply(w)
+		case "/lookup":
+			http.Error(w, `{"error":"no such name"}`, http.StatusNotFound)
+		default:
+			writes.Add(1)
+			acceptance(w, r)
+		}
+	}))
+	t.Cleanup(s.Close)
+	for _, c := range []struct{ env, option, refused string }{
+		{"", "", ""}, {"  ", "", ""}, {"#me", "", ""}, {" #ME ", "", ""}, {"#other", "#me", ""},
+		{" #Other ", "", "#other"}, {"#me", "#other", "#other"},
+	} {
+		t.Setenv("AGENT_BUS_NAME", c.env)
+		b, e := Dial(Options{Addr: s.URL, Token: "fake-token", ExpectedName: c.option})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Setenv("AGENT_BUS_NAME", "#later")
+		writes.Store(0)
+		_, e = b.Send(context.Background(), "#target", "x")
+		b.Close()
+		var mismatch *IdentityMismatch
+		if c.refused == "" {
+			if e != nil || writes.Load() != 1 {
+				t.Errorf("AGENT_BUS_NAME %q, ExpectedName %q: %v, %d writes", c.env, c.option, e, writes.Load())
+			}
+		} else if !errors.As(e, &mismatch) || *mismatch != (IdentityMismatch{c.refused, "#me"}) || writes.Load() != 0 {
+			t.Errorf("AGENT_BUS_NAME %q, ExpectedName %q: %v, %d writes; want a mismatch with %s", c.env, c.option, e, writes.Load(), c.refused)
+		}
+	}
+}
 func TestPrivateReadsUncachedAndClosedRefuses(t *testing.T) {
 	var configs atomic.Int32
 	b := fakeBus(t, func(w http.ResponseWriter, r *http.Request) {
