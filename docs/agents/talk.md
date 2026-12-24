@@ -10,11 +10,12 @@
 - ✅ **Questions and updates where you chat:** the AI writes to a person or a group in Talk.
 - ✅ **Answers back to the right session:** Reply to its message, or mention its account with a session's tag, such as `#b`.
 - ✅ **Read a conversation:** the latest messages, from the server's own history.
+- ✅ **React, correct, take back:** a session can add a reaction to any message, and edit or delete [what it posted itself](#edit-or-delete-a-post).
 - ✅ **Forward alerts:** matching messages of a conversation go to an AI session, those of bots and guests too.
 - ✅ **Notice more than messages:** a session can also hear of [edits, deletions, reactions and members](#edits-reactions-and-members).
 - ✅ **A short stop loses nothing:** messages of the last 24 hours are handled when it is back.
 - ✅ **Control:** only people you list may pick sessions; a conversation can be limited to one session, or ignored.
-- 🚫 **Not for:** files and calls; reactions, edits and deletions by the AI itself; a team that lives in [Slack](slack.md); or a phone without Talk (use [Telegram](telegram.md) or [SMS](sms.md)).
+- 🚫 **Not for:** files and calls; a team that lives in [Slack](slack.md); or a phone without Talk (use [Telegram](telegram.md) or [SMS](sms.md)).
 
 - One instance is one Nextcloud account. A second account or server is a second instance.
 
@@ -49,6 +50,8 @@ agent-bus call '#talk/office@node.example' whoami
 | Give a session a task from a group | In Talk, mention the account and use the session's tag: `@AI office #b check the backup` |
 | See the last five messages | `agent-bus call '#talk/office@node.example' 'read #team 5'` |
 | Answer a certain message (JSON only) | `… '{"method":"post","channel":"#team","reply_to":4711,"text":"Done."}'` |
+| Show that a message was seen | `… 'react #team 4711 👍'` |
+| Correct or take back what this session posted | `… 'edit #team 4711 Deploy at five'`, `… 'delete #team 4711'` |
 | Find conversations, and the people in one | `… channels`, `… 'users #team'` |
 | Forward errors to a session | `… 'sub add #team #claude/main@node.example /error/i'` |
 | Tell a session who reacts to its posts, and who joins or leaves | `… 'sub add #team #claude/main@node.example kinds=reactions,members'` |
@@ -58,7 +61,8 @@ agent-bus call '#talk/office@node.example' whoami
 <summary>Names, texts and formats</summary>
 
 - A conversation is an alias from the [Configuration](#configuration), such as `#team` or `@ann`, or `#` and its token, such as `#abcd1234`. The token is the last part of the conversation's address in the browser. `channels` lists them all, written as every call and the Configuration take them.
-- Without a conversation, `post`, `read` and `users` take the `default` one.
+- Without a conversation, `post`, `read`, `users`, `react`, `edit` and `delete` take the `default` one.
+- The number of a message is in the answer to `post`, and `read` puts it in front of each message.
 - A text can be Markdown. `@ann` mentions the user `ann`, and `@all` everybody in the conversation.
 - `read` shows ordinary messages only. Its JSON form, `{"method":"read","channel":"#team","limit":5}`, adds the date and the message it replies to.
 - Filter subscriptions by message text. The text command names and refuses an initial `from=`, `mentions=` or `thread-reply=` selector.
@@ -233,6 +237,13 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 </details>
 
+### Edit or delete a post
+
+- A session can edit and delete **only what it posted itself**, its answers to people included. Everybody else is refused, the owner too: “message 4711 in #team is not on record as your post”.
+- The record of a post ends after seven days, or earlier when very much is posted. Later, delete the message in Talk.
+- An edit replaces the whole text, and the session's tag stays under it. Talk allows it for 24 hours, from Talk 19 on, and shows people that the message was edited.
+- A reaction stays: the agent cannot take it back.
+
 ### How messages arrive
 
 - Conversations in use are watched live, and a message is there in a second or two. In use are those with a subscription or a `route` of their own, and those a session wrote to in the last seven days.
@@ -254,7 +265,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 ### Limits and errors
 
-- A post is sent once. When the server's answer is lost, the caller is told that the message may have been posted.
+- A post is sent once. When the server's answer is lost, the caller is told that the message may have been posted. After a lost answer to `react`, `edit` or `delete`, asking again does no harm.
 - **A refused login is tried twice, a minute apart, and then not again** until you change the Secret or `server`, however often the agent restarts. Going back to an earlier Secret is a change too. Nextcloud counts refused logins for your whole address, so more tries could shut out everybody behind it. Until then every call that needs the server says at once when the login was refused. When you revoke a login that worked, the requests already under way are refused on top of these two: those of the conversations watched live (at most `max_polls`), a look at the list, and the calls of that moment.
 - The login goes only to `server`: a redirect is refused, and the server's certificate must be one that the runner's host trusts.
 - The server limits the length of a text, usually to 32,000 characters. A session's long answer is split into at most eight messages.
@@ -304,6 +315,8 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | “Talk's version could not be read” | Fix what the line names at its end; the next line then says whether Talk is too old or a header is removed |
 | “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
 | “the account is not in #team” | Add the account to that conversation |
+| “is not on record as your post” | Ask the session that posted it, or delete it [in Talk](#edit-or-delete-a-post) |
+| “the server cannot edit messages” | Update Nextcloud: an edit needs Talk 19 or later. Or delete the post and write it again |
 | “we do not know you” | The owner runs `refused` and adds the user id to `users` |
 | It does not react in a group | Mention the account, or Reply to a session's message |
 | “I did not understand where to send this” | Reply to a session's message, use a known tag, or set a `route` |
