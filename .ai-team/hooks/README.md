@@ -39,7 +39,7 @@ Turning it on is the director's decision, one role at a time. Add this to the ro
 |---|---|---|
 | Claude | `.ai-team/<folder>/.claude/settings.json` | `ceo`, `dir`, `ab-lead1`, `ab-lead2`, `ab-w1a`, `ab-w1b`, `ab-w2a`, `ab-w2b` |
 | Codex | `.ai-team/<folder>/.codex/hooks.json` | `ab-w1c`, `ab-w2c` |
-| OpenCode | none: it needs a plugin of its own, which is not written | `ab-qa1`, `ab-qa2` are not covered |
+| OpenCode | `.ai-team/<folder>/opencode.json` | `ab-qa1`, `ab-qa2` |
 
 Keep what the file already holds: `ab-w2a` has one.
 
@@ -51,17 +51,27 @@ Keep what the file already holds: `ab-w2a` has one.
 
 For Codex, use the matcher `Bash`, leave out `args` and write the full path of `rm-guard`. Codex skips the hook until the role's user has approved it once with `/hooks`, and again after the entry changes.
 
+For OpenCode 2, add this line to the file and restart the session. The path counts from that file:
+
+```json
+"plugins": ["../hooks/opencode"]
+```
+
+[The plugin](opencode/index.js) has no rule of its own: it sends each command to `rm-guard`, for the folder the session started in, and refuses what the guard refuses. It looks at every tool call that has a `command`.
+
 ## When the hook itself fails
 
-Tried with Claude Code 2.1.357 and Codex 0.180.0. The guard blocks by itself when it can't read its input. The table is for a hook that can't do even that: it crashed, was missing, or hung past its `timeout`; for Claude it was also killed:
+Tried with Claude Code 2.1.357, Codex 0.180.0 and OpenCode 2.6.3. The guard blocks by itself when it can't read its input. The table is for a hook that can't do even that: it crashed, was missing, or hung past its `timeout`; for Claude it was also killed:
 
 | Setting | Then the command |
 |---|---|
 | Claude, no `onFailure` | runs |
 | Claude, `"onFailure": "block"` | is blocked, with the reason |
 | Codex | runs: the hook is weaker there |
+| OpenCode | runs, after 5 s at most, and a line that starts with `rm-guard:` goes to the server's log |
+| OpenCode, `"plugins": [{"package": "../hooks/opencode", "options": {"onFailure": "block"}}]` | is blocked, with the reason |
 
-Start without `onFailure`. Add `"onFailure": "block"` after the trial. Then a broken hook blocks every shell command of that role, so know the switch below first.
+Start without `onFailure`. Add it after the trial. Then a broken hook blocks every shell command of that role, so know the switch below first.
 
 ## Turn it off
 
@@ -74,4 +84,5 @@ Start without `onFailure`. Add `"onFailure": "block"` after the trial. Then a br
 ```sh
 python3 .ai-team/tests/rm-guard-test.py             # every refused and allowed case; it runs no rm
 python3 .ai-team/tests/rm-guard-test.py --mutants   # each mutant must fail its case
+python3 .ai-team/tests/rm-guard-opencode-test.py    # the same cases through the OpenCode plugin; needs bun; also takes --mutants
 ```

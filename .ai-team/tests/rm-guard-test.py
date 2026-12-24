@@ -351,20 +351,28 @@ MUTANTS = [
 ]
 
 
+def repository(top, hook):
+    """A throwaway repository with this guard in it, beside a scratchpad and a home."""
+    parent = Path(top, 'src')
+    root = parent / 'repo'
+    hooks = root / '.ai-team/hooks'
+    for folder in (hooks, root / '.ai-team/ab-w2b', root / '.ai-team/dir', root / '.ai-team/tests', root / 'tmp/ab-w2b-x', Path(top, 'pad'), Path(top, 'home/.local/state/ab-dvp-notes/a')):
+        folder.mkdir(parents=True)
+    shutil.copy(hook, hooks / 'rm-guard')
+    (root / '.ai-team/roster').write_text('# role account\ndir x Director\nw2b x Worker\n')
+    (root / 'way').symlink_to(root / 'tmp')
+    Path(top, 'home/repo-way').symlink_to(root)
+    Path(top, 'home/notes-way').symlink_to(Path(top, 'home/.local/state/ab-dvp-notes'))
+
+    def fill(text):
+        return text.replace('{R}', str(root)).replace('{P}', str(parent)).replace('{S}', str(Path(top, 'pad'))).replace('{H}', str(Path(top, 'home')))
+    return root, hooks, fill
+
+
 def suite(hook):
     failed = []
     with tempfile.TemporaryDirectory(prefix='rm-guard-', dir=scratch()) as top:
-        parent = Path(top, 'src')
-        root = parent / 'repo'
-        hooks = root / '.ai-team/hooks'
-        for folder in (hooks, root / '.ai-team/ab-w2b', root / '.ai-team/dir', root / '.ai-team/tests', root / 'tmp/ab-w2b-x', Path(top, 'pad'), Path(top, 'home/.local/state/ab-dvp-notes/a')):
-            folder.mkdir(parents=True)
-        shutil.copy(hook, hooks / 'rm-guard')
-        (root / '.ai-team/roster').write_text('# role account\ndir x Director\nw2b x Worker\n')
-        (root / 'way').symlink_to(root / 'tmp')
-
-        Path(top, 'home/repo-way').symlink_to(root)
-        Path(top, 'home/notes-way').symlink_to(Path(top, 'home/.local/state/ab-dvp-notes'))
+        root, hooks, fill = repository(top, hook)
 
         def ask(text, start='.ai-team/ab-w2b', cwd=None, raw=None):
             env = {'PATH': os.environ['PATH'], 'HOME': str(Path(top, 'home'))}
@@ -373,9 +381,6 @@ def suite(hook):
             call = {'hook_event_name': 'PreToolUse', 'tool_name': 'Bash', 'cwd': str(root / cwd) if cwd else '/', 'tool_input': {'command': text}}
             done = subprocess.run([hooks / 'rm-guard'], input=json.dumps(call).encode() if raw is None else raw if isinstance(raw, bytes) else raw.encode(), env=env, cwd='/', capture_output=True, timeout=10)
             return done.returncode, done.stdout.decode(), done.stderr.decode()
-
-        def fill(text):
-            return text.replace('{R}', str(root)).replace('{P}', str(parent)).replace('{S}', str(Path(top, 'pad'))).replace('{H}', str(Path(top, 'home')))
 
         def expect(name, got, why=None):
             code, out, err = got
