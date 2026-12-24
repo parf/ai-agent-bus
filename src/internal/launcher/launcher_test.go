@@ -291,7 +291,7 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	}
 	s := Start{}
 	if c.AskAI {
-		s, err = NewAskAIStart(rest, o.Prompt, o.Fresh)
+		s, err = NewAskAIStart(rest, o.Prompt, o.Fresh, c.Name)
 	} else {
 		s, err = NewStart(append(rest, "--settings", "<settings>"), o.Prompt, o.Fresh)
 	}

@@ -31,22 +31,30 @@ var (
 // one session before anything is locked, asked or written. It reads nothing in
 // prompt, which starts with "--" and goes to Claude as it is.
 func NewStart(args, prompt []string, fresh bool) (Start, error) {
-	return newStart(args, prompt, fresh, false)
+	return newStart(args, prompt, fresh, false, "")
 }
 
 // NewAskAIStart is NewStart for the start that Ask AI's runner makes. It names
-// its session by --session-id, and a restart finds that session's binding.
-func NewAskAIStart(args, prompt []string, fresh bool) (Start, error) {
-	return newStart(args, prompt, fresh, true)
+// its session by --session-id, and a restart finds that session's binding. name
+// is AGENT_BUS_NAME: under any other name than the one the runner sets, nothing
+// would mark the session as Ask AI's.
+//
+// A start is Ask AI's as soon as AGENT_BUS_ASK_AI_BRIDGE is set, even to
+// nothing: the caller refuses a path that is empty or relative, and never takes
+// it for an ordinary start.
+func NewAskAIStart(args, prompt []string, fresh bool, name string) (Start, error) {
+	return newStart(args, prompt, fresh, true, name)
 }
 
-func newStart(args, prompt []string, fresh, askAI bool) (Start, error) {
+func newStart(args, prompt []string, fresh, askAI bool, name string) (Start, error) {
 	s := Start{askAI: askAI, args: args, prompt: prompt, fresh: fresh, resume: option(args, resumeFlags...), newID: option(args, "--session-id"), resuming: has(args, resumeFlags...)}
 	switch {
 	case askAI && s.newID == "":
 		return Start{}, errors.New("an Ask AI start needs --session-id <uuid>")
 	case fresh && (s.resuming || has(args, continueFlags...) || has(args, "--session-id")):
 		return Start{}, errors.New("--fresh starts a new session; it cannot be combined with a resume selector")
+	case askAI && strings.TrimSpace(name) == "":
+		return Start{}, errors.New("an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME")
 	case has(args, unboundFlags...):
 		return Start{}, errors.New("this session mode cannot be bound by the launcher; start an interactive session")
 	case s.resuming && s.resume == "":

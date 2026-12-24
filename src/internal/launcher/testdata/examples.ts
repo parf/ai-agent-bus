@@ -138,6 +138,9 @@ const rooms: Room[] = [
     asking(["--session-id", A, "--permission-mode", "plan", "--enable-auto-mode"]), asking(["--session-id", A, "--resume", "asked"]), asking(["--session-id", A, "--", "-c"]),
     asking([]), asking(["-c"]), asking(["--resume", A]), asking(["--session-id"]), asking(["--session-id="]), asking(["--session-id", "x"]), asking(["--bg"]), asking(["--session-id", A, "--bg"]),
     asking(["--fresh"]), asking(["--fresh", "--resume", A]), asking(["--fresh", "--session-id", A]), asking(["--", "--session-id", A]), asking(["--session-id", A, "--dangerously-load-development-channels"]),
+    // Without its bus name.
+    asking(["--session-id", A], ""), asking(["--session-id", A], " "), asking(["--session-id", E], ""), asking([], ""), asking(["--fresh", "--session-id", A], ""), asking(["--session-id", A, "--bg"], ""),
+    asking(["--session-id", "x"], ""), asking(["--session-id", A, "--resume"], ""), asking(["--session-id", C], ""), asking(["--session-id", A, "--dangerously-load-development-channels"], ""),
     plain(["--session-id", A], ASK), plain(["--session-id", A]),
   ] },
 ];
@@ -200,9 +203,9 @@ async function run(start: Start, transcripts: Room["transcripts"] = []) {
     return { ...start, error: markError(said.trim().split("\n").at(-1)!.replace(/^agent-bus: /, ""), marks) };
   }
   const got = JSON.parse(readFileSync(started, "utf8")) as { args: string[]; config: string };
-  // The tools and the channel come first and are the same for all; the settings and a new session's ID are not decided here.
+  // The tools and the channel come first and are the same for all ordinary starts; Ask AI's has its own rules between them; the settings and a new session's ID are not decided here.
   const known = [...start.args.join(" ").matchAll(UUID), ...transcripts.map(t => [t.id])].map(m => m[0]);
-  const claude = got.args.slice(got.args.indexOf("--channels") + 2).map(a => a.startsWith('{"enableAll') ? "<settings>" : a.replace(UUID, id => known.includes(id) ? id : "<new>"));
+  const claude = got.args.slice(start.askAI ? got.args.indexOf("--channels") + 2 : 4).map(a => a.startsWith('{"enableAll') ? "<settings>" : a.replace(UUID, id => known.includes(id) ? id : "<new>"));
   return { ...start, claude, home: got.config.replace(HOME, "~") };
 }
 // A few at a time: every start is a whole launcher.

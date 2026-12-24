@@ -2951,6 +2951,98 @@
       "--session-id",
       "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
      ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "name": " ",
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+     "args": [
+      "--session-id",
+      "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+     ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "askAI": true,
+     "error": "an Ask AI start needs --session-id <uuid>"
+    },
+    {
+     "what": "--fresh --session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--fresh",
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "askAI": true,
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --bg",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--bg"
+     ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id x",
+     "args": [
+      "--session-id",
+      "x"
+     ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --resume",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--resume"
+     ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "args": [
+      "--session-id",
+      "cccccccc-cccc-cccc-cccc-cccccccccccc"
+     ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa --dangerously-load-development-channels",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--dangerously-load-development-channels"
+     ],
+     "askAI": true,
+     "error": "an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME"
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
      "name": "#bus/ask-ai-owner@test",
      "error": "that session was opened by Ask AI; an ordinary start does not resume it"
     },
