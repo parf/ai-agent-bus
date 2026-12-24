@@ -41,7 +41,7 @@ type RunnerRequest =
   | { action: "watch-job"; job_id: string; after: number }
   | { action: "prompt"; prompt: string; job_id: string };
 type SessionReply = { state: string; message?: string; runtime?: string; enabled_runtimes?: AskAIRuntime[]; login?: string; idle_until?: number; attached?: boolean; start_again?: boolean; latest_post?: number;
-  /** The page speaks for a runner that did not: it is not there, or gave no answer. */
+  /** The runner is not there, gave no answer, or says that it is shutting down: ask again. */
   away?: boolean };
 type JobReply = { job?: AskAIJob; jobs?: AskAIJob[]; posts?: AskAIPost[]; session?: string };
 export type AskAIReply = SessionReply & JobReply;
@@ -274,6 +274,7 @@ async function callRunner(ctx: Ctx, request: RunnerRequest, signal?: AbortSignal
       idle_until: typeof reply.idle_until === "number" && Number.isSafeInteger(reply.idle_until) ? reply.idle_until : undefined,
       attached: reply.attached === true ? true : undefined,
       start_again: reply.start_again === true ? true : undefined,
+      away: reply.away === true ? true : undefined,
       latest_post: postTime(reply.latest_post) ? reply.latest_post : undefined,
     };
   } catch (error) {

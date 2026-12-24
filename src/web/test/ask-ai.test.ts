@@ -396,6 +396,13 @@ test("the panel gets the daemon refusal in plain words without a job acknowledge
   expect(await (await request("/ask-ai", ALICE, form)).json()).toEqual({
     state: "failed", message: "The question could not be delivered to the Ask AI session.",
   });
+  // The runner's own "I am shutting down" is not its last word; anything but a plain true is no such mark.
+  refuse = undefined;
+  runnerReply = { state: "failed", message: "Going.", away: true };
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual({ state: "failed", message: "Going.", away: true });
+  runnerReply = { state: "failed", message: "No.", away: "yes" as unknown as boolean };
+  expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toEqual({ state: "failed", message: "No." });
+  refuse = '{"diagnostic":{"internal":"raw shape"}}';
   // A status the bus does not pass on says nothing of the runner's own.
   expect(await (await request("/ask-ai", ALICE, { action: "status" })).json()).toMatchObject({ state: "failed", away: true });
 });

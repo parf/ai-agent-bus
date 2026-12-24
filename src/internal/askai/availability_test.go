@@ -34,6 +34,10 @@ func TestAskAIRunnerAvailabilityRefusals(t *testing.T) {
 			}
 		})
 	}
+	// A runner that is going will be back, so its no is marked as not the last word; another no is not.
+	if !closed.Dispatch(t.Context(), request).Away || off.Dispatch(t.Context(), request).Away {
+		t.Error("only the runner that is shutting down is away")
+	}
 	t.Run("ineligible_login", func(t *testing.T) {
 		lines := strings.Split(errorText(badLogin), "\n")
 		if len(lines) != 3 || !strings.HasPrefix(lines[0], "Ask AI is not available for the login Alice. It needs a login name of ") ||

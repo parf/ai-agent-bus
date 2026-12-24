@@ -69,6 +69,7 @@ type Result struct {
 	// LatestPost is the time of the newest panel post, said with a session's
 	// state; the history reply carries the posts and the running session.
 	LatestPost int64   `json:"latest_post,omitempty"`
+	Away       bool    `json:"away,omitempty"` // the runner is going: ask again
 	Posts      *[]Post `json:"posts,omitempty"`
 	Session    string  `json:"session,omitempty"`
 }

@@ -4,8 +4,8 @@ import { askAIRuntimes, isAskAIRuntime, type AskAIRuntime } from "../ask-ai-runt
 import { ASK_AI_NO_ANSWER_MS, askAIAtNewest, askAIClock, askAIControlFields, askAIControls, askAIRestartWarning, askAISendsOn, askAITakesQuestions, askAIThread } from "./ask-ai-controls.ts";
 import { openAskAIHistory, purgeAskAIHistory } from "./ask-ai-history.ts";
 import { openAskAIPosts } from "./ask-ai-posts.ts";
-import { followAskAIJobs, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
-import { ASK_AI_UNREACHABLE, checkAskAIReadiness } from "./ask-ai-readiness.ts";
+import { followAskAIJob, mergeAskAIJobs, newAskAIJobID } from "./ask-ai-jobs.ts";
+import { ASK_AI_CHECK_MS, ASK_AI_UNREACHABLE, checkAskAIReadiness } from "./ask-ai-readiness.ts";
 import { AskAIWatch } from "./ask-ai-watch.ts";
 import { runnerSetupURL } from "../ask-ai-availability.ts";
 
@@ -15,6 +15,12 @@ function post(fields: Record<string, string>, signal?: AbortSignal): Promise<Res
 
 async function request(fields: Record<string, string>, signal?: AbortSignal): Promise<Reply> {
   return (await post(fields, signal)).json();
+}
+
+// What is only read has a time limit, its whole reply included.
+function readLimit(signal?: AbortSignal): AbortSignal {
+  const limit = AbortSignal.timeout(ASK_AI_CHECK_MS);
+  return signal ? AbortSignal.any([signal, limit]) : limit;
 }
 
 // Availability messages end in the one setup guide. Other runner text stays
@@ -215,12 +221,15 @@ export function initAskAI() {
     if (!dialog.open) return;
     // Somebody who comes back to a panel that is offline does not wait out the long pause.
     const soon = document.hidden || busy || observing ? undefined : watch.back(Date.now());
+    lookUp();
     if (soon === 0) observe("status");
     else poll(soon);
   });
   // Only the person's own action counts as somebody being there: no timer, answer or tab change does.
   for (const kind of ["click", "keydown", "input"]) dialog.addEventListener(kind, () => {
-    if (dialog.open && watch.acted(Date.now())) observe("status");
+    if (!dialog.open) return;
+    if (watch.acted(Date.now())) observe("status");
+    lookUp();
   });
 
   // After an outage: a question that was sent meanwhile either runs or never arrived.
@@ -249,7 +258,7 @@ export function initAskAI() {
     if (signingOut || readingPosts || (posts.read()?.seen ?? 0) >= latest) return;
     readingPosts = true;
     try {
-      const reply = await request({ action: "jobs" });
+      const reply = await request({ action: "jobs" }, readLimit());
       if (signingOut || !reply.posts) return;
       posts.take(reply.posts, reply.session);
       showThread();
@@ -313,15 +322,26 @@ export function initAskAI() {
 
   function reportJobs(message: string) {
     if (!streamStatus) return;
-    if (setStatus(streamStatus, message)) setSettingsOpen(true);
+    // The status line, not this one, opens the settings.
+    setStatus(streamStatus, message);
     streamStatus.hidden = !message;
   }
 
   function watchJobs(id: string) {
     watching?.abort();
-    watching = new AbortController();
-    void followAskAIJobs(post, watching.signal, showJobs, reportJobs, id,
-      (failures, answered) => watch.reconnectIn(failures, answered, Date.now(), document.hidden));
+    const { signal } = watching = new AbortController();
+    watch.follows(Date.now());
+    void followAskAIJob(post, id, signal, job => {
+      reportJobs("");
+      watch.updated(!!job, Date.now());
+      if (job) showJobs([job]);
+      lookUp();
+    }).then(({ failed, message }) => {
+      if (signal.aborted) return;
+      if (failed) reportJobs(message ?? "Reconnecting to Ask AI job updates…");
+      watch.unfollowed(failed, Date.now());
+      lookUp();
+    });
   }
 
   async function recoverJobs() {
@@ -351,7 +371,7 @@ export function initAskAI() {
     const { signal } = watching;
     let response: Response, snapshot: Reply | undefined;
     try {
-      response = await post({ action: "jobs" }, signal);
+      response = await post({ action: "jobs" }, readLimit(signal));
       snapshot = response.ok ? await response.json() as Reply : undefined;
     } catch { return signal.aborted ? "cut off" : "failed"; }
     if (signal.aborted) return "cut off";
@@ -449,6 +469,7 @@ export function initAskAI() {
         return { ...row, status: job.state, answer: job.message ?? "" };
       });
     });
+    if (exchanges.every(row => row.status !== "pending" || updates.some(job => job.id === row.id))) watch.known();
     showThread();
     if (hadPending && !jobPending()) {
       watching?.abort();
@@ -496,6 +517,25 @@ export function initAskAI() {
       }
       readiness?.abort();
       setBusy(true);
+      // A reset ends a live session, and another tab may have started one since this panel last asked.
+      if (action === "reset") {
+        status.textContent = "Checking your Ask AI session…";
+        const now = await request({ action: "status" }, readLimit()).catch(() => undefined);
+        if (signingOut) return;
+        if (!now) noAnswerCame();
+        else if (now.state === "ready" || now.state === "starting") {
+          const { say, alert } = watch.heard(now, jobPending());
+          hasStarted = true;
+          showReady(now, alert);
+          if (say !== undefined) showStatus(say, alert);
+        }
+        if (!now || now.state === "ready" || now.state === "starting") {
+          setBusy(false);
+          if (now?.state === "ready") await askRestart(fields);
+          else if (now && dialog.open) observe("status");
+          return;
+        }
+      }
       const starting = action === "open" || action === "reset";
       status.textContent = starting ? "Starting Ask AI…" : "Requesting compaction…";
       try {
@@ -533,7 +573,7 @@ export function initAskAI() {
   async function working(): Promise<boolean> {
     if (jobPending()) return true;
     try {
-      const reply = await request({ action: "jobs" });
+      const reply = await request({ action: "jobs" }, readLimit());
       return !!reply.jobs?.some(job => job.owner === principal && job.state === "accepted");
     } catch { return false; }
   }
@@ -657,6 +697,7 @@ export function initAskAI() {
         const refusal = reply.message ?? "The question was not accepted.";
         exchanges = history.change(rows => rows.map(row =>
           row.id === id && row.status === "pending" ? { ...row, status: "failed", answer: refusal } : row));
+        watching?.abort();
         showThread();
         showStatus(refusal);
         if (reply.state === "disabled") {

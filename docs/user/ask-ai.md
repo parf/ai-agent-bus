@@ -96,10 +96,11 @@ It reads the AgentBus documentation installed with a source checkout, or else th
 - The thread follows the newest answer until you scroll up.
 - A link in an answer is clickable when it is a Web Face page or an `http` or `https` address. An outside address opens in a new tab, and its host is shown beside a label that does not spell it out. Check the host before you follow it: an AI wrote the answer, and text on a page can steer it. Any other kind of link stays plain text.
 - Your thread is saved per person in this browser. It holds up to 20 exchanges and 200 KB, survives reloads and restarts, and is cleared when you sign out, when a page loads after your sign-in ended, or when you choose **Clear history**.
-- A question the runner does not take shows the refusal as its reply, and you can ask again at once. If the runner's reply to the Web Face is lost, the question stays pending until the open panel has looked up what came of it.
+- A question the runner does not take shows the refusal as its reply, and you can ask again at once. If the runner's reply to the Web Face is lost, the question stays pending while the open panel looks up what came of it.
 - After a reload, the panel checks still-pending questions with the runner. If a job is missing, its reply is marked lost. The panel never sends the question again.
 - If the Web Face or your runner goes away, the open panel says so and asks again, about every 30 s at most. When it is back, the panel works again without a reload. If its session has ended, select **Start again**. A question sent meanwhile is looked up: it goes on, or is marked as lost, and is never sent again.
-- While only your runner is away, a panel that nobody uses stops asking after 10 minutes and says so, because each check keeps your web sign-in alive. Click in the panel or reopen it to check again.
+- While only your runner is away, a panel that nobody uses stops asking after 10 minutes and says so, because each check keeps your web sign-in alive. The same holds for looking up a question when your session has ended. Click in the panel or reopen it to check again.
+- **Start** first asks whether another tab has started a session meanwhile. If one runs, it warns you as **Restart** does.
 - After a [restart of the bus](../04-messaging.md#administrative-crash-recovery) you sign in again.
 - An answer can contain a secret, such as a token Ask AI issued. It stays in browser storage until you clear the history, sign out, open a page signed out, or the exchange is dropped from the saved thread.
 - Nothing restarts on its own.

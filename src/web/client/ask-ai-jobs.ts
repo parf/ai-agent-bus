@@ -1,5 +1,4 @@
 import type { AskAIJob, AskAIReply } from "../ask-ai.ts";
-import { askAIStoppedText } from "./ask-ai-watch.ts";
 
 export type AskAIPost = (fields: Record<string, string>, signal?: AbortSignal) => Promise<Response>;
 
@@ -19,83 +18,59 @@ export function newAskAIJobID(): string {
   return [text.slice(0, 8), text.slice(8, 12), text.slice(12, 16), text.slice(16, 20), text.slice(20)].join("-");
 }
 
-/** reconnectIn gives the wait after so many failures in a row, and whether the page answered the last request; none
- *  ends it (AskAIWatch.reconnectIn). */
-export async function followAskAIJobs(post: AskAIPost, signal: AbortSignal,
-  receive: (jobs: AskAIJob[]) => void, report: (message: string) => void, submittedID = "",
-  reconnectIn: (failures: number, answered: boolean) => number | undefined = () => 750): Promise<void> {
-  let first = !submittedID;
-  let id = submittedID;
-  let deadline = Date.now() + 18_000;
-  let active = false;
-  let failures = 0;
-  while (!signal.aborted && Date.now() < deadline) {
-    let answered = false;
-    failures++;
+/** How long a subscription may say nothing. The Web Face sends a line at least every 12 s. */
+export const ASK_AI_SILENT_MS = 25_000;
+
+/** How a subscription ended. failed: the last word was a no, with its message, or there was no usable word at all. */
+export type AskAIFollowEnd = { failed: boolean; message?: string };
+
+/**
+ * One subscription to a question's updates, from its first line to its last. It decides nothing: heard gets every good
+ * line, and what follows the end is AskAIWatch's to say. One that falls silent has ended as well, such as behind a
+ * proxy that keeps the lines back.
+ */
+export async function followAskAIJob(post: AskAIPost, id: string, signal: AbortSignal,
+  heard: (job?: AskAIJob) => void, silentMs = ASK_AI_SILENT_MS): Promise<AskAIFollowEnd> {
+  const silence = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = () => { clearTimeout(timer); timer = setTimeout(() => silence.abort(), silentMs); };
+  const no = (reply: AskAIReply): AskAIFollowEnd => ({ failed: true, message: reply.message ?? "Ask AI job updates are unavailable." });
+  let good = false;
+  wait();
+  try {
+    const response = await post({ action: "watch-job", job_id: id }, AbortSignal.any([signal, silence.signal]));
+    if (!response.headers.get("content-type")?.startsWith("application/x-ndjson") || !response.body) {
+      return no(await response.json() as AskAIReply);
+    }
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    const cancel = () => void reader.cancel().catch(() => {});
+    silence.signal.addEventListener("abort", cancel);
+    signal.addEventListener("abort", cancel);
     try {
-      const response = await post({ action: "watch-job", job_id: id }, signal);
-      answered = true;
-      if (!response.headers.get("content-type")?.startsWith("application/x-ndjson") || !response.body) {
-        const reply = await response.json() as AskAIReply;
-        if (!signal.aborted) report(reply.message ?? "Ask AI job updates are unavailable.");
-        return;
-      }
-      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-      try {
-        let buffer = "";
-        while (!signal.aborted && Date.now() < deadline) {
-          const { value, done } = await reader.read();
-          if (done || signal.aborted) break;
-          buffer += value;
-          let newline: number;
-          while ((newline = buffer.indexOf("\n")) !== -1) {
-            const reply = JSON.parse(buffer.slice(0, newline)) as AskAIReply;
-            buffer = buffer.slice(newline + 1);
-            if (reply.state === "disabled" || reply.state === "failed") {
-              report(reply.message ?? "Ask AI job updates are unavailable.");
-              if (reply.state === "disabled" || reply.message === "Sign in to use Ask AI.") return;
-              // Reconnect to the subscription. The latest whole job will catch up.
-              break;
-            }
-            if (first) {
-              first = false;
-              // The runner answered the subscription before this initial read.
-              // The two responses may arrive out of order.
-              void post({ action: "jobs" }, signal)
-                .then(response => response.json() as Promise<AskAIReply>)
-                .then(snapshot => {
-                  if (!signal.aborted && snapshot.jobs) receive(snapshot.jobs);
-                }).catch(() => {});
-            }
-            failures = 0;
-            report("");
-            if (reply.job) {
-              receive([reply.job]);
-              id = reply.job.id;
-              if (reply.job.state !== "accepted") return;
-              if (!active) {
-                active = true;
-                // A turn has no time limit, so the panel follows it to its end.
-                deadline = Infinity;
-              }
-            } else if (!id && reply.state === "watching") {
-              return;
-            }
-          }
-          if (buffer.length > 128_000) throw new Error("Invalid Ask AI job update");
+      let buffer = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done || signal.aborted) return { failed: !good && !silence.signal.aborted };
+        wait();
+        buffer += value;
+        let newline: number;
+        while ((newline = buffer.indexOf("\n")) !== -1) {
+          const reply = JSON.parse(buffer.slice(0, newline)) as AskAIReply;
+          buffer = buffer.slice(newline + 1);
+          if (reply.state === "disabled" || reply.state === "failed") return no(reply);
+          good = true;
+          heard(reply.job);
+          if (signal.aborted) return { failed: false };
         }
-      } finally {
-        await reader.cancel().catch(() => {});
-        reader.releaseLock();
+        if (buffer.length > 128_000) return { failed: true };
       }
-    } catch {
-      if (!signal.aborted) report("Reconnecting to Ask AI job updates…");
+    } finally {
+      signal.removeEventListener("abort", cancel);
+      cancel();
     }
-    if (!signal.aborted) {
-      const wait = reconnectIn(failures, answered);
-      if (wait === undefined) return report(askAIStoppedText("Ask AI job updates are unavailable."));
-      await new Promise(resolve => setTimeout(resolve, wait));
-    }
+  } catch {
+    return { failed: !silence.signal.aborted };
+  } finally {
+    clearTimeout(timer);
   }
-  if (!signal.aborted) report("Ask AI could not finish receiving updates. Reopen the panel to check the saved job.");
 }
