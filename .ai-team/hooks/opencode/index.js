@@ -24,8 +24,9 @@ const ask = (command, directory) => new Promise((resolve) => {
 })
 
 // A model may send an object as JSON text. OpenCode reads that first, but nothing promises that order.
+// Any other text, such as a patch, carries no command.
 const read = (value) => {
-  while (typeof value === 'string') value = JSON.parse(value)
+  while (typeof value === 'string') value = /^[\s"\\]*\{/.test(value) ? JSON.parse(value) : undefined
   return value
 }
 
@@ -34,7 +35,7 @@ const read = (value) => {
 const commands = (input) => {
   const call = read(input)
   let action
-  try { action = read(call?.action) } catch {} // an ordinary word, as other tools have there
+  try { action = read(call?.action) } catch {} // text with a brace, not JSON: no command for OpenCode either
   return [call?.command, action?.command].filter((command) => typeof command === 'string')
 }
 

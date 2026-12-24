@@ -57,7 +57,12 @@ For OpenCode 2, add this line to the file and restart the session. The path coun
 "plugins": ["../hooks/opencode"]
 ```
 
-[The plugin](opencode/index.js) has no rule of its own: it sends each command to `rm-guard`, for the folder the session started in, and refuses what the guard refuses. It looks at every tool call that has a `command`, and at the command of a job that is being scheduled. OpenCode's patch tool changes and deletes files without a command; the guard does not see it.
+[The plugin](opencode/index.js) has no rule of its own: it sends each command to `rm-guard`, for the folder the session started in, and refuses what the guard refuses. It looks at every tool call that has a `command`, and at the command of a job that is being scheduled.
+
+The guard does not see:
+
+- OpenCode's patch tool, which changes and deletes files without a command;
+- a scheduled job of type `code`: its script is not read when the job is made.
 
 ## When the hook itself fails
 

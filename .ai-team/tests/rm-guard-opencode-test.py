@@ -44,6 +44,9 @@ MUTANTS = [
     ('other-name', 'found = commands(event.input)', "found = event.tool === 'shell' ? commands(event.input) : []"),
     ('text-input', 'const call = read(input)', 'const call = input'),
     ('text-twice', "while (typeof value === 'string')", "if (typeof value === 'string')"),
+    ('patch-block', '? JSON.parse(value) : undefined', '? JSON.parse(value) : JSON.parse(value)'),
+    ('unreadable', '? JSON.parse(value) : undefined', '? undefined : undefined'),
+    ('second', 'if (answer.failed) unchecked(answer.failed)', 'if (answer.failed) return unchecked(answer.failed)'),
     ('scheduled', 'action?.command]', ']'),
     ('scheduled-text', 'action = read(call?.action)', 'action = call?.action'),
     ('action-word', 'try { action = read(call?.action) } catch {}', 'action = read(call?.action)'),
@@ -116,7 +119,7 @@ def suite(plugin):
             ('scheduled-text', relative, given({'name': 'a', 'action': json.dumps({'type': 'shell', 'command': 'rm -rf tmp'})}, 'automation_create')),
             ('scheduled-fine', None, given({'name': 'a', 'action': {'type': 'shell', 'command': 'echo'}}, 'automation_create')),
             ('both', relative, given({'command': 'echo', 'action': {'command': 'rm -rf tmp'}})),
-            ('action-word', None, given({'action': 'click'}, 'browser')),
+            ('action-word', None, given({'action': '{name} was here'}, 'browser')),
             ('no-input', None, given(None, 'list')),
         ]
         for (name, why, _), got in zip(cases, ask(*(case for _, _, case in cases))):
@@ -124,8 +127,10 @@ def suite(plugin):
 
         (hooks / 'off.local').touch()
         expect('off-switch', ask(call('rm -rf tmp'))[0])
-        expect('unreadable', ask(given('no JSON'))[0], said='the call is not readable')
-        expect('unreadable-block', ask(given('no JSON', options={'onFailure': 'block'}))[0], 'is blocked. The off switch is in')
+        expect('unreadable', ask(given('{"command": "rm -rf tmp'))[0], said='the call is not readable')
+        expect('unreadable-block', ask(given('{"command": "rm -rf tmp', options={'onFailure': 'block'}))[0], 'is blocked. The off switch is in')
+        patch = '*** Begin Patch\n*** Update File: a.json\n@@\n-{"a": 1}\n+{"a": 2}\n*** End Patch'
+        expect('patch-block', ask(given(patch, 'patch', options={'onFailure': 'block'}))[0])
         (hooks / 'off.local').unlink()
 
         broken = hooks / 'rm-guard'
@@ -138,6 +143,9 @@ def suite(plugin):
         def stand(script):
             broken.write_text('#!/bin/bash\n' + script)
             broken.chmod(0o755)
+        # The guard fails on the first command of a call and refuses the second.
+        stand('grep -q first && exit 1\necho no >&2\nexit 2\n')
+        expect('second', ask(given({'command': 'first', 'action': {'command': 'next'}}))[0], 'no', said='it ended with exit 1')
         stand('exit 2\n')
         expect('no-words', ask(call('echo'))[0], 'rm-guard refused this command')
         # The end of what the guard says arrives after it has ended.
