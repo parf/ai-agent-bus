@@ -227,8 +227,8 @@ What it prints is in the runner's journal, on the host. For example, for `#teleg
 journalctl -u agent-bus-runner | grep '#telegram'
 ```
 
-- A named runner has a [unit of its own](../runner/operations.md#where-to-look).
-- After an exit, the runner's `status` points there: `exited <code>; see the runner journal`, or `unconfigured; see the runner journal`.
+- A named runner has a unit of its own, and a user-account runner has its own journal or, on macOS, a file: [where to look](../runner/operations.md#where-to-look).
+- After an exit, the runner's `status` [points to the journal](../runner/operations.md#not-configured) too.
 
 On such an agent's page, **Where** says where each entry shows:
 

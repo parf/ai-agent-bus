@@ -41,6 +41,7 @@ Replace the name with the one from your listing. The answer includes each agent'
 | whether your runner is up | `systemctl status agent-bus-runner` |
 | what it serves, and why something was refused | `agent-bus call '#runner@<realm>' status` |
 | what it and its agents said | `journalctl -u agent-bus-runner` |
+| what a [user-account runner](setup.md#a-persons-user-account-runner) and its agents said, as that person | Linux: `journalctl --user -u agent-bus-runner`; macOS: `~/.local/state/agent-bus/runner/stderr.log`, or `~/Library/Application Support/agent-bus/logs/runner.log` with a [user install](../platforms/macos.md) |
 
 - **The host runner is the node Owner's agent,** `#runner@<realm>`; a named runner is `#runner/<role>@<realm>`, unit `agent-bus-runner@<role>`. They are separate records: neither name gives power over the other ([agent templates](../03-records-agent.md#agent-templates)).
 - **It answers** `status`, `reload`, the [controls](#controlling-one-agent), [file calls](#the-hosts-files-over-the-bus), [deployment calls](#deploying-an-agent) and [`backup`](#backing-up-the-runner).

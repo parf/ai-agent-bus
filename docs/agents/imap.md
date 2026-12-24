@@ -165,10 +165,13 @@ Use the IMAP package included with the bus installation. Enable one instance per
 | status | The mail server refuses the sign-in, or the OAuth refresh is rejected (`invalid_grant`) | Check `IMAP_USERNAME`, the app password or the refresh token in the host file |
 | status | The server cannot be reached, or its TLS certificate fails | Check `host`, `port`, `cafile` and the network |
 | status | Forwarding state is invalid: subscriptions and `sync` are blocked | Delete all subscriptions, then add them again to rebaseline |
-| status | Configuration or a required sign-in key is missing or invalid | Fix Configuration or the host file |
+| page | Configuration is not JSON: it exits and the runner starts it again | Fix Configuration, then reload the runner |
+| status | A Configuration key or a required sign-in key is missing or invalid | Fix Configuration or the host file |
 | status | One poll failed (connection, timeout, server throttling); the next one that works clears it | Nothing; if it repeats, check the server |
 | journal | A copy was dropped: the send was refused, its outcome is unknown, or the author may no longer send | Check the counts in `sub list` and the target's access list; nothing is resent |
 | journal | A UID was skipped: oversized, malformed or refused repeatedly | `read` it to retry |
+
+`status` is about the polls that forward mail. A call that fails for the same reason says so in its answer, and leaves a line with its `error_class` in the journal.
 
 ## Troubleshooting
 
