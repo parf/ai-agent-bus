@@ -58,6 +58,8 @@ loopbackDirect();
 const runtime = process.argv[2];
 const inHerdr = !!process.env.HC_TERMINAL_ID && !!process.env.HC_TERMINAL_SOCKET;
 let args = process.argv.slice(3);
+// From "--" on it is the prompt, for every runtime: no flag is read there, and every option we add stays before it.
+const prompt = args.includes("--") ? args.splice(args.indexOf("--")) : [];
 // A release binary (bun build --compile) runs from its embedded file system.
 const compiled = import.meta.dir.startsWith("/$bunfs");
 // The launcher's own flag, never the runtime's: take the bus name over from a
@@ -417,7 +419,7 @@ ${COPYRIGHT}`);
     if (runtime === "claude") {
       // Each start, a restart too, continues the directory's newest transcript
       // once one exists: the first session may have written it since.
-      const plain = async () => [...binary, ...claudeArgs(args), ...CLAUDE_AUTO, ...((await claudeSessions(claudeHome(), cwd)).length ? ["--continue"] : [])];
+      const plain = async () => [...binary, ...claudeArgs(args), ...CLAUDE_AUTO, ...((await claudeSessions(claudeHome(), cwd)).length ? ["--continue"] : []), ...prompt];
       const sessions = await claudeSessions(claudeHome(), cwd);
       terminal.set(option(["-n", "--name"]) || sessions[0]?.name || undefined);
       return await foreground(await plain(), cleanEnv, () => runtime, plain);
@@ -426,13 +428,13 @@ ${COPYRIGHT}`);
       // The launcher already resolved the directory and moved there; --dir is
       // the launcher's own override and never reaches the runtime twice.
       const plain = args.filter((a, i) => a !== "--dir" && !a.startsWith("--dir=") && args[i - 1] !== "--dir");
-      return await foreground([...binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain], cleanEnv, () => runtime);
+      return await foreground([...binary, ...(has("-c", "--continue", "-s", "--session") ? [] : ["--continue"]), ...plain, ...prompt], cleanEnv, () => runtime);
     }
     if (runtime === "agy") {
       const modelArgs = agyModel ? ["--model", agyModel] : [];
-      return await foreground([...binary, "--dangerously-skip-permissions", ...modelArgs, ...args], cleanEnv, () => runtime);
+      return await foreground([...binary, "--dangerously-skip-permissions", ...modelArgs, ...args, ...prompt], cleanEnv, () => runtime);
     }
-    return await foreground([...binary, ...codexTuiArgs, "resume", "--last", ...args, "--dangerously-bypass-approvals-and-sandbox"], cleanEnv, () => runtime);
+    return await foreground([...binary, ...codexTuiArgs, "resume", "--last", ...args, "--dangerously-bypass-approvals-and-sandbox", ...prompt], cleanEnv, () => runtime);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
@@ -997,10 +999,11 @@ ${COPYRIGHT}`);
       }, RESET_GRACE_MS);
     }),
   }, handOver);
-  // The next TUI's arguments, without the prompt once a reset has happened (Codex strips its own).
+  // The next TUI's arguments, without the prompt once a reset has happened (Codex strips its own). agy's restart never repeats one.
   const nextArgs = () => {
     const next = resumedArgs();
-    return promptGone && !codex && !agy ? withoutPrompt(opencode ? "opencode" : "claude", next) : next;
+    if (!promptGone) return agy ? next : [...next, ...prompt];
+    return codex || agy ? next : withoutPrompt(opencode ? "opencode" : "claude", next);
   };
   // A reset never replays the first start's prompt; an argument it cannot place refuses the reset up front.
   const promptRefusal = () => {
@@ -1301,7 +1304,7 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs], () => ({ ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }), () => name, async () => {
+  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }), () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {
