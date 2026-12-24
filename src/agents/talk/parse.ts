@@ -5,13 +5,16 @@
 // bytes to the end. A first word that starts with `#` or `@` names a conversation; anything else
 // begins the text, and the default conversation takes it. JSON: a missing field takes its default,
 // and a field of the wrong type, or one the method does not take, is refused.
+import { KINDS, type Kind } from "../shared/subscription-port.ts";
+import { oneLine } from "./message.ts";
+
 export type Call =
   | { method: "post"; channel?: string; text: string; reply_to?: string }
   | { method: "read"; channel?: string; limit: number }
   | { method: "channels"; filter?: string }
   | { method: "users"; channel?: string; filter?: string }
   | { method: "sub.list" }
-  | { method: "sub.add"; channel: string; target: string; filter?: string }
+  | { method: "sub.add"; channel: string; target: string; kinds?: Kind[]; filter?: string }
   | { method: "sub.delete"; id: string }
   | { method: "whoami" }
   | { method: "refused" }
@@ -26,8 +29,15 @@ export const isChat = (word: string | undefined): word is string => word !== und
 /** The keys each JSON method takes besides "method". */
 export const KEYS: Record<string, string[]> = {
   post: ["channel", "text", "reply_to"], read: ["channel", "limit"], channels: ["filter"], users: ["channel", "filter"],
-  whoami: [], refused: [], "sub.add": ["channel", "target", "filter"], "sub.list": [], "sub.delete": ["id"], help: [],
+  whoami: [], refused: [], "sub.add": ["channel", "target", "kinds", "filter"], "sub.list": [], "sub.delete": ["id"], help: [],
 };
+
+const oneOrMore = `one or more of ${KINDS.join(", ")}`;
+/** The kinds that a subscription names, or why they cannot be taken. */
+function kindsOf(names: unknown[]): Kind[] | string {
+  const odd = names.length === 0 ? "" : names.find(name => !(KINDS as readonly unknown[]).includes(name));
+  return odd === undefined ? names as Kind[] : `kinds takes ${oneOrMore}; ${oneLine(JSON.stringify(odd), 40)} is none of them`;
+}
 
 export function parseCall(body: string): Call {
   const trimmed = body.trim();
@@ -58,14 +68,18 @@ function fromJSON(body: string): Call {
   const filter = field<string>("filter", v => typeof v === "string", "a string");
   const target = field<string>("target", words, "a bus name");
   const id = field<string>("id", words, "a subscription id");
+  const named = field<unknown[]>("kinds", Array.isArray, "a list"), kinds = named && kindsOf(named);
   if (bad !== undefined) return help(bad);
+  if (typeof kinds === "string") return help(`${m}: ${kinds}`);
+  // As in the text form: taken for a filter, it would wait for those very words and never say so.
+  if (m === "sub.add" && /^\s*kinds?=/i.test(filter ?? "")) return help('sub.add: kinds is a field of its own, not a part of the filter: "kinds":["edits"]');
   const some = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== "")) as T;
   switch (m) {
     case "post": return text === undefined ? help("post needs a text") : some({ method: m, channel, text, reply_to });
     case "read": return some({ method: m, channel, limit: limit ?? usualLimit });
     case "channels": return some({ method: m, filter });
     case "users": return some({ method: m, channel, filter });
-    case "sub.add": return channel === undefined || target === undefined ? help("sub.add needs a channel and a target") : some({ method: m, channel, target, filter });
+    case "sub.add": return channel === undefined || target === undefined ? help("sub.add needs a channel and a target") : some({ method: m, channel, target, kinds, filter });
     case "sub.delete": return id === undefined ? help("sub.delete needs an id") : { method: m, id };
     case "whoami": case "refused": case "sub.list": return { method: m };
     default: return help();
@@ -93,10 +107,15 @@ function fromText(body: string): Call {
       case "delete": return n === 3 ? { method: "sub.delete", id: word(2)! } : help();
       case "add": {
         if (n < 4 || !isChat(word(2))) return help();
-        // The other chat agents' author selectors are refused by name, never taken for a filter.
-        const selector = /^(from|mentions|thread-reply)=/.exec(word(4) ?? "");
-        if (selector) return help(`${selector[1]}= is not supported by this agent`);
-        return { method: "sub.add", channel: word(2)!, target: word(3)!, ...(n > 4 ? { filter: tail(4) } : {}) };
+        const kinds = word(4)?.startsWith("kinds=") ? kindsOf(word(4)!.slice("kinds=".length).split(",")) : undefined;
+        if (typeof kinds === "string") return help(kinds);
+        const at = kinds ? 5 : 4, next = word(at) ?? "";
+        // A second or misspelt kinds=, and the other chat agents' author selectors, are refused by name, never taken for a filter.
+        const near = /^(kinds?)=/i.exec(next)?.[1], selector = /^(from|mentions|thread-reply)=/.exec(next)?.[1];
+        if (near === "kinds") return help("kinds= is there twice; write one, such as kinds=edits,reactions");
+        if (near !== undefined) return help(`did you mean kinds= instead of ${near}=? It takes ${oneOrMore}`);
+        if (selector !== undefined) return help(`${selector}= is not supported by this agent`);
+        return { method: "sub.add", channel: word(2)!, target: word(3)!, ...(kinds ? { kinds } : {}), ...(n > at ? { filter: tail(at) } : {}) };
       }
       default: return help();
     }

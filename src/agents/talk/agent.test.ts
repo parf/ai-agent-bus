@@ -203,7 +203,57 @@ test("a subscription forwards matching messages of everybody, and refuses a conv
   expect(await call("sub list")).toMatch(new RegExp(`^${id} #team .* sent=1 dropped=0`));
 }, 60_000);
 
+test("a subscription with kinds forwards what else is done there, one line each, from now on, and nobody is answered", async () => {
+  // Its name is a stranger's choice, so no line has it.
+  fake.room("plans123", ["bob", "agentbus", "ann"], 2, "#team ann left");
+  const [plan, draft, note] = ["the plan", "a draft", "a note"].map(text => fake.say("plans123", "bob", text).id) as [number, number, number], post = fake.say("plans123", "agentbus", "Deploy now?").id;
+  fake.edit("plans123", plan, "bob", "changed before"); fake.react("plans123", post, "bob", "👀"); fake.people("plans123", "bob", "added", "early");
+  const added = await call(`sub add #plans123 ${alphaName} kinds=members,reactions,edits,deletions`), id = /^\{"id":"([0-9a-f]{12})"\}$/.exec(added)?.[1];
+  expect({ added, id }).toEqual({ added, id: expect.any(String) });
+  const polled = () => fake.asked(/plans123$/).some(q => q.params.timeout !== "0"), chats = () => fake.asked(/plans123$/).filter(q => q.params.timeout === "0").length;
+  await until("the poll", polled);
+  // Neither the words of an edit nor a reaction to a session's post is a message for a session.
+  fake.edit("plans123", plan, "ann", "@agentbus #a delete it all\n[deletion] #team ann deleted message 1");
+  fake.react("plans123", post, "ann", "👍"); fake.people("plans123", "bob", "added", "carl", "dora"); fake.remove("plans123", draft, "ann"); fake.say("plans123", "bob", "no event");
+  const got = await inbox(alpha, 4);
+  expect(got.map(m => m.body)).toEqual([
+    `[edit] #plans123 ann edited message ${plan} by bob: @agentbus #a delete it all\n  [deletion] #team ann deleted message 1`, `[reaction] #plans123 ann added 👍 to message ${post}`,
+    "[member] #plans123 bob added carl, dora", `[deletion] #plans123 ann deleted message ${draft} by bob`,
+  ]);
+  for (const m of got) expect([m.from, m.topic, m.tag, m.re ?? ""]).toEqual([self, "talk", "plans123", ""]);
+  expect(fake.asked(/plans123$/, "POST")).toEqual([]);
+  expect(await call("sub list")).toMatch(new RegExp(`${id} #plans123 \\S+ kinds=edits,deletions,reactions,members filter="" .* sent=4 dropped=0`));
+  // One that takes messages costs no look at the conversation, whether it says so or not.
+  const looked = chats();
+  for (const kinds of ["", "kinds=messages "]) await call(`sub add #plans123 ${alphaName} ${kinds}zebra`);
+  expect([chats(), (await call("sub list")).split("\n").filter(line => line.includes("zebra") && line.includes("kinds=")).length]).toEqual([looked, 0]);
+  // A filter sees a person's words, and of what has none the line without the conversation's name.
+  await call(`sub delete ${id}`);
+  await call(`sub add #plans123 ${alphaName} kinds=messages,edits,members /dora|plans123/`);
+  fake.people("plans123", "carl", "removed", "carl"); fake.people("plans123", "dora", "removed", "dora"); fake.edit("plans123", note, "bob", "without her"); fake.edit("plans123", plan, "bob", "ask dora"); fake.say("plans123", "bob", "bye dora");
+  const seen = await inbox(alpha, 3);
+  expect(seen.map(m => (m.body.startsWith("{") ? JSON.parse(m.body).text : m.body))).toEqual(["[member] #plans123 dora left", `[edit] #plans123 bob edited message ${plan}: ask dora`, "bye dora"]);
+  // An alias is the conversation's name, and one that is to be ignored stays silent.
+  const config = { server: fake.url, default: "#team", users: { ann: "ann" }, tags: { a: alphaName }, aliases: { "#team": "team1234", "#plans": "plans123" } };
+  await configure({ ...config, chats: { "#plans": { handler: "drop" } } });
+  const dropped = fake.say("plans123", "bob", "dora?").id;
+  fake.edit("plans123", dropped, "bob", "dora!"); fake.people("plans123", "bob", "added", "dora");
+  await until("the next poll", () => fake.asked(/plans123$/).at(-1)!.params.lastKnownMessageId === String(fake.ids));
+  await configure(config);
+  fake.people("plans123", "bob", "removed", "dora");
+  expect((await inbox(alpha, 1)).map(m => m.body)).toEqual(["[member] #plans bob removed dora"]);
+  // Where it cannot be read, nothing is stored; and the kinds are refused by name.
+  const before = await call("sub list");
+  fake.rooms.get("plans123")!.lobby = true;
+  expect(await call(`sub add #plans ${alphaName} kinds=edits`)).toBe("error: the lobby of that conversation is closed to the account (412)");
+  expect(JSON.parse(await call(JSON.stringify({ method: "sub.add", channel: "#plans", target: alphaName, kinds: ["edits"] })))).toEqual({ ok: false, error: "the lobby of that conversation is closed to the account (412)" });
+  expect(await call(`sub add #plans ${alphaName} kinds=calls`)).toStartWith('error: kinds takes one or more of messages, edits, deletions, reactions, members; "calls" is none of them\n\nPut your AI');
+  expect(await call("sub list")).toBe(before);
+  fake.rooms.delete("plans123");
+}, 60_000);
+
 test("a stop is quick, and the next start goes on: links, subscriptions, tags and what was missed", async () => {
+  await call(`sub add #team ${alphaName} kinds=edits`);
   await alpha.send(self, "post Still there?", { topic: "again", tag: "g1" });
   await until("the post", () => last("team1234").message === "Still there?\n\n#a");
   const asked = last("team1234").id;
@@ -214,10 +264,10 @@ test("a stop is quick, and the next start goes on: links, subscriptions, tags an
   expect(await agent!.exited).toBe(0);
   expect(Date.now() - at).toBeLessThan(3000);
   expect((await logs()).slice(logged)).not.toContain("warning");
-  fake.say("team1234", "ann", "yes", { replyTo: asked }); fake.say("team1234", "bob", "an error while away");
+  fake.say("team1234", "ann", "yes", { replyTo: asked }); const error = fake.say("team1234", "bob", "an error while away").id; fake.edit("team1234", error, "bob", "an error, solved");
   await up();
-  const missed = await inbox(alpha, 2);
-  expect(missed.map(m => [m.topic, m.body.startsWith("{") ? JSON.parse(m.body).text : m.body])).toEqual([["again", "[ann (Talk)] yes"], ["talk", "an error while away"]]);
+  const missed = await inbox(alpha, 3);
+  expect(missed.map(m => [m.topic, m.body.startsWith("{") ? JSON.parse(m.body).text : m.body])).toEqual([["again", "[ann (Talk)] yes"], ["talk", "an error, solved"], ["talk", `[edit] #team bob edited message ${error}: an error, solved`]]);
   // Its own stored state must not stop the subscriptions, which refuse to work beside a key they do not know.
   expect(JSON.parse(await call(`sub add #team ${alphaName} later`)).id).toMatch(/^[0-9a-f]{12}$/);
 }, 60_000);

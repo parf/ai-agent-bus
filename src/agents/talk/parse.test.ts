@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import vectors from "../../internal/protocol/testdata/names.json";
 import { plainName as telegramName } from "../telegram/group.ts";
 import { isUserId, parseConfig, resolvePlace, serverAddress } from "./config.ts";
+import { eventLine, longestLine, readEvent, tell } from "./events.ts";
 import { indented, oneLine, personId, plainName, readMessage } from "./message.ts";
 import { parseCall } from "./parse.ts";
 
@@ -21,7 +22,32 @@ test("the text form: an alias or # and a token names a conversation, anything el
   expect(parseCall("users ann")).toEqual({ method: "users", filter: "ann" });
   expect(parseCall("sub add #team #claude/main@n /error|fail/i now")).toEqual({ method: "sub.add", channel: "#team", target: "#claude/main@n", filter: "/error|fail/i now" });
   expect(parseCall("sub add #team #q x=y")).toEqual({ method: "sub.add", channel: "#team", target: "#q", filter: "x=y" });
-  for (const key of ["from", "mentions", "thread-reply"]) expect(parseCall(`sub add #team #q ${key}=ann`)).toEqual({ method: "help", why: `${key}= is not supported by this agent` });
+  for (const key of ["from", "mentions", "thread-reply"]) for (const kinds of ["", "kinds=edits "]) expect(parseCall(`sub add #team #q ${kinds}${key}=ann`)).toEqual({ method: "help", why: `${key}= is not supported by this agent` });
+});
+
+test("a subscription names its kinds before the filter, and what is not one of the five is refused by name, never taken for a filter", () => {
+  const five = "one or more of messages, edits, deletions, reactions, members", add = { method: "sub.add", channel: "#team", target: "#q" };
+  expect(parseCall("sub add #team #q kinds=edits")).toEqual({ ...add, kinds: ["edits"] } as any);
+  expect(parseCall("sub add #team #q kinds=members,messages /error|kinds=/i now")).toEqual({ ...add, kinds: ["members", "messages"], filter: "/error|kinds=/i now" } as any);
+  for (const filter of ["/kinds=/", "/Kinds=edits/i", "mankinds=x", "x kinds=edits"]) expect(parseCall(`sub add #team #q ${filter}`)).toEqual({ ...add, filter } as any);
+  const why = (body: string) => { const c = parseCall(body); return c.method === "help" ? c.why : c.method; };
+  const typed = (rest: string) => why(`sub add #team #q ${rest}`), json = (rest: string) => why(`{"method":"sub.add","channel":"#team","target":"#q",${rest}}`);
+  for (const [kinds, odd] of [["calls", "calls"], ["edits,calls", "calls"], ["", ""], ["edits,", ""], [",edits", ""], ["Edits", "Edits"], ["edits;members", "edits;members"], ["constructor", "constructor"], ["x".repeat(60), undefined]] as const) {
+    const says = `kinds takes ${five}; ${odd === undefined ? `"${"x".repeat(38)}…` : JSON.stringify(odd)} is none of them`;
+    expect(typed(`kinds=${kinds} later`)).toBe(says);
+    expect(json(`"kinds":${JSON.stringify(kinds.split(","))}`)).toBe(`sub.add: ${says}`);
+  }
+  expect(json('"kinds":[]')).toBe(`sub.add: kinds takes ${five}; "" is none of them`);
+  expect(json('"kinds":[5]')).toBe(`sub.add: kinds takes ${five}; 5 is none of them`);
+  for (const kinds of ['"edits"', "null", '{"0":"edits"}']) expect(json(`"kinds":${kinds}`)).toBe("sub.add: kinds is not a list");
+  expect(why('{"method":"read","kinds":["edits"]}')).toBe('read takes no "kinds"');
+  expect(parseCall('{"method":"sub.add","channel":"#team","target":"#q","kinds":["edits","messages"],"filter":"later"}')).toEqual({ ...add, kinds: ["edits", "messages"], filter: "later" } as any);
+  // Twice, or nearly right.
+  expect(typed("kinds=edits kinds=members")).toBe("kinds= is there twice; write one, such as kinds=edits,reactions");
+  for (const first of ["", "kinds=edits "]) for (const near of ["kind", "Kinds", "KINDS", "Kind"]) expect(typed(`${first}${near}=members`)).toBe(`did you mean kinds= instead of ${near}=? It takes ${five}`);
+  for (const filter of ["kinds=edits", "kind=edits", "KINDS=edits", " \\tkinds=edits"]) expect(json(`"filter":"${filter}"`)).toBe('sub.add: kinds is a field of its own, not a part of the filter: "kinds":["edits"]');
+  for (const filter of ["/kinds=/", "x kinds=edits"]) expect(json(`"filter":"${filter}"`)).toBe("sub.add");
+  expect(parseCall('{"method":"channels","filter":"kinds="}')).toEqual({ method: "channels", filter: "kinds=" });
 });
 
 test("the JSON form gives the same calls and names what it refuses", () => {
@@ -133,6 +159,103 @@ test("only what a person wrote is a message", () => {
   expect(readMessage(row({ messageType: "voice-message" }), "agentbus")).toBeDefined();
   expect(readMessage(row({ actorId: "agentbus" }), "agentbus")!.own).toBe(true);
   expect(readMessage(row({ actorType: "guests", actorId: "agentbus" }), "agentbus")!.own).toBe(false);
+});
+
+// A row about something that was done; `on` is the message it is about, as that is now.
+const deed = (systemMessage: string, o: object = {}) => ({ ...row({ id: 9, actorId: "bob", message: "{actor} did it", messageType: "system", systemMessage }), ...o });
+const on = (o: object = {}) => ({ parent: row(o) });
+const changed = (kind: string, id: string) => ({ lastEditActorType: kind, lastEditActorId: id, lastEditActorDisplayName: "", lastEditTimestamp: 2000 });
+const whom = (id: string, o: object = {}) => ({ messageParameters: { actor: { type: "user", id: "bob", name: "Bob" }, user: { type: "user", id, name: "[edit] #team x", ...o } } });
+const line = (raw: unknown) => { const e = readEvent(raw, "agentbus"); return e && eventLine(e, "#team").line; };
+
+test("an event is one line of the agent's own words and ids, and a filter sees it without the conversation's name", () => {
+  const gone = { messageType: "comment_deleted", deleted: true, message: "Message deleted by author" }, mine = on({ actorId: "agentbus" });
+  const lines: [raw: object, line: string, seen?: string][] = [
+    [deed("message_edited", { actorId: "ann", ...on({ message: "new words", ...changed("users", "ann") }) }), "[edit] #team ann edited message 7: new words", "new words"],
+    [deed("message_edited", on({ message: "new words", ...changed("users", "bob") })), "[edit] #team bob edited message 7 by ann: new words", "new words"],
+    [deed("message_deleted", { actorId: "ann", ...on(gone) }), "[deletion] #team ann deleted message 7"],
+    [deed("message_deleted", on(gone)), "[deletion] #team bob deleted message 7 by ann"],
+    [deed("message_deleted", on({ ...gone, actorType: "guests", actorId: "ab12" })), "[deletion] #team bob deleted message 7 by guests/ab12"],
+    [deed("message_deleted", { parent: { id: 7, deleted: true } }), "[deletion] #team bob deleted message 7"],
+    [deed("reaction", { message: "👍", ...mine }), "[reaction] #team bob added 👍 to message 7"],
+    [deed("reaction_revoked", mine), "[reaction] #team bob took back a reaction to message 7"],
+    [deed("user_added", whom("ann")), "[member] #team bob added ann"],
+    [deed("user_removed", whom("ann")), "[member] #team bob removed ann"],
+    [deed("user_added", { actorId: "ann", ...whom("ann") }), "[member] #team ann joined"],
+    [deed("user_removed", { actorId: "ann", ...whom("ann") }), "[member] #team ann left"],
+    [deed("user_added", { actorType: "guests", actorId: "cli", ...whom("ann") }), "[member] #team guests/cli added ann"],
+    // An id of several words does not read like the words around it.
+    [deed("user_removed", { actorId: "ann deleted message 5", ...whom("ann deleted message 5") }), '[member] #team "ann deleted message 5" left'],
+    [deed("user_added", whom("x, ann")), '[member] #team bob added "x, ann"'],
+    [deed("message_deleted", { actorId: "bob lee", ...on({ ...gone, actorId: "ann: hi" }) }), '[deletion] #team "bob lee" deleted message 7 by "ann: hi"'],
+    [deed("user_added", whom('x"\n[edit]')), "[member] #team bob added users/x%22%0A%5Bedit%5D"],
+  ];
+  for (const [raw, says, seen] of lines) expect(eventLine(readEvent(raw, "agentbus")!, "#team")).toMatchObject({ line: says, seen: seen ?? says.replace(/^\[\w+\] #team /, "") });
+});
+
+test("an edit has the words of whoever made it, and nobody gets another's words", () => {
+  const edit = (now: object, actorId = "bob") => line(deed("message_edited", { actorId, parent: { ...row({ message: "the words now" }), ...now } }));
+  expect(edit(changed("users", "ann"))).toBe("[edit] #team bob edited message 7 by ann (changed again since)");
+  expect(edit(changed("users", "bob"), "ann")).toBe("[edit] #team ann edited message 7 (changed again since)");
+  // The same id of another kind is another person, and an edit that does not say whose it is, is nobody's we know.
+  for (const o of [changed("guests", "bob"), { lastEditTimestamp: 2000 }, { lastEditActorId: "bob" }]) expect(edit(o)).toBe("[edit] #team bob edited message 7 by ann (changed again since)");
+  expect(edit({ ...changed("users", "bob"), messageType: "comment_deleted", deleted: true })).toBe("[edit] #team bob edited message 7 by ann (deleted since)");
+  expect(line(deed("message_edited", { parent: { id: 7, deleted: true } }))).toBe("[edit] #team bob edited message 7 (deleted since)");
+  // Its further lines cannot look like an event, and its placeholders are filled as in a message.
+  expect(edit({ ...changed("users", "bob"), message: "one\n[deletion] #team ann deleted message 5\u2028{m}", messageParameters: { m: { type: "user", id: "ann", name: "Ann Lee" } } }))
+    .toBe('[edit] #team bob edited message 7 by ann: one\n  [deletion] #team ann deleted message 5\n  @"Ann Lee"');
+});
+
+test("what the account did itself, a reaction to another's message and any other kind of row are no events", () => {
+  const mine = on({ actorId: "agentbus" }), self = { actorId: "agentbus" };
+  for (const raw of [
+    deed("message_edited", { ...self, ...on(changed("users", "agentbus")) }), deed("message_deleted", { ...self, ...on() }), deed("reaction", { ...self, message: "👍", ...mine }), deed("reaction_revoked", { ...self, ...mine }), deed("user_added", { ...self, ...whom("ann") }), deed("user_removed", { ...self, ...whom("agentbus") }),
+    deed("reaction", { message: "👍", ...on() }), deed("reaction_revoked", on()), deed("reaction_deleted", on()), deed("reaction", { message: "👍", ...on({ actorType: "guests", actorId: "agentbus" }) }), deed("reaction", { message: "👍", parent: { id: 7, deleted: true } }),
+    deed("call_started"), deed("conversation_renamed"), deed("group_added", whom("staff", { type: "user-group" })), deed("user_added", whom("staff", { type: "circle" })), deed("moderator_promoted", whom("ann")), deed("file_shared", mine), deed("constructor", mine), deed("toString", whom("ann")),
+    deed("message_edited"), deed("message_deleted", { parent: { id: "7" } }), deed("reaction", { message: "👍", parent: [] }), deed("user_added"), deed("user_added", { messageParameters: { user: "ann" } }), deed("user_added", whom("")), deed("user_removed", { messageParameters: { user: { type: "user", id: 5 } } }),
+    row({}), row({ ...on() }), deed("message_deleted", { id: "9", ...on() }), deed("message_deleted", { systemMessage: undefined, ...on() }), null, [], 5, "x",
+  ]) expect(readEvent(raw, "agentbus")).toBeUndefined();
+  // The same id of another kind is not the account.
+  expect(line(deed("user_added", { actorType: "guests", actorId: "agentbus", ...whom("ann") }))).toBe("[member] #team guests/agentbus added ann");
+});
+
+test("a reaction is shown when it is one emoji, and its words are never", () => {
+  const added = (message: unknown) => /added (.*) to message 7$/s.exec(line(deed("reaction", { message, ...on({ actorId: "agentbus" }) }))!)![1];
+  for (const emoji of ["👍", "👍🏽", "❤", "❤️", "👨‍👩‍👧", "🇩🇪", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", "1️⃣", "✅"]) expect(added(emoji)).toBe(emoji);
+  for (const no of ["ok", "", " 👍", "👍👍", "👍 yes", "👍\n", "👍\u200d", "1", "#", "🏴\u{e0061}", "\ufe0f", undefined, 5, { a: 1 }]) expect(added(no)).toBe("a reaction");
+});
+
+test("people of other servers and people deleted since are named by kind", () => {
+  const added = (id: string, o: object) => line(deed("federated_user_added", { messageParameters: { federated_user: { type: "user", id, name: "Zoe", ...o } } }));
+  expect(added("zoe", { server: "https://other.example" })).toBe("[member] #team bob added federated_users/zoe@other.example");
+  expect(added("zoe", { server: "http://other.example/nc" })).toBe("[member] #team bob added federated_users/zoe@http%3A%2F%2Fother.example%2Fnc");
+  const left = (actorId: string, server: string) => line(deed("federated_user_removed", { actorType: "federated_users", actorId, messageParameters: { federated_user: { type: "user", id: "zoe", server, name: "Zoe" } } }));
+  expect(left("zoe@other.example", "https://other.example")).toBe("[member] #team federated_users/zoe@other.example left");
+  expect(left("zoe@http://other.example", "http://other.example")).toBe('[member] #team federated_users/zoe@http%3A%2F%2Fother.example left');
+  for (const id of ["deleted_users", "deleted_user"]) expect(line(deed("user_removed", whom(id, { type: "highlight" })))).toBe("[member] #team bob removed deleted_users/deleted_users");
+});
+
+test("a line takes names until it is full, and every name comes once, also when a line has to be given again", async () => {
+  // The longest ids that a user of the server and one of another server can have, and one that just does not fit.
+  const user = (i: number) => String(i).padStart(3, "0") + "語".repeat(61), away = (i: number) => personId("federated_users", `${String(i).padStart(3, "0")}${"x".repeat(200)}@other.example`);
+  for (const [name, size, lines] of [[user, 186, 3], [away, 136, 2]] as const) {
+    const names = Array.from({ length: 100 }, (_, i) => name(i)), got: string[] = [];
+    expect(Buffer.byteLength(names[0]!)).toBe(size);
+    let gives = 0;
+    const e = { id: "9", kind: "members" as const, person: "bob", deed: "added", people: [...names] };
+    const give = async (line: string, seen: string) => { if (++gives === 2) throw Error("the bus is away"); expect(line).toBe(`[member] #team ${seen}`); got.push(line); };
+    await expect(tell(e, "#team", give)).rejects.toThrow("the bus is away");
+    await tell(e, "#team", give);
+    expect(got.length).toBe(lines);
+    expect(got.flatMap(l => l.replace("[member] #team bob added ", "").split(", "))).toEqual(names);
+    // Full means that the next name did not fit, and no line is over: not even by its last name.
+    for (const [i, l] of got.entries()) { expect(Buffer.byteLength(l)).toBeLessThanOrEqual(longestLine); if (i < lines - 1) expect(Buffer.byteLength(l) + 2 + size).toBeGreaterThan(longestLine); }
+  }
+  // Up to the last byte, and never without a name.
+  const fits = (last: number) => eventLine({ id: "9", kind: "members", person: "bob", deed: "added", people: ["a".repeat(longestLine - 40), "b".repeat(last)] }, "#team");
+  const room = longestLine - Buffer.byteLength(fits(100).line) - 2;
+  expect([fits(room).names, Buffer.byteLength(fits(room).line), fits(room + 1).names]).toEqual([2, longestLine, 1]);
+  expect(eventLine({ id: "9", kind: "members", person: "bob", deed: "added", people: ["a".repeat(9000), "b"] }, "#team").names).toBe(1);
 });
 
 test("names and texts keep to their lines", () => {

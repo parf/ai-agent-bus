@@ -10,14 +10,16 @@ import { Bus, type Message } from "../../clients/typescript/src/index.js";
 import { loopbackDirect } from "../../mcp/loopback.ts";
 import { parseEnvFile } from "../shared/envfile.js";
 import { dispatchAsk } from "../shared/metadata.ts";
-import { ChatPort, ChatSubscriptions, staff, subscriptionList } from "../shared/subscription-port.ts";
+import { ChatPort, ChatSubscriptions, KINDS, staff, subscriptionList } from "../shared/subscription-port.ts";
+import { own } from "../shared/own.ts";
 import { SubscriptionError } from "../shared/subscriptions.ts";
 import manifest from "./agent.json";
 import { defaultPolls, noConfiguration, parseConfig, resolvePlace, secretFault, type Config } from "./config.ts";
+import { tell, type TalkEvent } from "./events.ts";
 import { describe } from "./help.ts";
 import { indented, oneLine, personId, plainName, readMessage, type TalkMessage } from "./message.ts";
 import { parseCall, type Call } from "./parse.ts";
-import { pageEntry, readable, Receiver, type Me, type Room } from "./receive.ts";
+import { CannotRead, pageEntry, readable, Receiver, type Me, type Room } from "./receive.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { TalkRouter } from "./routing.ts";
 import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, signedIn, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
@@ -95,6 +97,7 @@ async function stored(key: string): Promise<string | undefined> {
 const store = async (key: string, value: string): Promise<void> => { await kv().set("string", key, value, { mode: "set" }); };
 
 const subscriptions = new ChatSubscriptions(new ChatPort(bus, name), {
+  selectors: { kinds: KINDS },
   resolve: async channel => { const place = resolvePlace(channel, lastConfig ?? await configuration()); return place.ok ? place.token : undefined; },
   warning: (code, id) => log(`warning: subscription ${id ?? "store"}: ${code}`),
 });
@@ -104,6 +107,13 @@ async function forward(m: TalkMessage, room: Room): Promise<boolean> {
     text: m.text, message_id: Number(m.id), ...(m.reply_to ? { reply_to: Number(m.reply_to) } : {}),
   });
   return (await subscriptions.deliver(room.token, m.person, m.text, body, "talk")).matched > 0;
+}
+/** What was done there besides writing is for subscriptions alone: it is no Reply, and nobody gets an answer to it. */
+async function happened(e: TalkEvent, room: Room): Promise<void> {
+  const { aliases, chats } = await configuration();
+  if (own(chats, room.token)?.handler === "drop") return;
+  const where = Object.keys(aliases).find(alias => aliases[alias] === room.token) ?? `#${room.token}`;
+  await tell(e, where, (line, seen) => subscriptions.deliver(room.token, e.person, seen, line, "talk", { kind: e.kind }));
 }
 
 /** Post once; the id of the new message, or why there is none. */
@@ -228,7 +238,9 @@ async function subscribe(call: Extract<Call, { method: "sub.add" }>, deadline: n
   // A subscription to a conversation the account is not in would stay silent for ever.
   const why = await absent(await login(cfg), place, deadline);
   if (why) return fail(why);
-  const row = await subscriptions.add(e, call.channel, call.target, call.filter);
+  const add = () => subscriptions.add(e, call.channel, call.target, call.filter, undefined, undefined, undefined, call.kinds);
+  // The list shows no edit, reaction or the like, so some may be unread there from before this subscription.
+  const row = await (call.kinds?.some(kind => kind !== "messages") ? receiver.atEnd(place.token, deadline, add) : add());
   receiver.refresh();
   return ok(JSON.stringify({ id: row.id }), { id: row.id });
 }
@@ -252,7 +264,7 @@ async function handle(e: Message): Promise<string | null> {
   try { return render(json, await run(call, deadlineOf(e), e)); }
   catch (error) {
     if (error instanceof SubscriptionError) return render(json, fail(error.code));
-    if (error instanceof NotReady || error instanceof DeadlinePassed || error instanceof LoginRefused || error instanceof NoAnswer) return render(json, fail(error.message));
+    if (error instanceof NotReady || error instanceof DeadlinePassed || error instanceof LoginRefused || error instanceof NoAnswer || error instanceof CannotRead) return render(json, fail(error.message));
     // Not a refusal that says what to do: the journal gets the reason, the caller only that it failed.
     log(`warning: ${call.method} failed: ${oneLine(error instanceof Error ? error.message : "unknown", 200)}`);
     return render(json, fail(`${call.method} failed`));
@@ -300,8 +312,9 @@ const router = new TalkRouter({
 });
 const receiver = new Receiver({
   me, log, entry: pageEntry(bus, name), signal: stop.signal,
-  call: r => talk.call(session!.login, r, Date.now() + 90_000, stop.signal),
+  call: (r, until = Date.now() + 90_000) => talk.call(session!.login, r, until, stop.signal),
   handle: async (m, room) => { if (m.reply_to) await Promise.all(posting); await router.event(m, room); },
+  happened,
   needed: async () => [...router.active(), ...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],
   maxPolls: () => lastConfig?.max_polls ?? defaultPolls,
   load: () => stored("offset"), save: value => store("offset", value),

@@ -11,23 +11,28 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Bus } from "../../clients/typescript/src/index.js";
 import { idOrder, SendUncertain } from "../shared/router.ts";
+import { goesOn, readEvent, type TalkEvent } from "./events.ts";
 import { oneLine, readMessage, type TalkMessage } from "./message.ts";
-import { capabilitiesPath, chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNoStamp, whyNot, type Answer, type Request } from "./talkapi.ts";
+import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNoStamp, whyNot, type Answer, type Request } from "./talkapi.ts";
 
 /** A conversation as the list shows it. `mark` changes when something new was written there. */
 export type Room = { token: string; type: number; title: string; last?: string; activity: number; mark: string };
 /** Who the account is, and where; the positions belong to this pair. */
 export type Me = { server: string; user: string };
-// last: the newest message handled. Without it, `since` is the server time from which messages count,
-// for a conversation not read yet.
+// last: the newest message handled. since: the server time from which things count in a conversation not read
+// yet. Without `last` it tells the position. Beside `last`, the last message the list showed, it is for what
+// the list does not show: an edit or a reaction after that message can still be older.
 type Spot = { last?: string; since?: number };
 type Stored = Me & { stamp: string; rooms: Record<string, Spot> };
 
 export type ReceiverDeps = {
   /** Who the account is, asked of the server again after a changed login. Throws while it is unknown. */
   me: () => Promise<Me>;
-  call: (r: Request) => Promise<Answer>;
+  /** `until`: the deadline of the caller for whom it is asked. */
+  call: (r: Request, until?: number) => Promise<Answer>;
   handle: (m: TalkMessage, room: Room) => Promise<void>;
+  /** Something was done there besides writing. A second try gets the same object. */
+  happened: (e: TalkEvent, room: Room) => Promise<void>;
   /** The conversations in use: a subscription, a route of their own or a session's post waits there. */
   needed: () => Promise<Iterable<string>>;
   maxPolls: () => number;
@@ -59,20 +64,24 @@ const pagesAtOnce = 20;
 // The list tells changes by the second, and a message can enter it a moment after its own time. So each
 // look goes back this far, and `mark` keeps what is listed twice from being read twice.
 const overlapS = 30;
-/** So many positions are stored at most. With the longest token and the longest id that the server may name one
- *  takes 64 bytes, and a value of the store ends at 512 KiB; past that every save would fail. */
+/** So many positions are stored at most. With the longest token, the longest id that the server may name and a time
+ *  one takes 83 bytes, and a value of the store ends at 512 KiB; past that every save would fail. */
 export const storedAtMost = 5_000;
+/** So many reactions that were taken back unread are remembered of each conversation. */
+export const undoneAtMost = 100;
 const hourMs = 60 * 60_000;
 /** Whether the agent reads a conversation at all. The changelog (4) and the account's note to self (6) have
  *  no other people in them; in one that lives on another server, who wrote is only what that server says. */
 export const readable = (row: { type: number; remoteServer?: unknown }): boolean => row.type !== 4 && row.type !== 6 && !row.remoteServer;
 
+/** Why nothing can be read now, in words for whoever asked for it. */
+export class CannotRead extends Error {}
 /** The server or the login fails as a whole, not one conversation. */
-class Down extends Error {
+class Down extends CannotRead {
   constructor(message: string, readonly limitedS?: number) { super(message); this.name = "Down"; }
 }
 /** One conversation refuses: the account left it, or its lobby is closed. The list tells when it is back. */
-class Gone extends Error {
+class Gone extends CannotRead {
   constructor(a: Answer) { super(whyNot(a)); this.name = "Gone"; }
 }
 const everywhere = (a: Answer): boolean => [429, 502, 503, 504].includes(a.status) || (a.status >= 300 && a.status < 400 && a.status !== 304);
@@ -92,6 +101,7 @@ export class Receiver {
   private failed = new Map<string, string>(); // … and why, said once
   private misses = new Map<string, number>(); // reads in a row that got no answer
   private turnsOf = new Map<string, Promise<void>>(); // when the last of those who wait for a conversation's turn is done
+  private unread = new WeakMap<Spot, string[]>(); // reactions taken back before they were read (./events.ts `undone`)
   private needed = new Set<string>();
   private neededAt = 0;
   private fullAt = 0;
@@ -106,6 +116,7 @@ export class Receiver {
   private up: () => void = () => {};
   private isUp: Promise<void> = Promise.resolve();
   private nudge = new AbortController();
+  private asking: (() => void)[] = []; // those who wait for a look at the whole list that begins from now on
   private dirty = false;
   private saving?: Promise<void>;
   private readers = new Set<Promise<void>>();
@@ -144,16 +155,18 @@ export class Receiver {
   async run(): Promise<void> {
     let wait = this.timing.retryMs;
     while (!this.deps.signal.aborted) {
+      const asked = this.asking.splice(0);
       try {
-        await this.tick();
+        await this.tick(asked.length > 0);
         wait = this.timing.retryMs;
         if (this.down !== undefined) { this.deps.log("receiving goes on"); this.down = undefined; }
         this.refusal = undefined; this.tellPage();
-        this.up();
+        this.up(); this.looked(asked);
         await this.rest(this.timing.tickMs, true);
       } catch (e) {
+        this.asking.push(...asked);
         if (e instanceof Stopped || this.deps.signal.aborted) break;
-        this.close(e);
+        this.close(e); this.looked();
         // A refused login ends in the client, so that a changed Secret is noticed at the next look.
         if (e instanceof LoginRefused) { await this.rest(this.timing.tickMs); continue; }
         const limited = e instanceof Down ? e.limitedS : undefined;
@@ -161,10 +174,11 @@ export class Receiver {
         wait = Math.min(wait * 2, limited === undefined ? this.timing.quietMs : this.timing.limitedMs);
       }
     }
-    this.up();
+    this.up(); this.looked();
     await Promise.all(this.readers);
     await this.saving;
   }
+  private looked(asked = this.asking): void { for (const done of asked.splice(0)) done(); }
 
   // Everything waits for the list loop, the only one that asks a failing server again.
   private close(e: unknown): void {
@@ -196,14 +210,14 @@ export class Receiver {
     if (wakeable && this.nudge.signal.aborted) this.nudge = new AbortController();
   }
 
-  private async call(r: Request): Promise<Answer> {
+  private async call(r: Request, until?: number): Promise<Answer> {
     let a: Answer;
-    try { a = await this.deps.call(r); } catch (e) { throw e instanceof NoAnswer ? new Down(e.message) : e; }
+    try { a = await this.deps.call(r, until); } catch (e) { throw e instanceof NoAnswer ? new Down(e.message) : e; }
     if (everywhere(a)) throw new Down(whyNot(a), a.status === 429 ? a.retryAfter ?? 30 : undefined);
     return a;
   }
 
-  private async tick(): Promise<void> {
+  private async tick(whole: boolean): Promise<void> {
     const me = await this.deps.me();
     if (this.me && (this.me.server !== me.server || this.me.user !== me.user)) {
       this.deps.log("the server or the account changed; receiving starts from now");
@@ -211,7 +225,7 @@ export class Receiver {
     }
     this.me = me;
     // Leaving a conversation shows only in the whole list, so that is read now and then as well.
-    const whole = this.fullAt === 0 || Date.now() - this.fullAt >= this.timing.fullMs;
+    whole ||= this.fullAt === 0 || Date.now() - this.fullAt >= this.timing.fullMs;
     const first = this.stamp === "", before = Number(this.stamp) - overlapS;
     const a = await this.call({ method: "GET", path: roomPath, params: { noStatusUpdate: 1, ...(whole ? {} : { modifiedSince: before }) } });
     if (a.status !== 200 || !Array.isArray(a.data)) throw new Down(whyNoList(a));
@@ -226,7 +240,8 @@ export class Receiver {
       // The first start begins from now. A conversation that appears later is new to the account, or its
       // position was not stored (`kept`). What was written in it since the list before this one is answered,
       // and its history is not. Where nothing was, no request is needed to find that out.
-      this.spots.set(room.token, !first && room.activity >= before ? { since: before } : room.last !== undefined ? { last: room.last } : { since: Number(a.stamp) });
+      const since = first ? Number(a.stamp) : before, quiet = first || room.activity < before;
+      this.spots.set(room.token, quiet && room.last !== undefined ? { last: room.last, since } : { since });
       this.dirty = true;
     }
     if (whole) for (const token of this.spots.keys()) if (!this.rooms.has(token)) { this.spots.delete(token); this.dirty = true; }
@@ -298,6 +313,55 @@ export class Receiver {
     return mine;
   }
 
+  /** Read a conversation to its end and then run `work`, all in one turn: what was there is handed out as ever, and
+   *  what comes while `work` runs is handed out after it, once and in order. When the conversation cannot be read, or
+   *  the caller's deadline `until` has passed, it throws why, and `work` does not run. */
+  atEnd<T>(token: string, until: number, work: () => Promise<T>): Promise<T> {
+    const all = this.inTurn(token, async () => {
+      const count = { old: 0 };
+      try {
+        for (;;) {
+          if (this.down !== undefined) throw new Down(this.down); // only the list loop asks a failing server again
+          const spot = this.spot(token) ?? await this.listed(token, until);
+          await this.locate(token, spot, until);
+          // For 30 seconds Talk answers from memory that nothing came after the position itself, though a reaction
+          // did. So it is asked for one message more, which is left out here like all that was read before.
+          const from = spot.last!, before = String(BigInt(from) - (from === "0" ? 0n : 1n));
+          await this.take(token, spot, await this.page(token, before, 0, until), count);
+          if (spot.last === from && this.spots.get(token) === spot) break;
+        }
+        if (Date.now() >= until) throw new DeadlinePassed();
+        return await work();
+      } finally { this.skipped(token, count); }
+    });
+    const reader = all.then(() => {}, () => {}).finally(() => this.readers.delete(reader));
+    this.readers.add(reader);
+    return all;
+  }
+
+  /** The position in a conversation that the list has shown. A stored one alone does not say what the conversation is. */
+  private spot(token: string): Spot | undefined { return this.rooms.has(token) ? this.spots.get(token) : undefined; }
+
+  /** … in one that the list has not shown yet, because the agent has just started or the account was just added. */
+  private async listed(token: string, until: number): Promise<Spot> {
+    let late: ReturnType<typeof setTimeout> | undefined;
+    if (!this.deps.signal.aborted) await new Promise<void>(done => {
+      this.asking.push(done); this.wakeUp();
+      late = setTimeout(done, Math.min(until - Date.now(), 2 ** 31 - 1)); // with a longer time a timer ends at once
+    });
+    clearTimeout(late);
+    if (this.deps.signal.aborted) throw new Stopped();
+    if (Date.now() >= until) throw new DeadlinePassed();
+    if (this.down !== undefined) throw new Down(this.down);
+    const spot = this.spot(token);
+    if (!spot) throw new Gone({ status: 404 });
+    return spot;
+  }
+
+  private skipped(token: string, count: { old: number }): void {
+    if (count.old > 0) this.deps.log(`#${token}: skipped ${count.old} messages older than ${windowS / 3600} hours`);
+  }
+
   private async read(token: string, poll: boolean): Promise<void> {
     const listed = this.rooms.get(token)?.mark, count = { old: 0 };
     try {
@@ -316,15 +380,13 @@ export class Receiver {
         // A server that does not hold a poll must not be asked without a pause.
         else if (still && Date.now() - asked < 1000) await this.rest(1000);
       }
-    } finally {
-      if (count.old > 0) this.deps.log(`#${token}: skipped ${count.old} messages older than ${windowS / 3600} hours`);
-    }
+    } finally { this.skipped(token, count); }
   }
 
   /** What the conversation has after the message `from`; a refusal is thrown. */
-  private async page(token: string, from: string, waitS: number): Promise<Answer> {
+  private async page(token: string, from: string, waitS: number, until?: number): Promise<Answer> {
     const a = await this.call({ method: "GET", path: chatPath(token), waitS,
-      params: { lookIntoFuture: 1, lastKnownMessageId: from, timeout: waitS, limit: pageSize, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });
+      params: { lookIntoFuture: 1, lastKnownMessageId: from, timeout: waitS, limit: pageSize, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } }, until);
     if (a.status !== 304 && (a.status !== 200 || !Array.isArray(a.data))) throw new Gone(a);
     return a;
   }
@@ -332,15 +394,26 @@ export class Receiver {
   /** Hand out the rows of a page and move the position past each one. Rows that another reader took meanwhile are
    *  left out, and so is a page asked for at a position that is no longer the conversation's. */
   private async take(token: string, spot: Spot, a: Answer, count: { old: number }): Promise<void> {
+    const room = this.rooms.get(token), me = this.me!.user;
     if (this.spots.get(token) !== spot) return;
+    if (a.status === 304) this.unread.delete(spot);
     let moved = false;
     const past = (id: unknown): boolean => (idOrder(String(id), spot.last!) ?? 0) > 0;
     const to = (id: string): void => { spot.last = id; moved = true; };
     try {
-      for (const raw of a.status === 304 ? [] : a.data as { id?: unknown }[]) {
-        if (!past(raw?.id)) continue;
-        if (await this.one(raw, token) === "old") count.old++;
-        to(String(raw.id));
+      const rows = (a.status === 304 ? [] : a.data as { id?: unknown; timestamp?: unknown }[]).filter(raw => Number.isSafeInteger(raw?.id) && past(raw.id))
+        .map(raw => ({ id: String(raw.id), date: Number(raw.timestamp) || 0, m: readMessage(raw, me), e: readEvent(raw, me) }));
+      for (let i = 0; i < rows.length; i++) {
+        const { date, m, e } = rows[i]!, old = date < Number(this.stamp) - windowS;
+        if (room && m && !m.own) {
+          if (old) count.old++;
+          else await this.attempt(`message ${m.id}`, token, () => this.deps.handle(m, room));
+        } else if (room && e && !this.undone(spot, e) && !old && date >= (spot.since ?? 0)) {
+          for (let next = rows[i + 1]?.e; goesOn(e, next); next = rows[++i + 1]?.e) e.people!.push(...next.people);
+          await this.attempt(`event ${e.id}`, token, () => this.deps.happened(e, room));
+        }
+        if (date >= (spot.since ?? Infinity)) delete spot.since;
+        to(rows[i]!.id);
       }
       // The server's own word for where to go on; it can be past the last row, never before it.
       if (a.given !== undefined && past(a.given)) to(a.given);
@@ -350,13 +423,13 @@ export class Receiver {
   }
 
   /** Where only a time is known: the position is just before the first message at or after it (server time). */
-  private async locate(token: string, spot: Spot): Promise<void> {
+  private async locate(token: string, spot: Spot, until?: number): Promise<void> {
     if (spot.last !== undefined) return;
     const since = spot.since ?? Number(this.stamp);
     const at = (id: string): void => { spot.last = id; delete spot.since; this.save(); };
     // Back from the newest message, page by page; `first` is the oldest seen so far.
     for (let before = "0", first = 1; ;) {
-      const a = await this.call({ method: "GET", path: chatPath(token), params: { lookIntoFuture: 0, limit: pageSize, lastKnownMessageId: before, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } });
+      const a = await this.call({ method: "GET", path: chatPath(token), params: { lookIntoFuture: 0, limit: pageSize, lastKnownMessageId: before, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } }, until);
       if (a.status !== 304 && (a.status !== 200 || !Array.isArray(a.data))) throw new Gone(a);
       const rows = a.status === 304 ? [] : (a.data as { id: number; timestamp: number }[]).filter(m => Number.isSafeInteger(m?.id));
       const old = rows.find(m => !(m.timestamp >= since));
@@ -368,12 +441,20 @@ export class Receiver {
     }
   }
 
-  private async one(raw: unknown, token: string): Promise<"old" | undefined> {
-    const room = this.rooms.get(token), me = this.me!.user, m = readMessage(raw, me);
-    if (!room || !m || m.own) return undefined;
-    if (m.date < Number(this.stamp) - windowS) return "old";
+  /** Whether it is about a reaction that was taken back before it was read. Talk writes the second row at once. Where a
+   *  server leaves it out, the reaction is forgotten when nothing more is there, or as the oldest of too many. */
+  private undone(spot: Spot, e: TalkEvent): boolean {
+    if (e.undone === undefined) return false;
+    const unread = this.unread.get(spot) ?? [], at = unread.indexOf(e.undone);
+    if (e.unread) unread.push(e.undone); else if (at >= 0) unread.splice(at, 1); else return false;
+    this.unread.set(spot, unread.slice(-undoneAtMost));
+    return true;
+  }
+
+  /** Three tries in place, and then the next one. */
+  private async attempt(what: string, token: string, work: () => Promise<void>): Promise<void> {
     for (let attempt = 1; ; attempt++) {
-      try { await this.deps.handle(m, room); return undefined; }
+      try { await work(); return; }
       catch (e) {
         if (this.deps.signal.aborted) throw new Stopped();
         // A send the bus may have delivered is not sent again, and a refusal stays one.
@@ -381,8 +462,8 @@ export class Receiver {
         const refused = status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
         const uncertain = e instanceof SendUncertain;
         if (refused || uncertain || attempt === 3) {
-          this.deps.log(`message ${m.id} in #${token}: ${refused ? "delivery refused" : uncertain ? "delivery uncertain; not sent again" : "handling failed after 3 attempts"}; moving on`);
-          return undefined;
+          this.deps.log(`${what} in #${token}: ${refused ? "delivery refused" : uncertain ? "delivery uncertain; not sent again" : "handling failed after 3 attempts"}; moving on`);
+          return;
         }
         await this.rest(this.timing.retryMs * attempt);
         if (this.deps.signal.aborted) throw new Stopped();

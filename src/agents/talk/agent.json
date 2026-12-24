@@ -100,13 +100,19 @@
       "role": "maintainer"
     },
     "sub.add": {
-      "help": "Forward matching messages of a conversation to a destination; the answer is the subscription ID.",
+      "help": "Forward matching messages of a conversation to a destination, or what else is done there; the answer is the subscription ID.",
       "args": [
         {
           "name": "channel"
         },
         {
           "name": "target"
+        },
+        {
+          "name": "kinds",
+          "type": "list",
+          "help": "Any of messages, edits, deletions, reactions (to the account's own posts) and members (who join or leave); without it, messages. Text uses kinds= before filter",
+          "optional": true
         },
         {
           "name": "filter",
@@ -117,7 +123,7 @@
         }
       ],
       "returns": "Subscription ID",
-      "text": "sub add <channel> <target> [filter]"
+      "text": "sub add <channel> <target> [kinds=kind,…] [filter]"
     },
     "sub.list": {
       "help": "See your subscriptions and their sent and dropped counts; this agent’s direct Owner and Maintainers see all.",

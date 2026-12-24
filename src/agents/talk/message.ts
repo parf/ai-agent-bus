@@ -23,7 +23,7 @@ export type TalkMessage = {
   date: number;
 };
 type Raw = Record<string, any>;
-const messageId = (v: unknown): string | undefined => (Number.isSafeInteger(v) && (v as number) > 0 ? String(v) : undefined);
+export const messageId = (v: unknown): string | undefined => (Number.isSafeInteger(v) && (v as number) > 0 ? String(v) : undefined);
 
 /** The one name a person has on the bus side. Only a user of this server has a bare id. */
 export function personId(kind: unknown, id: unknown): string {

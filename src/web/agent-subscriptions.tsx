@@ -12,7 +12,7 @@ export type SubscriptionProblem = { text: string; status: number };
 const idPattern = /^[0-9a-f]{12}$/;
 const labels: Record<string, string> = {
   target: "Target", channel: "Channel", folder: "Folder", log: "Log", level: "Level",
-  from: "From", from_users: "From", mentions: "Mentions", thread_reply: "Thread reply",
+  from: "From", from_users: "From", mentions: "Mentions", thread_reply: "Thread reply", kinds: "Kinds",
   pattern: "Filter", filter: "Filter",
 };
 const object = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);

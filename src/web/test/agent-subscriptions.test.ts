@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Subscriptions, SubscriptionError, type Row } from "../../agents/shared/subscriptions.ts";
 import { makeHandler } from "../server.ts";
 
-const IMAP = "#imap/work@fixture", SLACK = "#slack/work@fixture", DISCORD = "#discord/work@fixture";
+const IMAP = "#imap/work@fixture", SLACK = "#slack/work@fixture", DISCORD = "#discord/work@fixture", TALK = "#talk/work@fixture";
 const BARE = "#bare@fixture", LEGACY = "#legacy@fixture", BUS = "#bus";
 const alice = "aaaaaaaa", maintainer = "bbbbbbbb", empty = "cccccccc";
 const principal: Record<string, string> = { [alice]: "alice@fixture", [maintainer]: "maintainer@fixture", [empty]: "empty@fixture" };
@@ -31,7 +31,7 @@ function fixture(name: string) {
   });
   return core;
 }
-const instances = new Map([IMAP, SLACK, DISCORD, LEGACY, BUS].map(name => [name, fixture(name)]));
+const instances = new Map([IMAP, SLACK, DISCORD, TALK, LEGACY, BUS].map(name => [name, fixture(name)]));
 const pending = new Map<string, { body: string; from: string; cred: string }>();
 const calls: { cred: string; to: string; ask?: string; body: string }[] = [];
 let daemon: ReturnType<typeof Bun.serve>;
@@ -53,7 +53,7 @@ beforeAll(async () => {
           : "Asks: help-json\nsub list: show your subscriptions";
       } else if (e.ask === "help-json") {
         const args = [{ name: "target" }, e.to === IMAP ? { name: "folder", optional: true } : { name: "channel" },
-          ...(e.to === SLACK ? [{ name: "mentions", optional: true }] : []), { name: "filter", optional: true }];
+          ...(e.to === SLACK ? [{ name: "mentions", optional: true }] : e.to === TALK ? [{ name: "kinds", type: "list", optional: true }] : []), { name: "filter", optional: true }];
         body = JSON.stringify({
           description: "Fixture",
           config: { label: { help: "A setting." } },
@@ -185,6 +185,13 @@ test("SUBW1 validates the add form and leaves destination admission to the agent
   expect(last.cred).toBe(alice);
   expect(JSON.parse(last.body)).toEqual({ method: "sub.add", target: "new@fixture", channel: "C23", mentions: ["U1", "U2"], filter: "^a  b$" });
   expect(block(await get(SLACK))).toContain("new@fixture");
+});
+
+test("SUBW1 the kinds of a chat subscription have a field, and go to the agent as a list", async () => {
+  expect(block(await get(TALK))).toContain('<label for="sub-kinds">Kinds (comma-separated)</label>');
+  expect((await post(TALK, { action: "add", "sub-target": "new@fixture", "sub-channel": "C23", "sub-kinds": "edits, reactions" })).status).toBe(303);
+  expect(JSON.parse(calls.findLast(call => call.to === TALK && call.body.includes("sub.add"))!.body))
+    .toEqual({ method: "sub.add", target: "new@fixture", channel: "C23", kinds: ["edits", "reactions"] });
 });
 
 test("SUBW1 the implicit bus agent add names the log and uses the same section", async () => {
