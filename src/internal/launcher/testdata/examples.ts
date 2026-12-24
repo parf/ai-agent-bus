@@ -9,9 +9,10 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { automaticBase, forkBase } from "../../../launchers/identity.ts";
 import { descriptionOption } from "../../../launchers/description.ts";
 import { restartOption } from "../../../launchers/restart.ts";
-import { Bindings, claudeSessions, claudeStart } from "../../../launchers/sessions.ts";
+import { Bindings, claudeSessions, claudeStart, numberedName } from "../../../launchers/sessions.ts";
 import { tagOption } from "../../../launchers/tags.ts";
 import { accountOf } from "../../../launchers/terminal.ts";
 import { CLIENT_PROTOCOL } from "../../../mcp/protocol.ts";
@@ -87,6 +88,20 @@ const bindings = ['{"name":"n","base":"b"}', '{"base":"b","name":"n"}\n', "", "{
 });
 writeFileSync(marks.file(B), '{"name":"n","base":"b"}');
 const explicit = ["", "n", "b", "other"].map(name => ({ name, ...attempt(() => ({ saved: marks.saved({ id: B }, name) })) }));
+
+// ── Automatic names: from a title or a folder, in a realm, and of a session bound under one ─────────────
+const x = (n: number) => "x".repeat(n);
+const named = [
+  ["/work/Billing"], ["Fix the bill, v2.1 (now)"], ["/"], ["…"], ["-._a_.-"], ["a\tb\nc\x7fd"], ["my_app"], ["Übergrößen & Cafés"], ["ﬁnance №5 ½ ㎏ １２３"], ["e\u0301\u0323\u0328 a\u0323\u0301"], ["ﷺ x"], ["日本 a"], ["𝒜𝓑 ①② 🄰"], ["\u{1ccd6}\ua7f1\u209f"], ["K Å"],
+  [x(80)], ["/a/" + x(55)], ["/a/" + x(56)], [x(20) + "-/" + x(55)], ["Billing", "mine"], ["Billing", "Team_"], ["Billing", "Ünit é"], ["Billing", x(53)], ["Billing", x(54)], ["Billing", x(55)], ["Billing", x(56)], ["Billing", x(70)], ["Billing", "…"],
+  ...["#claude/billing@old.test", "#claude/billing", "#claude/billing@team_", "#claude/billing@a..b", "#claude/billing@", "#claude/billing@a@b", "#codex/billing@old.test", "billing@old.test"].map(base => ["Billing", "", base]),
+  ["Invoices", "", "#claude/billing@old.test"], ["Billing", "mine", "#claude/billing@old.test"], [x(70), "", `#claude/${x(37)}@${x(18)}`], [x(70), "", `#claude/${x(36)}@${x(18)}`],
+  ["x", "", `#claude/x@${x(54)}`], ["x", "", `#claude/x@${x(55)}`],
+] as [string, string?, string?][];
+const names = await Promise.all(named.map(async ([where, realm = "", base = ""]) =>
+  ({ where, realm, base, name: await automaticBase(undefined as any, realm ? { AGENT_BUS_REALM: realm } : {}, "claude", where, base ? { name: "#claude/other", base } : undefined) })));
+const parts = ["#claude/ab", "#claude/ab@parf.us", "#claude/a@b@parf.us", `#claude/${x(56)}`, `#claude/${x(55)}`, `#claude/${x(48)}@parf.us`]
+  .map(base => ({ base, numbered: [1, 2, 10].map(n => numberedName(base, n)), fork: forkBase(base) }));
 
 // ── Whole starts ────────────────────────────────────────────────────────────
 type Start = { what: string; args: string[]; name?: string; config?: string; askAI?: true };
@@ -220,7 +235,7 @@ async function all<T, R>(list: T[], one: (item: T) => Promise<R>): Promise<R[]> 
 try {
   const starts = [];
   for (const room of rooms) starts.push({ ...room, starts: await all(room.starts, start => run(start, room.transcripts)) });
-  const text = JSON.stringify({ flags, descriptions, restarts, folders, titles, written, bindings, explicit, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
+  const text = JSON.stringify({ flags, descriptions, restarts, folders, titles, written, bindings, explicit, names, parts, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
   if (process.argv[2] === "--write") writeFileSync(FILE, text);
   else process.stdout.write(text);
 } finally { rmSync(dir, { recursive: true, force: true }); }

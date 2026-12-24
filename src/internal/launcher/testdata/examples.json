@@ -610,6 +610,316 @@
    "error": "resumed session has a different bus name; use its existing identity"
   }
  ],
+ "names": [
+  {
+   "where": "/work/Billing",
+   "realm": "",
+   "base": "",
+   "name": "#claude/work-billing"
+  },
+  {
+   "where": "Fix the bill, v2.1 (now)",
+   "realm": "",
+   "base": "",
+   "name": "#claude/fix-the-bill-v2.1-now"
+  },
+  {
+   "where": "/",
+   "realm": "",
+   "base": "",
+   "name": "#claude/x"
+  },
+  {
+   "where": "…",
+   "realm": "",
+   "base": "",
+   "name": "#claude/x"
+  },
+  {
+   "where": "-._a_.-",
+   "realm": "",
+   "base": "",
+   "name": "#claude/a"
+  },
+  {
+   "where": "a\tb\ncd",
+   "realm": "",
+   "base": "",
+   "name": "#claude/abcd"
+  },
+  {
+   "where": "my_app",
+   "realm": "",
+   "base": "",
+   "name": "#claude/my_app"
+  },
+  {
+   "where": "Übergrößen & Cafés",
+   "realm": "",
+   "base": "",
+   "name": "#claude/ubergroen-cafes"
+  },
+  {
+   "where": "ﬁnance №5 ½ ㎏ １２３",
+   "realm": "",
+   "base": "",
+   "name": "#claude/finance-no5-12-kg-123"
+  },
+  {
+   "where": "ę̣́ ạ́",
+   "realm": "",
+   "base": "",
+   "name": "#claude/e-a"
+  },
+  {
+   "where": "ﷺ x",
+   "realm": "",
+   "base": "",
+   "name": "#claude/x"
+  },
+  {
+   "where": "日本 a",
+   "realm": "",
+   "base": "",
+   "name": "#claude/a"
+  },
+  {
+   "where": "𝒜𝓑 ①② 🄰",
+   "realm": "",
+   "base": "",
+   "name": "#claude/ab-12-a"
+  },
+  {
+   "where": "𜳖꟱₟",
+   "realm": "",
+   "base": "",
+   "name": "#claude/asz"
+  },
+  {
+   "where": "K Å",
+   "realm": "",
+   "base": "",
+   "name": "#claude/k-a"
+  },
+  {
+   "where": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "realm": "",
+   "base": "",
+   "name": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "/a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "realm": "",
+   "base": "",
+   "name": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "/a/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "realm": "",
+   "base": "",
+   "name": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "xxxxxxxxxxxxxxxxxxxx-/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "realm": "",
+   "base": "",
+   "name": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "Billing",
+   "realm": "mine",
+   "base": "",
+   "name": "#claude/billing@mine"
+  },
+  {
+   "where": "Billing",
+   "realm": "Team_",
+   "base": "",
+   "name": "#claude/billing@team"
+  },
+  {
+   "where": "Billing",
+   "realm": "Ünit é",
+   "base": "",
+   "name": "#claude/billing@unit-e"
+  },
+  {
+   "where": "Billing",
+   "realm": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "base": "",
+   "name": "#claude/ng@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "Billing",
+   "realm": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "base": "",
+   "name": "#claude/g@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "Billing",
+   "realm": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "base": "",
+   "name": "#claude/x@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "Billing",
+   "realm": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "base": "",
+   "name": "#claude/x@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "Billing",
+   "realm": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "base": "",
+   "name": "#claude/x@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "Billing",
+   "realm": "…",
+   "base": "",
+   "name": "#claude/billing@x"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#claude/billing@old.test",
+   "name": "#claude/billing@old.test"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#claude/billing",
+   "name": "#claude/billing"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#claude/billing@team_",
+   "name": "#claude/billing@team_"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#claude/billing@a..b",
+   "name": "#claude/billing@a..b"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#claude/billing@",
+   "name": "#claude/billing"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#claude/billing@a@b",
+   "name": "#claude/billing"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "#codex/billing@old.test",
+   "name": "#claude/billing"
+  },
+  {
+   "where": "Billing",
+   "realm": "",
+   "base": "billing@old.test",
+   "name": "#claude/billing"
+  },
+  {
+   "where": "Invoices",
+   "realm": "",
+   "base": "#claude/billing@old.test",
+   "name": "#claude/invoices"
+  },
+  {
+   "where": "Billing",
+   "realm": "mine",
+   "base": "#claude/billing@old.test",
+   "name": "#claude/billing@mine"
+  },
+  {
+   "where": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "realm": "",
+   "base": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@xxxxxxxxxxxxxxxxxx",
+   "name": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@xxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "realm": "",
+   "base": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@xxxxxxxxxxxxxxxxxx",
+   "name": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "x",
+   "realm": "",
+   "base": "#claude/x@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "#claude/x@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  },
+  {
+   "where": "x",
+   "realm": "",
+   "base": "#claude/x@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "name": "#claude/x"
+  }
+ ],
+ "parts": [
+  {
+   "base": "#claude/ab",
+   "numbered": [
+    "#claude/ab",
+    "#claude/ab.2",
+    "#claude/ab.10"
+   ],
+   "fork": "#claude/ab.job"
+  },
+  {
+   "base": "#claude/ab@parf.us",
+   "numbered": [
+    "#claude/ab@parf.us",
+    "#claude/ab.2@parf.us",
+    "#claude/ab.10@parf.us"
+   ],
+   "fork": "#claude/ab.job@parf.us"
+  },
+  {
+   "base": "#claude/a@b@parf.us",
+   "numbered": [
+    "#claude/a@b@parf.us",
+    "#claude/a@b.2@parf.us",
+    "#claude/a@b.10@parf.us"
+   ],
+   "fork": "#claude/a@b.job@parf.us"
+  },
+  {
+   "base": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "numbered": [
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.2",
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.10"
+   ],
+   "fork": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.job"
+  },
+  {
+   "base": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "numbered": [
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.2",
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.10"
+   ],
+   "fork": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.job"
+  },
+  {
+   "base": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@parf.us",
+   "numbered": [
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx@parf.us",
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.2@parf.us",
+    "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.10@parf.us"
+   ],
+   "fork": "#claude/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.job@parf.us"
+  }
+ ],
  "rooms": [
   {
    "what": "an empty directory",

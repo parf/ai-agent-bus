@@ -1,5 +1,6 @@
 // Package launcher makes the decisions of an ab-claude start: its own flags,
-// the account, and which session it resumes with which arguments. It starts
+// the account, which session it resumes with which arguments, and the name a
+// session gets by itself. It starts
 // nothing, takes no lock and asks no bus. Until the Go launcher is complete the
 // TypeScript one in src/launchers decides the same way, and testdata/examples.json
 // holds what that one makes of each case.

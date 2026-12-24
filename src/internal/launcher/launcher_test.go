@@ -44,6 +44,11 @@ type examples struct {
 		Name, Error string
 		Saved       *Binding
 	}
+	Names []struct{ Where, Realm, Base, Name string }
+	Parts []struct {
+		Base, Fork string
+		Numbered   []string
+	}
 	Rooms []struct {
 		What        string
 		Transcripts []struct {
@@ -513,5 +518,44 @@ func TestABusNameIsReadOnceForTheWholeStart(t *testing.T) {
 	}
 	if got, err := s.Take(Session{ID: id}, b); err != nil || got.Saved == nil {
 		t.Errorf("Ask AI's own: %v, %v", got.Saved, err)
+	}
+}
+
+func TestAnAutomaticNameIsTodays(t *testing.T) {
+	e := load(t)
+	for _, c := range e.Names {
+		var bound *Binding
+		if c.Base != "" {
+			bound = &Binding{"#claude/other", c.Base}
+		}
+		if got := AutomaticName("claude", c.Where, c.Realm, bound); got != c.Name {
+			t.Errorf("%q in %q, bound as %q: %s, want %s", c.Where, c.Realm, c.Base, got, c.Name)
+		}
+	}
+	for _, c := range e.Parts {
+		for i, n := range []int{1, 2, 10} {
+			if got := NumberedName(c.Base, n); got != c.Numbered[i] {
+				t.Errorf("%s number %d: %s, want %s", c.Base, n, got, c.Numbered[i])
+			}
+		}
+		if got := ForkName(c.Base); got != c.Fork {
+			t.Errorf("a fork of %s: %s, want %s", c.Base, got, c.Fork)
+		}
+	}
+	if len(e.Names) == 0 || len(e.Parts) == 0 {
+		t.Error("no examples")
+	}
+}
+
+// For every character there is, by the bun that runs here.
+func TestTheASCIILeftOfACharacterIsBuns(t *testing.T) {
+	now, err := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/ascii.ts").Output()
+	if err != nil {
+		t.Fatal("bun testdata/ascii.ts: ", err)
+	}
+	about, rows, _ := strings.Cut(string(now), "\n\n")
+	was, kept, _ := strings.Cut(asciiText, "\n\n")
+	if rows != kept {
+		t.Errorf("This bun and ascii.txt know different characters. After an update of bun that is expected, and no fault of your change. In src/: bun internal/launcher/testdata/ascii.ts --write\nascii.txt: %s\nthis bun: %s", strings.Split(was, "\n")[1], strings.Split(about, "\n")[1])
 	}
 }
