@@ -499,6 +499,7 @@ RECORD, OWN = 'on record as its session', 'only for the session.s own posts'
 m('posted-by-anyone', 'routing.ts', 'post?.to === session && post.until', 'post !== undefined && post.until', R, RECORD)
 m('posted-for-ever', 'routing.ts', 'post?.to === session && post.until > Date.now()', 'post?.to === session', R, RECORD)
 m('posted-anywhere', 'routing.ts', 'own(this.stored.posts, `${token}:${message}`)', 'Object.entries(this.stored.posts).find(([key]) => key.endsWith(`:${message}`))?.[1]', R, RECORD)
+m('posted-first-part-only', '../shared/router.ts', '        next.messages[`${route.chat}:${mid}`] = { to: message.from,', '        if (chunk === answerChunks(text)[0]) next.messages[`${route.chat}:${mid}`] = { to: message.from,', R, 'every part of a long answer')
 m('posted-for-ever-whole', 'routing.ts', 'post?.to === session && post.until > Date.now()', 'post?.to === session', X, 'a stop is quick')
 m('edit-unguarded', 'talk.ts', GUARD, GUARD.replace('!== "react"', '=== "delete"'), X, OWN)
 m('delete-unguarded', 'talk.ts', GUARD, GUARD.replace('!== "react"', '=== "edit"'), X, OWN)

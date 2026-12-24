@@ -164,6 +164,19 @@ test("a post is on record as its session's own, whatever the session posted it f
   expect([after(0), after(week - 60_000), after(week + 1)]).toEqual([true, true, false]);
 });
 
+test("every part of a long answer is on record as its session's own, and a Reply to any of them reaches it", async () => {
+  const w = await world(listed), by = (session: string, message: string) => w.router.postedBy(session, "team1234", message);
+  await w.hear({ text: "go", reply_to: "50" });
+  const { topic, tag } = Object.values(w.state().answers)[0] as any;
+  await w.router.answer({ message_id: "s1", from: "#a", topic, tag, body: `${"x".repeat(4096)}${"y".repeat(4096)}z` });
+  expect(w.said.map(s => [s.text[0], s.text.length])).toEqual([["x", 4096], ["y", 4096], ["z", 5]]);
+  expect(["1001", "1002", "1003", "1004"].map(id => [by("#a", id), by("#beta", id)])).toEqual([[true, false], [true, false], [true, false], [false, false]]);
+  for (const id of ["1002", "1003"]) {
+    await w.hear({ text: `to ${id}`, reply_to: id });
+    expect(w.sent.at(-1)).toMatchObject({ to: "#a", re: "s1", body: `[ann (Talk)] to ${id}` });
+  }
+});
+
 test("a Reply to a session's post that somebody else changed is not passed on, and the chat says so", async () => {
   const w = await world({ ...listed, chats: { open1234: { anyone: true, route: "#main" } } }), told = "somebody else changed the message you replied to, so your reply was not passed on";
   await w.hear({ text: "yes", reply_to: "50", reply_changed: true });
