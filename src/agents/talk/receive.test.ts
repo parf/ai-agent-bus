@@ -1090,7 +1090,7 @@ const cases: Case[] = [
   ["team1234", "ann", "an error joined team1234", { system: "user_added" }, []],
   ["team1234", "alerts", "error of a bot in team1234", { kind: "bots" }, ["forward: bots/alerts: error of a bot in team1234"]],
   ["team1234", "ann", "@agentbus error of a guest in team1234", { kind: "guests" }, ["forward: guests/ann: @AgentBus error of a guest in team1234"]],
-  ["team1234", "bob", "no, team1234", { reply: true }, ["answer in team1234: we do not know you", "#a t1 x1 r1: Refused a reply to your post, nothing was routed: conversation team1234"]],
+  ["team1234", "bob", "no, team1234", { reply: true }, ["answer in team1234: we do not know you", "#a t1 x1 r1: Refused a reply to your post, nothing was routed: conversation #team1234"]],
   ["dm012345", "ann", "hello dm012345", {}, ["#main: [ann (Talk)] hello dm012345"]],
   ["dm012345", "ann", "an error in dm012345", {}, ["forward: ann: an error in dm012345"]],
   ["open1234", "g1", "@agentbus hi from open1234", { kind: "guests" }, ["#open: [Talk user guests/g1 (Talk)] hi from open1234"]],
@@ -1107,7 +1107,7 @@ for (const how of ["by a held poll", "from the list", "after a stop"]) test(`a m
   let ids = 9000;
   const router = new TalkRouter({
     self: "#talk/office", config: async () => config, get: async () => undefined, set: async () => {}, log: line => logged.push(line),
-    send: async (route, body) => { note(`${[route.to, route.topic, route.tag, route.re].filter(Boolean).join(" ")}: ${body.replace(/(conversation \w+),.*/, "$1")}`); return "sent"; },
+    send: async (route, body) => { note(`${[route.to, route.topic, route.tag, route.re].filter(Boolean).join(" ")}: ${body.replace(/(conversation #\w+),.*/, "$1")}`); return "sent"; },
     tell: async (chat, _, text) => { note(`answer in ${chat}: ${text}`); return String(++ids); },
     forward: async m => { if (!m.text.includes("error")) return false; note(`forward: ${m.person}: ${m.text}`); return true; },
   });

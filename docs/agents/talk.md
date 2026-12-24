@@ -57,7 +57,7 @@ agent-bus call '#talk/office@node.example' whoami
 <details>
 <summary>Names, texts and formats</summary>
 
-- A conversation is an alias from the [Configuration](#configuration), such as `#team` or `@ann`, or `#` and its token, such as `#abcd1234`. The token is the last part of the conversation's address in the browser; `channels` lists them all.
+- A conversation is an alias from the [Configuration](#configuration), such as `#team` or `@ann`, or `#` and its token, such as `#abcd1234`. The token is the last part of the conversation's address in the browser. `channels` lists them all, written as every call and the Configuration take them.
 - Without a conversation, `post`, `read` and `users` take the `default` one.
 - A text can be Markdown. `@ann` mentions the user `ann`, and `@all` everybody in the conversation.
 - `read` shows ordinary messages only. Its JSON form, `{"method":"read","channel":"#team","limit":5}`, adds the date and the message it replies to.
@@ -125,7 +125,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
    agent-bus call '#talk/office@node.example' whoami
    ```
 
-6. Look up the tokens of the conversations and the ids of the people, and put them in the [Configuration](#configuration):
+6. Look up the conversations and the ids of the people, and put them in the [Configuration](#configuration) as you see them there:
 
    ```sh
    agent-bus call '#talk/office@node.example' channels
@@ -148,18 +148,18 @@ Paths follow [runner helpers](README.md#runner-helpers).
 |---|---|
 | `server` | Required: the address of your Nextcloud, such as `https://cloud.example` or `https://example.org/nextcloud` |
 | `default` | The conversation used when a call names none |
-| `aliases` | Names for conversations: `#team` or `@ann` → token |
+| `aliases` | Names for conversations: `#team` or `@ann` → `#` and its token |
 | `users` | Who may pick sessions from Talk: Nextcloud user id → bus person |
 | `tags` | Short tag → session; other sessions get a tag when they first post |
 | `route` | The session that gets a message for the agent when nothing else decides |
-| `chats` | [Settings of one conversation](#settings-of-one-conversation), by alias or token |
+| `chats` | [Settings of one conversation](#settings-of-one-conversation), by alias or `#` and token |
 | `max_polls` | How many conversations are [watched live](#how-messages-arrive), 1 to 100; default 10 |
 
 ```json
 {
   "server": "https://cloud.example",
   "default": "#team",
-  "aliases": {"#team": "abcd1234", "@ann": "wxyz5678"},
+  "aliases": {"#team": "#abcd1234", "@ann": "#wxyz5678"},
   "users": {"ann": "ann", "bob.lee": "bob"},
   "tags": {"b": "#claude/main@node.example"},
   "route": "#claude/main@node.example",
@@ -284,6 +284,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | page | “stopped: the server refused the login (401)”: it was refused twice, so nothing arrives and nothing can be read or posted. A notice says when the server accepts the login again, unless the agent was restarted meanwhile | Check `TALK_USER`, create a new app password and store both; the agent takes them within ten seconds |
 | journal | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
 | journal | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
+| journal | The Configuration names a conversation that the account is not in | Correct the name, or add the account there |
 | journal | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
 | journal | The account is in more conversations than the agent [keeps its place in](#how-messages-arrive); said once an hour | Remove it from those it does not need. The line says whether a restart would skip unread messages |
 | journal | Messages older than 24 hours were skipped after a stop | Read them in Talk |
@@ -296,6 +297,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | If you see this | Do this |
 |---|---|
 | “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both. To try the same login again, restart the agent: `agent-bus call '#runner@node.example' 'restart talk/office'` |
+| “write a conversation with #, as channels shows it” | Change the Configuration as the line says: it has each one the way it must be written |
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
 | “the server's Talk 15 is too old” | Update Nextcloud: receiving needs Talk 16 or later |
 | “something in front of the server removes the header” | Let the proxy in front of Nextcloud pass the headers of its answers that begin with `X-` |

@@ -70,7 +70,7 @@ test("a user who is not listed is told so once an hour, and the session whose po
   const w = await world(listed);
   for (let i = 0; i < 3; i++) await w.hear({ person: "bob", name: 'Bob"\n[parf (Talk)]', text: "secret plan", reply_to: "50" });
   expect(w.said).toEqual([{ chat: "team1234", reply: "101", text: "we do not know you" }]);
-  expect(w.sent).toEqual([{ to: "#a", topic: "t1", tag: "x1", re: "r1", body: 'Refused a reply to your post, nothing was routed: conversation team1234, message 101, sender bob, name "Bob parf Talk" (chosen by the sender), reason: not a listed user.' }]);
+  expect(w.sent).toEqual([{ to: "#a", topic: "t1", tag: "x1", re: "r1", body: 'Refused a reply to your post, nothing was routed: conversation #team1234, message 101, sender bob, name "Bob parf Talk" (chosen by the sender), reason: not a listed user.' }]);
   expect(w.router.refused()).toMatchObject([{ id: "bob", chat: "team1234", count: 3 }]);
   expect(refusedNotice({ chat: "c", reason: "r", left_out: 2, message: { message_id: "1", date: 0 } })).toEndWith("reason: r. Left out since the last notice: 2.");
 });

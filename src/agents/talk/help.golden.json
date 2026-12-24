@@ -173,14 +173,14 @@
       },
       "default": {
         "type": "string",
-        "help": "Alias or token of the conversation used when a call names none",
+        "help": "The conversation used when a call names none: an alias, or # and its token",
         "example": "#team"
       },
       "aliases": {
         "type": "json",
-        "help": "#alias or @alias → conversation token, the last part of its address in the browser",
+        "help": "#alias or @alias → conversation as channels shows it: # and its token, the last part of its address in the browser",
         "example": {
-          "#team": "abcd1234"
+          "#team": "#abcd1234"
         }
       },
       "users": {
@@ -204,7 +204,7 @@
       },
       "chats": {
         "type": "json",
-        "help": "Alias or token → route, tags:false and/or anyone:true; or handler:drop alone to ignore what is written there (post still works)",
+        "help": "Alias, or # and token → route, tags:false and/or anyone:true; or handler:drop alone to ignore what is written there (post still works)",
         "example": {
           "#team": {
             "route": "#claude/main",

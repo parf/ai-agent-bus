@@ -14,7 +14,7 @@ import { ChatPort, ChatSubscriptions, KINDS, staff, subscriptionList } from "../
 import { own } from "../shared/own.ts";
 import { SubscriptionError } from "../shared/subscriptions.ts";
 import manifest from "./agent.json";
-import { defaultPolls, noConfiguration, parseConfig, resolvePlace, secretFault, type Config } from "./config.ts";
+import { defaultPolls, namedIn, noConfiguration, parseConfig, resolvePlace, secretFault, type Config } from "./config.ts";
 import { tell, type TalkEvent } from "./events.ts";
 import { describe } from "./help.ts";
 import { indented, oneLine, personId, plainName, readMessage, type TalkMessage } from "./message.ts";
@@ -103,7 +103,7 @@ const subscriptions = new ChatSubscriptions(new ChatPort(bus, name), {
 });
 async function forward(m: TalkMessage, room: Room): Promise<boolean> {
   const body = JSON.stringify({
-    chat: room.token, ...(room.title ? { chat_name: room.title } : {}), user: m.person, ...(m.name ? { user_name: m.name } : {}),
+    chat: `#${room.token}`, ...(room.title ? { chat_name: room.title } : {}), user: m.person, ...(m.name ? { user_name: m.name } : {}),
     text: m.text, message_id: Number(m.id), ...(m.reply_to ? { reply_to: Number(m.reply_to) } : {}),
   });
   return (await subscriptions.deliver(room.token, m.person, m.text, body, "talk")).matched > 0;
@@ -147,7 +147,7 @@ async function post(call: Extract<Call, { method: "post" }>, deadline: number, e
   const posted = await say(who, place.token, place.named, `${call.text}\n\n#${tag}`, call.reply_to, deadline);
   if ("error" in posted) return fail(posted.error);
   await router.posted(place.token, posted.id, { to: e.from, topic: e.topic, tag: e.tag, re: e.message_id });
-  return ok(`${place.named} message ${posted.id}`, { channel: place.named, token: place.token, message_id: Number(posted.id) });
+  return ok(`${place.named} message ${posted.id}`, { channel: place.named, token: `#${place.token}`, message_id: Number(posted.id) });
 }
 
 async function read(call: Extract<Call, { method: "read" }>, deadline: number): Promise<Result> {
@@ -168,7 +168,7 @@ async function read(call: Extract<Call, { method: "read" }>, deadline: number): 
   found.reverse();
   const by = (m: TalkMessage) => { const shown = plainName(m.name); return shown && shown !== m.person ? `${m.person} (${shown})` : m.person; };
   return ok(found.map(m => `${m.id} ${by(m)}: ${indented(m.text)}`).join("\n") || `no messages in ${place.named}`, {
-    channel: place.named, token: place.token, count: found.length,
+    channel: place.named, token: `#${place.token}`, count: found.length,
     messages: found.map(m => ({ message_id: Number(m.id), user: m.person, user_name: m.name, date: m.date, text: m.text, ...(m.reply_to ? { reply_to: Number(m.reply_to) } : {}) })),
   });
 }
@@ -196,10 +196,10 @@ async function channels(call: Extract<Call, { method: "channels" }>, deadline: n
   if (typeof rows === "string") return fail(rows);
   const f = call.filter?.toLowerCase();
   const list = rows
-    .map(r => ({ token: r.token, name: oneLine(r.displayName), type: kinds[r.type] ?? "other", aliases: Object.keys(cfg.aliases).filter(k => cfg.aliases[k] === r.token) }))
-    .filter(r => !f || [r.name, `#${r.token}`, ...r.aliases].some(s => s.toLowerCase().includes(f)));
+    .map(r => ({ token: `#${r.token}`, name: oneLine(r.displayName), type: kinds[r.type] ?? "other", aliases: Object.keys(cfg.aliases).filter(k => cfg.aliases[k] === r.token) }))
+    .filter(r => !f || [r.name, r.token, ...r.aliases].some(s => s.toLowerCase().includes(f)));
   // Strangers choose names, so a name is quoted: one like "#team" is not taken for an alias.
-  return ok(list.map(r => `#${r.token}${r.aliases.map(k => ` ${k}`).join("")} ${JSON.stringify(r.name)} (${r.type})`).join("\n") || (f ? "no such conversation" : "the account is in no conversation"), { count: list.length, channels: list });
+  return ok(list.map(r => `${r.token}${r.aliases.map(k => ` ${k}`).join("")} ${JSON.stringify(r.name)} (${r.type})`).join("\n") || (f ? "no such conversation" : "the account is in no conversation"), { count: list.length, channels: list });
 }
 
 const roles: Record<number, string> = { 1: "owner", 2: "moderator", 3: "user", 4: "guest", 5: "user by link", 6: "guest moderator" };
@@ -284,7 +284,7 @@ async function run(call: Exclude<Call, { method: "help" }>, deadline: number, e:
     case "whoami": return whoami(deadline);
     case "refused": {
       if (!staff(e, name)) return fail("refused requires owner or maintainer");
-      const senders = router.refused();
+      const senders = router.refused().map(s => ({ ...s, chat: `#${s.chat}` }));
       return ok(senders.map(s => JSON.stringify(s)).join("\n") || "no refused senders", { senders });
     }
     case "sub.add": return subscribe(call, deadline, e);
@@ -295,6 +295,20 @@ async function run(call: Exclude<Call, { method: "help" }>, deadline: number, e:
       return ok("deleted", { id: call.id });
     }
   }
+}
+
+// The conversations that the Configuration names and the account is not in, each said once: most likely it is mistyped.
+let absentThere = new Set<string>();
+function sayAbsent(config: Config): void {
+  const named = [...namedIn(config)].filter(([token]) => !receiver.knows(token));
+  for (const [token, as] of named) if (!absentThere.has(token)) log(`warning: the account is not in ${as}, which the Configuration names`);
+  absentThere = new Set(named.map(([token]) => token));
+}
+/** The conversations in use. The receiver asks after it has read the list. */
+async function inUse(): Promise<string[]> {
+  const config = await configuration();
+  sayAbsent(config);
+  return [...router.active(), ...(await subscriptions.channels()).keys(), ...Object.entries(config.chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)];
 }
 
 const router = new TalkRouter({
@@ -315,7 +329,7 @@ const receiver = new Receiver({
   call: (r, until = Date.now() + 90_000) => talk.call(session!.login, r, until, stop.signal),
   handle: async (m, room) => { if (m.reply_to) await Promise.all(posting); await router.event(m, room); },
   happened,
-  needed: async () => [...router.active(), ...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],
+  needed: inUse,
   maxPolls: () => lastConfig?.max_polls ?? defaultPolls,
   load: () => stored("offset"), save: value => store("offset", value),
 });

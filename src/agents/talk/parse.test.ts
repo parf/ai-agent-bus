@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import vectors from "../../internal/protocol/testdata/names.json";
 import { plainName as telegramName } from "../telegram/group.ts";
-import { isUserId, parseConfig, resolvePlace, serverAddress } from "./config.ts";
+import { isUserId, namedIn, parseConfig, resolvePlace, serverAddress, type Config } from "./config.ts";
 import { eventLine, longestLine, readEvent, tell } from "./events.ts";
 import { indented, oneLine, personId, plainName, readMessage } from "./message.ts";
 import { parseCall } from "./parse.ts";
@@ -68,16 +68,16 @@ test("the JSON form gives the same calls and names what it refuses", () => {
 });
 
 test("the Configuration is accepted whole or refused by the name of its bad key", () => {
-  const good = { server: "https://cloud.example/nc/", max_polls: 3, default: "#team", aliases: { "#team": "abcd1234", "@ann": "wxyz5678" }, users: { ann: "ann", "Bob Lee@x.y": "bob" }, tags: { b: "#claude/main" }, route: "#claude/main", chats: { "#team": { route: "#claude/dev", tags: false, anyone: true }, efgh1234: { handler: "drop" } } };
+  const good = { server: "https://cloud.example/nc/", max_polls: 3, default: "#team", aliases: { "#team": "#abcd1234", "@ann": "#wxyz5678" }, users: { ann: "ann", "Bob Lee@x.y": "bob" }, tags: { b: "#claude/main" }, route: "#claude/main", chats: { "#team": { route: "#claude/dev", tags: false, anyone: true }, "#efgh1234": { handler: "drop" } } };
   const cfg = parseConfig(good);
-  expect(cfg).toMatchObject({ server: "https://cloud.example/nc", max_polls: 3, default: "#team", route: "#claude/main", users: { ann: "ann", "Bob Lee@x.y": "bob" }, chats: { abcd1234: { route: "#claude/dev", tags: false, anyone: true }, efgh1234: { handler: "drop" } } });
+  expect(cfg).toMatchObject({ server: "https://cloud.example/nc", max_polls: 3, default: "#team", aliases: { "#team": "abcd1234", "@ann": "wxyz5678" }, route: "#claude/main", users: { ann: "ann", "Bob Lee@x.y": "bob" }, chats: { abcd1234: { route: "#claude/dev", tags: false, anyone: true }, efgh1234: { handler: "drop" } } });
   expect(parseConfig(null)).toEqual({ aliases: {}, max_polls: 10 });
   const bad: [object, string][] = [
     [{ servr: "x" }, "servr is not a configuration key"], [{ server: 5 }, "server is not a string"], [{ max_polls: 0 }, "max_polls"], [{ max_polls: 101 }, "max_polls"], [{ max_polls: "5" }, "max_polls"],
-    [{ aliases: { team: "abcd1234" } }, "aliases: team"], [{ aliases: { "#my team": "abcd1234" } }, "aliases: #my team"], [{ aliases: { "#team": "../room" } }, "aliases: #team"], [{ aliases: { "#team": "ABCD1234" } }, "aliases: #team"],
-    [{ default: "#team" }, "default: #team"], [{ default: "no" }, "default: no"], [{ default: "#abcd1234" }, "default: #abcd1234"], [{ route: "no name" }, "route is not"], [{ users: { "guests/ab": "ann" } }, "users: guests/ab"], [{ users: { ann: "#agent" } }, "users: ann"], [{ users: { " ann": "ann" } }, "users:  ann"],
-    [{ tags: { B: "#a" } }, "tags: B"], [{ tags: { a: "#x", b: "#x" } }, "more than one tag"], [{ chats: { "#none": {} } }, "chats: #none"], [{ aliases: { "#t": "abcd1234" }, chats: { "#t": {}, abcd1234: {} } }, "repeats conversation"],
-    [{ chats: { abcd1234: { route: 5 } } }, "abcd1234.route"], [{ chats: { abcd1234: { anyone: "yes" } } }, "abcd1234.anyone"], [{ chats: { abcd1234: { colour: 1 } } }, "abcd1234.colour is unknown"], [{ chats: { abcd1234: { handler: "keep" } } }, "handler must be"], [{ chats: { abcd1234: { handler: "drop", anyone: true } } }, "cannot be combined"],
+    [{ aliases: { team: "#abcd1234" } }, "aliases: team"], [{ aliases: { "#my team": "#abcd1234" } }, "aliases: #my team"], ...["../room", "#../room", "ABCD1234", "#ABCD1234", "#", "@ann", "##abcd1234", 5].map(x => [{ aliases: { "#team": x } }, "aliases: #team is not a conversation such as #abcd1234"] as [object, string]),
+    [{ default: "@ann" }, "default: @ann is neither a declared alias nor a conversation such as #abcd1234"], [{ default: "no" }, "default: no is neither"], [{ default: "#no" }, "default: #no is neither"], [{ default: 5 }, "default is not a string"], [{ route: "no name" }, "route is not"], [{ users: { "guests/ab": "ann" } }, "users: guests/ab"], [{ users: { ann: "#agent" } }, "users: ann"], [{ users: { " ann": "ann" } }, "users:  ann"],
+    [{ tags: { B: "#a" } }, "tags: B"], [{ tags: { a: "#x", b: "#x" } }, "more than one tag"], [{ chats: { "@none": {} } }, "chats: @none is neither a declared alias nor a conversation such as #abcd1234"], [{ aliases: { "#t": "#abcd1234" }, chats: { "#t": {}, "#abcd1234": {} } }, "chats: #abcd1234 repeats conversation #abcd1234"],
+    [{ chats: { "#abcd1234": { route: 5 } } }, "#abcd1234.route"], [{ chats: { "#abcd1234": { anyone: "yes" } } }, "#abcd1234.anyone"], [{ chats: { "#abcd1234": { colour: 1 } } }, "#abcd1234.colour is unknown"], [{ chats: { "#abcd1234": { handler: "keep" } } }, "handler must be"], [{ chats: { "#abcd1234": { handler: "drop", anyone: true } } }, "cannot be combined"],
   ];
   for (const [raw, says] of bad) { const r = parseConfig(raw); expect(typeof r === "string" ? r : "accepted").toContain(says); }
   // Data keys are never the language's own properties.
@@ -86,13 +86,31 @@ test("the Configuration is accepted whole or refused by the name of its bad key"
   for (const v of vectors) if (v.canonical !== null) expect(parseConfig({ route: v.input })).toMatchObject({ route: v.canonical });
 });
 
+test("a conversation without # is refused in one line that has each of them as it has to be written", () => {
+  const says = (raw: object) => { const r = parseConfig(raw); return typeof r === "string" ? r : "accepted"; }, how = "write a conversation with #, as channels shows it: ";
+  expect(says({ aliases: { "#team": "abcd1234", "@ann": "#wxyz5678", "#ops": "qrst4444" }, chats: { efgh5678: { anyone: true }, "#team": {}, "#mnop6666": {} }, default: "ijkl7777" }))
+    .toBe(`${how}aliases #team "#abcd1234", aliases #ops "#qrst4444", chats "#efgh5678", default "#ijkl7777"`);
+  expect(says({ aliases: { "#team": "abcd1234" } })).toBe(`${how}aliases #team "#abcd1234"`);
+  expect(says({ chats: { abcd1234: {} } })).toBe(`${how}chats "#abcd1234"`);
+  expect(says({ default: "abcd1234" })).toBe(`${how}default "#abcd1234"`);
+  expect(says({ aliases: { "#team": "#abcd1234" }, chats: { "#efgh5678": { anyone: true }, "#team": {} }, default: "#ijkl7777" })).toBe("accepted");
+});
+
+test("the conversations that the Configuration names are known by the names a person finds there", () => {
+  const named = (raw: object) => Object.fromEntries(namedIn(parseConfig(raw) as Config));
+  expect(named({ default: "#teem", aliases: { "#team": "#abcd1234", "@ann": "#wxyz5678" }, chats: { "#team": {}, "#opps": {} } })).toEqual({ abcd1234: "#team (#abcd1234)", wxyz5678: "@ann (#wxyz5678)", opps: "#opps", teem: "#teem" });
+  expect(named({ default: "#team", aliases: { "#team": "#abcd1234" } })).toEqual({ abcd1234: "#team (#abcd1234)" });
+  expect(named({})).toEqual({});
+});
+
 test("a conversation is an alias, # and its token, or the default", () => {
-  const cfg = parseConfig({ default: "efgh5678", aliases: { "#team": "abcd1234", "#wxyz9999": "aaaa1111" } }) as any;
+  const cfg = parseConfig({ default: "#efgh5678", aliases: { "#team": "#abcd1234", "#wxyz9999": "#aaaa1111" } }) as any;
   expect(resolvePlace("#team", cfg)).toEqual({ ok: true, token: "abcd1234", named: "#team" });
   expect(resolvePlace("#qrst4444", cfg)).toEqual({ ok: true, token: "qrst4444", named: "#qrst4444" });
   expect(resolvePlace("#wxyz9999", cfg)).toEqual({ ok: true, token: "aaaa1111", named: "#wxyz9999" }); // an alias goes first
   expect(resolvePlace(undefined, cfg)).toEqual({ ok: true, token: "efgh5678", named: "#efgh5678" });
-  for (const no of ["#../../x", "#abcd1234/participants", "#ABCD1234", "#ab", "@abcd1234", "#abcd?x=1"]) expect(resolvePlace(no, cfg)).toEqual({ ok: false, error: `unknown alias ${no}` });
+  expect(resolvePlace(undefined, parseConfig({ default: "#team", aliases: { "#team": "#abcd1234" } }) as any)).toEqual({ ok: true, token: "abcd1234", named: "#team" });
+  for (const no of ["abcd1234", "#../../x", "#abcd1234/participants", "#ABCD1234", "#ab", "@abcd1234", "#abcd?x=1"]) expect(resolvePlace(no, cfg)).toEqual({ ok: false, error: `unknown alias ${no}` });
   expect(resolvePlace(undefined, parseConfig({}) as any)).toEqual({ ok: false, error: "no conversation named, and no default in the Configuration" });
 });
 

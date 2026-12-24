@@ -1,9 +1,9 @@
 // The instance's Configuration (docs/agents/talk.md#configuration), read as its own record:
 //
-//   { "server": "https://cloud.example", "default": "#team", "aliases": { "#team": "abcd1234" } }
+//   { "server": "https://cloud.example", "default": "#team", "aliases": { "#team": "#abcd1234" } }
 //
-// A conversation is its token, the last part of its address in the browser. In Configuration it is
-// written bare; in a command it is `#` and the token, because a bare one looks like an ordinary word.
+// A conversation is `#` and its token, the last part of its address in the browser: here as in a command
+// and in every answer, because a bare token looks like an ordinary word. Inside the agent it is bare.
 // Every refusal is one line that names the bad key, for the start and for a caller alike.
 //
 // The same module says why a read of the record's state failed: only a 404 means that nothing is
@@ -21,6 +21,8 @@ const mostPolls = 100;
 const keys = ["server", "max_polls", "default", "aliases", "users", "tags", "route", "chats"];
 /** Talk's own rule for a conversation's token. */
 export const isToken = (s: string): boolean => /^[a-z0-9]{4,30}$/.test(s);
+const tokenOf = (s: string): string | undefined => (s.startsWith("#") && isToken(s.slice(1)) ? s.slice(1) : undefined);
+const example = "a conversation such as #abcd1234";
 /** A user of the server, exactly as Nextcloud writes the id. "/" is in none, so every other kind of
  *  person can be named with one (message.ts); brackets and quotes would let an id look like more than one. */
 export const isUserId = (s: string): boolean => s.length <= 64 && /^[^\s/\p{C}[\]()"]+(?: +[^\s/\p{C}[\]()"]+)*$/u.test(s);
@@ -38,10 +40,22 @@ export function serverAddress(raw: string): { address: string } | { error: strin
   return { address: `${url.origin}${url.pathname}`.replace(/\/+$/, "") };
 }
 
+/** Every place where a token stands bare, as it has to be written there. */
+function bareIn({ aliases, chats, default: usual }: Record<string, unknown>): string[] {
+  const bare = (x: unknown): x is string => typeof x === "string" && isToken(x);
+  return [
+    ...(object(aliases) ? Object.entries(aliases).filter(([, value]) => bare(value)).map(([key, value]) => `aliases ${key} "#${value}"`) : []),
+    ...(object(chats) ? Object.keys(chats).filter(bare).map(key => `chats "#${key}"`) : []),
+    ...(bare(usual) ? [`default "#${usual}"`] : []),
+  ];
+}
+
 export function parseConfig(raw: unknown): Config | string {
   if (raw === null || raw === undefined) return { aliases: {}, max_polls: defaultPolls };
   if (!object(raw)) return "the configuration is not an object";
   for (const key of Object.keys(raw)) if (!keys.includes(key)) return `${key} is not a configuration key`;
+  const bare = bareIn(raw);
+  if (bare.length > 0) return `write a conversation with #, as channels shows it: ${bare.join(", ")}`;
   const cfg: Config = { aliases: Object.create(null), max_polls: defaultPolls };
   if (raw.server !== undefined) {
     if (typeof raw.server !== "string") return "server is not a string";
@@ -57,8 +71,9 @@ export function parseConfig(raw: unknown): Config | string {
     if (!object(raw.aliases)) return "aliases is not an object";
     for (const [key, value] of Object.entries(raw.aliases)) {
       if (!/^[#@]\S+$/.test(key)) return `aliases: ${key} is not one word that starts with # or @`;
-      if (typeof value !== "string" || !isToken(value)) return `aliases: ${key} is not a conversation token`;
-      cfg.aliases[key] = value;
+      const token = typeof value === "string" ? tokenOf(value) : undefined;
+      if (!token) return `aliases: ${key} is not ${example}`;
+      cfg.aliases[key] = token;
     }
   }
   if (raw.route !== undefined) {
@@ -81,9 +96,9 @@ export function parseConfig(raw: unknown): Config | string {
     if (!object(raw.chats)) return "chats is not an object";
     cfg.chats = Object.create(null);
     for (const [key, value] of Object.entries(raw.chats)) {
-      const token = own(cfg.aliases, key) ?? (isToken(key) ? key : undefined);
-      if (!token) return `chats: ${key} is neither a conversation token nor a declared alias`;
-      if (Object.hasOwn(cfg.chats!, token)) return `chats: ${key} repeats conversation ${token}`;
+      const token = own(cfg.aliases, key) ?? tokenOf(key);
+      if (!token) return `chats: ${key} is neither a declared alias nor ${example}`;
+      if (Object.hasOwn(cfg.chats!, token)) return `chats: ${key} repeats conversation #${token}`;
       if (!object(value)) return `chats: ${key} is not an object`;
       for (const option of Object.keys(value)) if (!["route", "tags", "anyone", "handler"].includes(option)) return `chats: ${key}.${option} is unknown`;
       if (Object.hasOwn(value, "handler")) {
@@ -97,7 +112,7 @@ export function parseConfig(raw: unknown): Config | string {
   }
   if (raw.default !== undefined) {
     if (typeof raw.default !== "string") return "default is not a string";
-    if (/^[#@]/.test(raw.default) ? !own(cfg.aliases, raw.default) : !isToken(raw.default)) return `default: ${raw.default} is neither a declared alias nor a conversation token`;
+    if (!(own(cfg.aliases, raw.default) ?? tokenOf(raw.default))) return `default: ${raw.default} is neither a declared alias nor ${example}`;
     cfg.default = raw.default;
   }
   return cfg;
@@ -106,13 +121,18 @@ export function parseConfig(raw: unknown): Config | string {
 export type Place = { ok: true; token: string; named: string } | { ok: false; error: string };
 /** Which conversation a call means: an alias, `#` and a token, or the default when it names none. */
 export function resolvePlace(chat: string | undefined, config: Config): Place {
-  if (chat === undefined) {
-    const d = config.default;
-    if (d === undefined) return { ok: false, error: "no conversation named, and no default in the Configuration" };
-    return /^[#@]/.test(d) ? resolvePlace(d, config) : { ok: true, token: d, named: `#${d}` };
-  }
-  const token = own(config.aliases, chat) ?? (chat.startsWith("#") && isToken(chat.slice(1)) ? chat.slice(1) : undefined);
-  return token === undefined ? { ok: false, error: `unknown alias ${chat}` } : { ok: true, token, named: chat };
+  const named = chat ?? config.default;
+  if (named === undefined) return { ok: false, error: "no conversation named, and no default in the Configuration" };
+  const token = own(config.aliases, named) ?? tokenOf(named);
+  return token === undefined ? { ok: false, error: `unknown alias ${named}` } : { ok: true, token, named };
+}
+/** The conversations that the Configuration names: token → how a person finds it there. */
+export function namedIn(config: Config): Map<string, string> {
+  const usual = resolvePlace(undefined, config);
+  return new Map([
+    ...Object.keys(config.chats ?? {}).map(token => [token, `#${token}`] as const), ...(usual.ok ? [[usual.token, usual.named] as const] : []),
+    ...Object.entries(config.aliases).map(([alias, token]) => [token, `${alias} (#${token})`] as const),
+  ]);
 }
 
 /** Why the Secret cannot be read: `bus` is the only one that is not a missing set-up. */

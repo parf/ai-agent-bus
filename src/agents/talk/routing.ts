@@ -12,7 +12,7 @@ import type { Room } from "./receive.ts";
 /** What a session hears of a refused reply to its post; the reply's own text is never in it. */
 export function refusedNotice(r: RefusedReply<string>): string {
   const left = r.left_out > 0 ? ` Left out since the last notice: ${r.left_out}.` : "";
-  return `Refused a reply to your post, nothing was routed: conversation ${r.chat}, message ${r.message.message_id}, sender ${r.message.from_id ?? "unknown"}, name "${plainName(r.message.name)}" (chosen by the sender), reason: ${r.reason}.${left}`;
+  return `Refused a reply to your post, nothing was routed: conversation #${r.chat}, message ${r.message.message_id}, sender ${r.message.from_id ?? "unknown"}, name "${plainName(r.message.name)}" (chosen by the sender), reason: ${r.reason}.${left}`;
 }
 
 const hourMs = 60 * 60_000;

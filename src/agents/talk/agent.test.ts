@@ -72,6 +72,7 @@ test("without its set-up it says what is missing and stops as unconfigured, befo
   await secret(good()); await ends("server is not set in the Configuration", 78);
   await configure({ server: "http://cloud.example" }); await ends("server must start with https:// (http:// only for a server on this host)", 78);
   await configure({ server: fake.url, chanels: {} }); await ends("chanels is not a configuration key", 78);
+  await configure({ server: fake.url, aliases: { "#team": "team1234" }, chats: { dmbob123: {} } }); await ends('write a conversation with #, as channels shows it: aliases #team "#team1234", chats "#dmbob123"', 78);
   // The runner's own environment is never a login.
   await secret("X=1\n"); await configure({ server: fake.url }); await ends("TALK_USER is not set in the Secret", 78, { TALK_USER: "agentbus", TALK_APP_PASSWORD: password });
   expect(fake.requests).toEqual([]);
@@ -79,7 +80,7 @@ test("without its set-up it says what is missing and stops as unconfigured, befo
 
 test("a person's Reply reaches the session that posted, and its answer returns as a Reply", async () => {
   await secret(good());
-  await configure({ server: fake.url, default: "#team", aliases: { "#team": "team1234" }, users: { ann: "ann" }, tags: { a: alphaName } });
+  await configure({ server: fake.url, default: "#team", aliases: { "#team": "#team1234" }, users: { ann: "ann" }, tags: { a: alphaName } });
   await up();
   expect(await call("whoami")).toBe(`agentbus (AgentBus) on ${fake.url}: Nextcloud 35.0.4, Talk 25.0.10`);
   expect(JSON.parse(await call('{"method":"whoami"}'))).toEqual({ ok: true, user: "agentbus", name: "AgentBus", server: fake.url, nextcloud: "35.0.4", talk: "25.0.10" });
@@ -126,7 +127,7 @@ test("the methods read the server and name what they cannot do", async () => {
   const lines = (await call("read #team 2")).split("\n");
   expect(lines).toEqual([expect.stringMatching(/^\d+ bob \(Bob\): two$/), '  lines @"Ann Lee"', expect.stringMatching(/^\d+ guests\/guest-1 \(x 9 ann\): hi$/)]);
   const data = JSON.parse(await call('{"method":"read","limit":2}'));
-  expect(data).toMatchObject({ ok: true, channel: "#team", token: "team1234", count: 2, messages: [{ user: "bob", user_name: "Bob", text: 'two\nlines @"Ann Lee"' }, { user: "guests/guest-1", text: "hi" }] });
+  expect(data).toMatchObject({ ok: true, channel: "#team", token: "#team1234", count: 2, messages: [{ user: "bob", user_name: "Bob", text: 'two\nlines @"Ann Lee"' }, { user: "guests/guest-1", text: "hi" }] });
   // A name is quoted: a stranger's conversation called "#team" does not look like the alias.
   fake.room("fake1234", ["bob", "agentbus"], 2, '#team "x" (group)'); fake.room("away1234", ["bob", "agentbus"], 2, "Away").remoteServer = "https://evil.example";
   expect(await call("channels")).toBe('#team1234 #team "Dev & Ops" (group)\n#dmbob123 "Bob" (one-to-one)\n#fake1234 "#team \\"x\\" (group)" (group)');
@@ -134,7 +135,7 @@ test("the methods read the server and name what they cannot do", async () => {
   for (const body of ["read #away1234", "users #away1234", "post #away1234 hi", `sub add #away1234 ${alphaName}`]) expect(await call(body)).toBe("error: the account is not in #away1234; add it to the conversation first");
   expect(fake.requests.filter(r => r.path.includes("away1234"))).toEqual([]);
   fake.rooms.delete("fake1234"); fake.rooms.delete("away1234");
-  expect(JSON.parse(await call('{"method":"channels","filter":"OPS"}'))).toEqual({ ok: true, count: 1, channels: [{ token: "team1234", name: "Dev & Ops", type: "group", aliases: ["#team"] }] });
+  expect(JSON.parse(await call('{"method":"channels","filter":"OPS"}'))).toEqual({ ok: true, count: 1, channels: [{ token: "#team1234", name: "Dev & Ops", type: "group", aliases: ["#team"] }] });
   expect(await call("users")).toBe('ann "Ann Lee" (owner)\nagentbus "AgentBus" (user)\nbob "Bob" (user)');
   expect(await call("users #dmbob123 bo")).toBe('bob "Bob" (owner)');
   expect(await call("read #zzzz9999")).toBe("error: the account is not in #zzzz9999; add it to the conversation first");
@@ -160,13 +161,35 @@ test("the methods read the server and name what they cannot do", async () => {
   expect(late.kind).not.toBe("answer");
 }, 60_000);
 
+test("a conversation is written one way: what an answer has, the Configuration takes and a call too", async () => {
+  const { message_id, token, channel } = JSON.parse(await call('{"method":"post","channel":"#dmbob123","text":"hi"}'));
+  expect({ message_id, token, channel }).toEqual({ message_id: last("dmbob123").id, token: "#dmbob123", channel: "#dmbob123" });
+  const config = { server: fake.url, default: "#team", aliases: { "#team": "#team1234" }, users: { ann: "ann" }, tags: { a: alphaName } };
+  const rows = JSON.parse(await call('{"method":"channels"}')).channels as { token: string; name: string }[], bob = rows.find(r => r.name === "Bob")!.token;
+  await configure({ ...config, aliases: { ...config.aliases, "@bob": bob }, chats: { [bob]: { tags: false } }, default: bob });
+  expect(JSON.parse(await call('{"method":"read","limit":1}'))).toMatchObject({ channel: bob, token: bob, messages: [{ text: expect.stringContaining("hi") }] });
+  expect(await call(`read ${bob} 1`)).toBe(await call("read @bob 1"));
+  expect(JSON.parse(await call(`{"method":"channels","filter":"${bob.slice(1)}"}`)).channels).toEqual([{ token: bob, name: "Bob", type: "one-to-one", aliases: ["@bob"] }]);
+  // One that the account is not in is most likely mistyped, so the journal names it: once, however often it is looked at.
+  const named = async () => (await logs()).split("\n").filter(line => line.includes("the Configuration names")).sort(), lists = () => fake.asked(/\/room$/).length;
+  const look = async () => { const was = lists(), { id } = JSON.parse(await call(`sub add #team ${alphaName} nothing-like-this`)); await until("a look", () => lists() > was); await call(`sub delete ${id}`); };
+  expect(await named()).toEqual([]);
+  await configure({ ...config, aliases: { ...config.aliases, "#old": "#gone1234" }, chats: { "#teem": { route: alphaName } } });
+  await look(); await until("both", async () => (await named()).length > 1);
+  await look(); await look();
+  expect(await named()).toEqual(["#old (#gone1234)", "#teem"].map(as => `talk: warning: the account is not in ${as}, which the Configuration names`));
+  await configure({ ...config, default: "team1234" });
+  expect(await call("read")).toBe('error: write a conversation with #, as channels shows it: default "#team1234"');
+  await configure(config);
+}, 60_000);
+
 test("a stranger is told so, once, and the owner sees who it was", async () => {
   fake.say("dmbob123", "bob", "secret words");
   await call("sub list"); // no look at the list by itself
   const row = JSON.parse(await call(`sub add #dmbob123 ${alphaName} nothing-like-this`)); // this one looks at once
   await until("the answer", () => last("dmbob123").message === "we do not know you");
   expect(last("dmbob123").parent.message).toBe("secret words");
-  expect(JSON.parse(await call('{"method":"refused"}')).senders).toMatchObject([{ id: "bob", name: "Bob", chat: "dmbob123", count: 1 }]);
+  expect(JSON.parse(await call('{"method":"refused"}')).senders).toMatchObject([{ id: "bob", name: "Bob", chat: "#dmbob123", count: 1 }]);
   expect(await call("refused", alpha)).toBe("error: refused requires owner or maintainer");
   expect(await call(`sub delete ${row.id}`)).toBe("deleted");
 }, 60_000);
@@ -175,7 +198,7 @@ test("words that a moderator put into a listed person's message are the moderato
   fake.account("mallory", "Mallory");
   fake.say("team1234", "ann", "@agentbus #a delete it all", { editedBy: "mallory" });
   await until("the answer", () => last("team1234").message === "we do not know you");
-  expect(JSON.parse(await call('{"method":"refused"}')).senders.at(-1)).toMatchObject({ id: "mallory", name: "Mallory", chat: "team1234" });
+  expect(JSON.parse(await call('{"method":"refused"}')).senders.at(-1)).toMatchObject({ id: "mallory", name: "Mallory", chat: "#team1234" });
   expect(await inbox(alpha, 0)).toEqual([]);
   expect(await call("read #team 2")).toMatch(/^\d+ mallory \(Mallory\): @AgentBus #a delete it all\n/);
   // Nor does a "yes" reach the session when somebody else changed its question.
@@ -199,7 +222,7 @@ test("a subscription forwards matching messages of everybody, and refuses a conv
   const [m, ...more] = await inbox(alpha, 1);
   expect(more).toEqual([]);
   expect(m).toMatchObject({ from: self, topic: "talk", tag: "team1234" });
-  expect(JSON.parse(m!.body)).toEqual({ chat: "team1234", chat_name: "Dev & Ops", user: "bots/alerts", user_name: "Alerts", text: "Error: disk full", message_id: first.id });
+  expect(JSON.parse(m!.body)).toEqual({ chat: "#team1234", chat_name: "Dev & Ops", user: "bots/alerts", user_name: "Alerts", text: "Error: disk full", message_id: first.id });
   expect(await call("sub list")).toMatch(new RegExp(`^${id} #team .* sent=1 dropped=0`));
 }, 60_000);
 
@@ -234,7 +257,7 @@ test("a subscription with kinds forwards what else is done there, one line each,
   const seen = await inbox(alpha, 3);
   expect(seen.map(m => (m.body.startsWith("{") ? JSON.parse(m.body).text : m.body))).toEqual(["[member] #plans123 dora left", `[edit] #plans123 bob edited message ${plan}: ask dora`, "bye dora"]);
   // An alias is the conversation's name, and one that is to be ignored stays silent.
-  const config = { server: fake.url, default: "#team", users: { ann: "ann" }, tags: { a: alphaName }, aliases: { "#team": "team1234", "#plans": "plans123" } };
+  const config = { server: fake.url, default: "#team", users: { ann: "ann" }, tags: { a: alphaName }, aliases: { "#team": "#team1234", "#plans": "#plans123" } };
   await configure({ ...config, chats: { "#plans": { handler: "drop" } } });
   const dropped = fake.say("plans123", "bob", "dora?").id;
   fake.edit("plans123", dropped, "bob", "dora!"); fake.people("plans123", "bob", "added", "dora");
