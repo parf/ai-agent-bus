@@ -334,15 +334,18 @@ The internal control listener binds loopback and requires a random credential.
 
 ### The session's shell after a rename
 
-In a session's shell `agent-bus` has the same name as the session's bus tools: its current name, also after a rename. With Codex and OpenCode, a second conversation or a fork in the same start shares that name.
+In a session's shell `agent-bus` has the same name as the session's bus tools: its current name, also after a rename.
 
+- With Codex and OpenCode, a second conversation or a fork in the same start shares that name.
+- With Claude, a fork's bus tools have a name of their own, but its shell has its parent's name.
 - The runtime carries `AGENT_BUS_SESSION_FILE`, the private file the launcher rewrites on a rename. For `ab-codex` and `ab-opencode` their server carries it, with the bus address and no token.
 - When it is set, the CLI takes its token, name, address and TLS pin from that file, never from the environment the runtime started with.
 - A file that cannot be read refuses the call and names the file; the CLI never falls back to the environment's identity.
 - A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone. This needs a CLI of version 1.0.62 or later.
-- After another session has taken the name over (`--take-over`), `agent-bus` in the old session's shell refuses every call and names the session file. A command that was already running then goes on under the name, such as `agent-bus consume --follow`: stop it yourself.
+- After another session has taken the name over (`--take-over`), `agent-bus` in the old session's shell refuses every call and names the session file. That holds when both sessions use the same state directory (`XDG_STATE_HOME`); a take-over from another one leaves the old shell as it was. A command that was already running then goes on under the name, such as `agent-bus consume --follow`: stop it yourself.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
 - For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `env` and leave out `-u AGENT_BUS_TOKEN`. An `AGENT_BUS_ADDR` that you have set still says which bus it reaches; if you pin that bus's certificate, set its `AGENT_BUS_TLS_FINGERPRINT` too.
+- A program of yours that uses a client library needs `-u AGENT_BUS_NAME` as well: it expects the caller to have that name.
 - For a one-off call on another bus: `AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.
 - A refusal for lack of rights says which name the call was made in.
 - An [Ask AI](user/ask-ai.md#what-it-can-do-and-what-that-means) session in Codex or OpenCode acts as you, and so does its shell.
@@ -360,6 +363,11 @@ What succeeds there, but differs from a shell of your own:
 | `ls`, `schedule list`, `status` | Shows what the session may see |
 
 `consume` is refused while the session's bus tools read its inbox. `run` with a new name is refused, after it has registered the name: the record is yours, and stays until you remove it.
+
+In a Codex or OpenCode session's shell, `AGENT_BUS_ADDR` is set for other programs too:
+
+- `agent-bus-admin` refuses to administer the installed node when the address is not the node's shared socket, as with your account's own socket. Use `env -u AGENT_BUS_ADDR agent-bus-admin …`.
+- A program with a client library takes the address, but does not read the session file. On your account's own socket it acts as you. On any other address it needs a token.
 
 With Codex and OpenCode, two settings of yours matter:
 

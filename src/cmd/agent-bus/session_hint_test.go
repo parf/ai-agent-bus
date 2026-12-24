@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -191,8 +192,11 @@ func TestAnEarlierRefusalSaysNothingOfALaterFailure(t *testing.T) {
 	t.Cleanup(server.Close)
 	t.Setenv("AGENT_BUS_ADDR", server.URL)
 	t.Setenv("AGENT_BUS_TOKEN", "session-token")
+	// An earlier test's call has bound the shared transport to its own server.
+	saved := transport
+	transport = sync.OnceValues(connect)
 	sessionName = "#codex/s@h"
-	defer func() { sessionName = ""; answered.Store(nil) }()
+	defer func() { transport, sessionName = saved, ""; answered.Store(nil) }()
 	local := errors.New("no such file")
 	if hint := sessionHint("ls", local); hint != "" {
 		t.Errorf("nothing was asked yet: %s", hint)
