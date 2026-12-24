@@ -291,6 +291,39 @@ class LiveClient(unittest.TestCase):
         self.assertIsInstance(message_id, str)
         self.assertEqual(self.worker.consume(wait=0).id, message_id)
 
+    def test_relayed_goes_out_only_as_true_and_reaches_the_receiver(self):
+        heard = []
+        self.serve(self.worker, lambda m: heard.append(m.envelope.get("relayed")) or "done")
+        def ways(bus, seen):
+            original = bus._transport.request
+            def recording(method, path, body=None, **options):
+                seen.append((path, body))
+                return original(method, path, body, **options)
+            bus._transport.request = recording
+            return {"send": bus.send, "send_result": bus.send_result, "publish": bus.publish,
+                    "call": lambda *given, **options: bus.call(*given, timeout=3, **options)}
+        for stated, sent, received in (({"relayed": True}, True, True), ({"relayed": False}, None, None), ({}, None, None)):
+            for way in ("send", "send_result", "publish", "call"):
+                with self.subTest(way=way, stated=stated):
+                    seen, count = [], len(heard)
+                    ways(self.bus("#caller@fixture"), seen)[way]("#worker@fixture", "work", **stated)
+                    self.assertEqual([body.get("relayed") for path, body in seen if path == "/send"], [sent])
+                    self.assertEqual("relayed" in dict(seen)["/send"], bool(sent), "a daemon older than the field refuses it as false too")
+                    end = time.monotonic() + 3
+                    while len(heard) == count and time.monotonic() < end:
+                        time.sleep(0.005)
+                    self.assertEqual(heard[count:], [received])
+        for odd in (None, 0, 1, "true", "", []):
+            for way in ("send", "send_result", "publish", "call"):
+                with self.subTest(way=way, odd=odd):
+                    seen, refused = [], None
+                    try:
+                        ways(self.bus("#caller@fixture"), seen)[way]("#worker@fixture", "work", relayed=odd)
+                    except Exception as exc:  # any other outcome must fail on the assertion, not error out
+                        refused = exc
+                    self.assertIsInstance(refused, InvalidArgument)
+                    self.assertEqual(seen, [], "refused before any request")
+
     def test_send_with_a_zero_wait_is_a_send_without_one(self):
         # The daemon refuses a zero wait, so a client never sends it.
         for wait in (0, 0.0, "0s", "0", "0ms"):

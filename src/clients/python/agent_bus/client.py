@@ -22,6 +22,14 @@ _log = logging.getLogger("agent_bus")
 LONG_WAIT = 25
 
 
+def _relayed(options):
+    """What the request says of `relayed`. False says nothing: a daemon older than the field refuses it, whatever its value."""
+    relayed = options.pop("relayed", False)
+    if not isinstance(relayed, bool):
+        raise InvalidArgument("relayed is True or False")
+    return {"relayed": True} if relayed else {}
+
+
 @dataclass
 class Pending:
     key: tuple
@@ -242,6 +250,7 @@ class Bus:
 
     def send_result(self, to, body, **options):
         """Return the accepted message ID and the reader count, when observed."""
+        relayed = _relayed(options)
         allowed = {"topic", "tag", "ttl", "wait", "reply_to", "ask"}
         if set(options) - allowed:
             raise InvalidArgument("unsupported send option")
@@ -252,7 +261,7 @@ class Bus:
         for key in ("ttl", "wait"):
             if key in options and isinstance(options[key], (int, float)):
                 options[key] = duration(options[key])
-        accepted = self._request("POST", "/send", {"to": to, "body": body, **options})
+        accepted = self._request("POST", "/send", {"to": to, "body": body, **options, **relayed})
         result = {"message_id": accepted["message_id"]}
         if "readers" in accepted:
             result["readers"] = accepted["readers"]
@@ -323,6 +332,7 @@ class Bus:
     def call(self, to, body, *, timeout, on_receipt=None, **options):
         if "wait" in options:
             raise InvalidArgument("call takes no wait option: its timeout is the wait, sent as the envelope wait")
+        relayed = _relayed(options)
         deadline = time.monotonic() + seconds(timeout, positive=True)
         self._ensure_identity(min(deadline, time.monotonic() + self.timeout))
         if "tag" in options:
@@ -350,7 +360,7 @@ class Bus:
             send_timeout = deadline - time.monotonic()
             if send_timeout <= 0:
                 raise BusTimeout()
-            payload = {"to": to, "body": body, **options}
+            payload = {"to": to, "body": body, **options, **relayed}
             if not isinstance(body, str) or set(options) - {"topic", "tag", "ttl", "wait", "reply_to", "ask"}:
                 raise InvalidArgument("invalid call body or options")
             if isinstance(payload.get("ttl"), (int, float)):

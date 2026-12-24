@@ -387,6 +387,7 @@ A bigfile is a named value up to 32 MiB held for a limited time. The bytes are a
 | schedules | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | bigfiles | ✅ | ✅ | ✅ | — | — | — |
 | may-send | ✅ | ✅ | — | — | — | — |
+| `relayed` on send | ✅ | — | — | — | — | — |
 | `asks` on consume | — | ✅ | ✅ | ✅ | ✅ | ✅ |
 | status, identity, configuration | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 
