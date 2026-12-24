@@ -14,6 +14,8 @@ trap 'rm -rf "$locks"; [ -z "$listener" ] || kill "$listener" 2>/dev/null' EXIT
 export SMOKE_PORT_LOCKS=$locks SMOKE_PORT_FIRST=$own SMOKE_PORT_STEP=100 SMOKE_PORT_LAST=$((own + 1000))
 claim() { (smoke_port 90 && echo "$PORT"); }
 
+got=$(smoke_port 105 2>&1) && { echo "105 ports were fitted into a block of 100"; exit 1; }
+[[ $got == *'105 ports do not fit a block of 100: '*DAEMON_SHARDS*SMOKE_PORT_STEP* ]] || { echo "too many ports, without what to do: $got"; exit 1; }
 got=$(PORT=8011; smoke_port 90 && echo "$PORT")
 [ "$got" = 8011 ] || { echo "an explicit PORT became $got"; exit 1; }
 [ -z "$(ls -A "$locks")" ] || { echo "an explicit PORT took a lock"; exit 1; }

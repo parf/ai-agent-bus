@@ -35,7 +35,7 @@ import os,pathlib,re,sys
 out=pathlib.Path(sys.argv[sys.argv.index('--out')+1])
 source=pathlib.Path('smoke.sh').read_text()
 names=re.search(r'SHARDS=\((.*?)\)',source,re.S)[1].split()
-out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','agent_speech') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)])
+out.write_text(''.join(f'{n}\t'+('normal' if n in ('go_checks','go_unit','go_release','agent_linear','readers','ttl') else 'skip')+'\n' for n in names+[f'core_{i}' for i in range(1,11)])
                +(f'@whole\t{os.environ["SMOKE_PROBE_WHOLE"]}\n' if os.environ.get('SMOKE_PROBE_WHOLE') else ''))
 SELECT
 cat >"$d/bin/agent-bus" <<'STUB'
@@ -168,6 +168,7 @@ cat >"$d/src/agents/smoke.sh" <<'AGENT'
 agent_linear() {
   sec "portless Linear"
   echo '  NOT RUN, needs root: a probe'
+  echo "  PORT is ${PORT-unset}"
   ok_exit "dispatch portless Linear fixture" 0
 }
 AGENT
@@ -188,8 +189,9 @@ rc=0
 output=$(TMPDIR="$d" SMOKE_PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?
 [ ! -e "$SMOKE_PROBE_DAEMON_CALLS" ] || { echo "agent_linear invoked a fixture daemon: $(cat "$SMOKE_PROBE_DAEMON_CALLS")"; exit 1; }
 [[ $output == *'ok   dispatch portless Linear fixture'* ]] || { echo "agent_linear did not reach its checks: $output"; exit 1; }
-expected=$(printf '%s\n' $'agent_linear\t0' $'agent_speech\t10045' $'go_checks\t10000' $'go_release\t10030' $'go_unit\t10015')
-[ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] && [ "$(LC_ALL=C sort "$SMOKE_PROBE_MARKER")" = "$expected" ] || {
+[[ $output == *'PORT is unset'* ]] || { echo "a shard without ports was given one: $output"; exit 1; }
+expected=$(printf '%s\n' $'agent_linear\t0' $'go_checks\t0' $'go_release\t0' $'go_unit\t0' $'readers\t10000' $'ttl\t10015')
+[ "$rc" = 0 ] && [[ $output == *'passed 6, failed 0'* ]] && [ "$(LC_ALL=C sort "$SMOKE_PROBE_MARKER")" = "$expected" ] || {
   echo "actual driver did not pass child markers and port ranges: rc $rc: $output"; exit 1;
 }
 times=$(printf '%s\n' "$output" | sed -n '/^Go check shards (ms):$/,/^shards by wall-clock/p')
@@ -202,9 +204,9 @@ echo 'normal driver fits the default port block, dispatches Linear without invok
 export SMOKE_PROBE_ORDER="$d/order"
 rm -f "$SMOKE_PROBE_MARKER"
 rc=0
-output=$(TMPDIR="$d" SMOKE_PROBE_WHOLE='go_unit agent_speech' SMOKE_PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --fast 2>&1) || rc=$?
-[ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] || { echo "whole suites: rc $rc: $output"; exit 1; }
-[ "$(tail -n 4 "$SMOKE_PROBE_ORDER")" = $'start go_unit\nend go_unit\nstart agent_speech\nend agent_speech' ] && [ "$(wc -l <"$SMOKE_PROBE_ORDER")" = 8 ] || {
+output=$(TMPDIR="$d" SMOKE_PROBE_WHOLE='go_unit ttl' SMOKE_PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --fast 2>&1) || rc=$?
+[ "$rc" = 0 ] && [[ $output == *'passed 6, failed 0'* ]] || { echo "whole suites: rc $rc: $output"; exit 1; }
+[ "$(tail -n 4 "$SMOKE_PROBE_ORDER")" = $'start go_unit\nend go_unit\nstart ttl\nend ttl' ] && [ "$(wc -l <"$SMOKE_PROBE_ORDER")" = 10 ] || {
   echo "whole suites did not run alone, after the others: $(cat "$SMOKE_PROBE_ORDER")"; exit 1;
 }
 [ "$(LC_ALL=C sort "$SMOKE_PROBE_MARKER")" = "$expected" ] || { echo "whole suites changed the port ranges: $(cat "$SMOKE_PROBE_MARKER")"; exit 1; }
@@ -282,7 +284,7 @@ capped() { # label calls pattern [env...]: every guard a capped gate's driver ex
   rm -f "$SMOKE_PROBE_MARKER" "$SMOKE_SD_CALLS"; : >"$SMOKE_SD_CALLS"
   local rc=0 output
   output=$(env -u SMOKE_CAPPED -u SMOKE_CAP_MARK -u SMOKE_CHILD_SHARD -u SMOKE_CHILD_PLAN -u SMOKE_DRIVER_CHILD -u SMOKE_PLAN -u SMOKE_CPU_PERCENT -u SMOKE_SD_FAIL "$@" TMPDIR="$d" SMOKE_PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?
-  [ "$rc" = 0 ] && [[ $output == *'passed 5, failed 0'* ]] || { echo "$label: the run did not pass (rc $rc): $output"; exit 1; }
+  [ "$rc" = 0 ] && [[ $output == *'passed 6, failed 0'* ]] || { echo "$label: the run did not pass (rc $rc): $output"; exit 1; }
   [ "$(grep -Ec "^smoke: /proc/loadavg .+; cores $(nproc)$" <<<"$output")" = 1 ] ||
     { echo "$label: expected one load and core-count header"; exit 1; }
   [ "$(wc -l <"$SMOKE_SD_CALLS")" = "$calls" ] || { echo "$label: systemd-run called $(wc -l <"$SMOKE_SD_CALLS") times, want $calls"; exit 1; }

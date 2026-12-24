@@ -11,7 +11,7 @@ smoke_port() {
   local span=$1 base end lockdir
   [ -n "${PORT:-}" ] && return 0
   local first=${SMOKE_PORT_FIRST:-10000} step=${SMOKE_PORT_STEP:-1000} last=${SMOKE_PORT_LAST:-21000}
-  [ "$span" -le "$step" ] || { echo "smoke: $span ports do not fit a block of $step" >&2; return 2; }
+  [ "$span" -le "$step" ] || { echo "smoke: $span ports do not fit a block of $step: take a shard that needs none off DAEMON_SHARDS in smoke.sh, or raise SMOKE_PORT_STEP" >&2; return 2; }
   lockdir=${SMOKE_PORT_LOCKS:-${XDG_RUNTIME_DIR:-$HOME/.cache}/agent-bus-smoke-ports}
   mkdir -p "$lockdir" || return 2
   for ((base = first; base + span <= last; base += step)); do

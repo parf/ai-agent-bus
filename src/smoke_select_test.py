@@ -1,4 +1,5 @@
 """The selection contract, without building or running any runtime fixture."""
+import functools
 import importlib.util
 import json
 import os
@@ -14,6 +15,39 @@ spec = importlib.util.spec_from_file_location('select_checks', Path(__file__).wi
 selector = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(selector)
 ROOT = Path(__file__).resolve().parent.parent
+spec = importlib.util.spec_from_file_location('check_test_lists', ROOT/'src/check-test-lists.py')
+lists = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lists)
+
+# Where a command starts in smoke.sh, past the variables set for it; a name anywhere else is only a word.
+COMMAND = (r'(?=(?:^|\$\(|[;|&({!]|\b(?:then|do|else|if|while|until|env)\b)\s*'
+           r'(?:[A-Za-z_]\w*=(?:"[^"]*"|\$\([^()]*\)|[^\s"]*)\s+)*([A-Za-z_]\w*)(?![\w=.-]))')
+# A port, or what smoke.sh sets up with the common daemon.
+DAEMON = re.compile(r'\$\{?(?:PORT|TOKEN|OWNER|ACCOUNT)\b|\$\(\(\s*PORT\b|\$\{?D\}?/(?:bus\.(?:sock|db)|daemon\.log)')
+
+
+@functools.lru_cache(maxsize=None)
+def commands(body):
+    # mcp_face is handed the function to run as its last word.
+    return set(re.findall(COMMAND, body, re.M)) | set(re.findall(r'\bmcp_face "[^"]*" (\w+)', body))
+
+
+def wrong_daemon_shards(text):
+    """(shards on DAEMON_SHARDS that use neither its ports nor the common daemon, shards off it that use one),
+    followed through every function a shard calls. A program that finds the daemon by itself is not seen."""
+    _, functions = lists.functions_of([lists.strip_shell_comment(line) for line in text.split('\n')])
+    shards, listed = (re.search(name + r'=\((.*?)\)', text, re.S)[1].split() for name in ('\nSHARDS', '\nDAEMON_SHARDS'))
+
+    def uses(name, seen):
+        if name in seen or name not in functions:
+            return False
+        seen.add(name)
+        body = functions[name]
+        return bool(DAEMON.search(body)) or any(uses(other, seen) for other in commands(body) - {'cleanup'})
+
+    using = {name for name in shards
+             if any(uses(part, set()) for part in ([f'core_{n}' for n in range(1, 11)] if name == 'core' else [name]))}
+    return sorted(set(listed) - using), sorted(using - set(listed))
 
 class Selection(unittest.TestCase):
     def plan(self, paths, mode='normal', targets=''):
@@ -530,6 +564,21 @@ class Selection(unittest.TestCase):
                 run = [' '.join(entry['argv']) for name, level in checks.items() if level == 'fast' for entry in fast[name]]
                 self.assertIn('bash smoke-options.test.sh', run)
                 self.assertIn('go test -count=1 ./cmd/agent-bus -run ^TestSmokeInterrupt', run)
+
+    def test_a_shard_gets_the_common_daemon_and_ports_exactly_when_it_uses_them(self):
+        text = lists.smoke_text()
+        self.assertEqual(wrong_daemon_shards(text), ([], []))
+
+        def changed(old, new):
+            self.assertEqual(text.count(old), 1, old)
+            return wrong_daemon_shards(text.replace(old, new))
+        self.assertEqual(changed('mcp_rename samples tls_port)\nsmoke', 'mcp_rename samples)\nsmoke'), ([], ['tls_port']))
+        self.assertEqual(changed('DAEMON_SHARDS=(core', 'DAEMON_SHARDS=(agent_sms core'), (['agent_sms'], []))
+        for line in ('curl "http://127.0.0.1:$((PORT+1))/"', 'ab alice@srv1 status', 'out=$(ab alice@srv1 status)', 'curl --unix-socket "$D/bus.sock" x'):
+            with self.subTest(line=line):
+                self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ' + line + '\n'), ([], ['agent_sms']))
+        self.assertEqual(changed('mcp_rpc_body() {\n', 'mcp_rpc_body() {\n  mcp_names\n'), ([], ['mcp_rpc']))
+        self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ok_exit "a tok or an ab in a title" 0   # $PORT\n'), ([], []))
 
     def test_split_go_checks_keep_the_original_selection_for_every_subsystem(self):
         for mode in ('fast', 'normal', 'slow'):

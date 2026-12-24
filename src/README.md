@@ -106,7 +106,7 @@ AB_RELEASE=1 ./smoke.sh --slow all  # release/STABLE: every subsystem slow
 ```
 
 - `smoke.sh` needs `bun` for the MCP and web shards. It builds once and runs its shards in parallel, each with a temporary socket, token and daemon of its own, so it never touches a daemon you are running.
-- A run owns fifteen loopback ports per shard that uses fixed ports. Linear uses in-process fixtures and reserves no ports. Without `PORT` it claims a free block of 1000 between 10000 and 21000 and holds its lock for the run (`smoke-port.sh`), so runs started at once never meet; `PORT=` pins the base, and two pinned runs need bases a thousand apart.
+- A run owns fifteen loopback ports for each shard on `DAEMON_SHARDS` in `smoke.sh`, the ones that use the common daemon or a port. A new shard takes none until it is on that list; `smoke_select_test.py` fails when the list is wrong. Without `PORT` it claims a free block of 1000 between 10000 and 21000 and holds its lock for the run (`smoke-port.sh`), so runs started at once never meet; `PORT=` pins the base, and two pinned runs need bases a thousand apart.
 - A check here is not believed until it has been seen to fail: [working rules § verification](../.claude/docs/testing.md#mutation-first-then-belief).
 
 ### Which checks run

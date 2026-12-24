@@ -121,15 +121,12 @@ if [ -n "$SHARD" ]; then
   esac
 fi
 
-# Each shard that uses fixed ports gets a disjoint range of fifteen from
-# PORT. Linear mocks GraphQL in-process, Bedrock's fixture binds 127.0.0.1:0 and
-# so do Talk's own daemon and fake server, and Debug starts nothing; the runner's
-# Web Face contract uses its own Unix socket. None needs fixed ports or the common daemon.
-# npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
-# npm_pack uses only local archive files. light_client and face_tests have only sockets of their own.
-smoke_shard_uses_ports() {
-  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != agent_talk ] && [ "$1" != agent_debug ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ] && [ "$1" != light_client ] && [ "$1" != face_tests ]
-}
+# The shards that use the common daemon or a port of their own: each gets that daemon, started before its checks, and a
+# disjoint range of fifteen ports from PORT. Any other shard gets neither, and PORT is unset there, so a check that
+# reads it stops with its name. smoke_select_test.py traces what each shard uses and fails when this list is wrong.
+DAEMON_SHARDS=(core readers call_damage reply_to script_inbox script_done script_confined listing backlog ttl full_queue
+  enrolment restart orphans transfer corrupt_pair supervisor mcp_smoke mcp_push mcp_launcher mcp_rename samples tls_port)
+smoke_shard_has_daemon() { case " ${DAEMON_SHARDS[*]} " in *" $1 "*) ;; *) return 1 ;; esac; }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
 source ./smoke-port.sh
@@ -138,10 +135,11 @@ source ./smoke-bun.sh
 source ./agents/smoke.sh
 port_span=0
 for name in "${SHARDS[@]}"; do
-  if smoke_shard_uses_ports "$name"; then port_span=$((port_span + 15)); fi
+  if smoke_shard_has_daemon "$name"; then port_span=$((port_span + 15)); fi
 done
-if [ -n "$SHARD" ] && ! smoke_shard_uses_ports "$SHARD"; then PORT=0; fi
+if [ -n "$SHARD" ] && ! smoke_shard_has_daemon "$SHARD"; then PORT=0; fi
 smoke_port "$port_span" || exit 2
+if [ -n "$SHARD" ] && ! smoke_shard_has_daemon "$SHARD"; then unset PORT; fi
 
 if [ -n "${SMOKE_TEST_PATTERN:-}" ]; then
   case "$SHARD" in
@@ -201,7 +199,7 @@ if [ -z "$SHARD" ]; then
   next_port=$PORT
   for name in "${SHARDS[@]}"; do
     shard_port=0
-    if smoke_shard_uses_ports "$name"; then
+    if smoke_shard_has_daemon "$name"; then
       shard_port=$next_port
       next_port=$((next_port + 15))
     fi
@@ -364,7 +362,7 @@ ready() {
   return 1
 }
 owner_token() { AGENT_BUS_ADDR="$1/user-$ACCOUNT.sock" "$D/agent-bus" token "$OWNER"; }
-if smoke_shard_uses_ports "$SHARD"; then
+if smoke_shard_has_daemon "$SHARD"; then
   # Use the same fixture principal regardless of the account running smoke.
   OWNER=parf@localhost
   "$D/agent-busd" --addr 127.0.0.1:$PORT --socket "$D/bus.sock" --owner "$OWNER" --db "$D/bus.db" --create --flush-every 0 >"$D/daemon.log" 2>&1 &
