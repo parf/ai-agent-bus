@@ -161,7 +161,7 @@ test("ab-claude passes over the sessions Ask AI opened, and refuses one that is 
 
 test("a session chosen by title goes to Claude as its ID, and the other arguments stay as they are", () => {
   for (const [given, want] of [
-    [["--resume", "a title"], ["--resume", "ID"]], [["-r", "a title"], ["-r", "ID"]], [["--resume=a title"], ["--resume=ID"]], [["-r=a title"], ["-r=ID"]],
+    [["--resume", "a title"], ["--resume", "ID"]], [["-r", "a title"], ["-r", "ID"]], [["--resume=a title"], ["--resume=ID"]], [["-r=a title", "x"], ["-r", "ID", "x"]],
     [["--model", "a title", "--resume", "a title", "a title"], ["--model", "a title", "--resume", "ID", "a title"]],
     [["-r", "one", "--verbose", "--resume=two", "-r"], ["-r", "ID", "--verbose", "--resume=ID", "-r", "ID"]],
     [["--resume=one", "-r", "--verbose"], ["--resume=ID", "-r", "ID", "--verbose"]],

@@ -227,7 +227,7 @@ its collision suffix, even after a crash or long idle period.
 
 Resume the old conversation by its ID with `--resume <id>` (or the runtime's own selector).
 
-- `ab-claude --resume <title>` finds the one session with that title and passes Claude its ID.
+- With the bus configured, `ab-claude --resume <title>` finds the one session with that title and passes Claude its ID.
 - With the bus configured, a Claude, Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused. A start with no bus configured continues the runtime's own latest session.
 - A saved session binding that cannot be read refuses a start that needs it, and names its file; remove the file to go on.
 

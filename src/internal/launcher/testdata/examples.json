@@ -1686,7 +1686,8 @@
       "-r=one"
      ],
      "claude": [
-      "-r=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "-r",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       "--settings",
       "<settings>",
       "--permission-mode",

@@ -165,20 +165,21 @@ func (s Start) claudeArgs(session Session) []string {
 	return append(append(out, "--permission-mode", "auto"), s.prompt...)
 }
 
-// option is the value of the first of names that has one. A next argument that
-// starts with a dash is none.
 // resumeByID puts the chosen session's ID in every place where the start asks
 // for one: a title may have two sessions, and Claude would look for itself.
+// -r=<title> becomes two arguments, since after a one-letter option the "="
+// belongs to the value.
 func resumeByID(args []string, id string) []string {
 	var out []string
 	for i, arg := range args {
-		name, _, valued := strings.Cut(arg, "=")
 		switch {
 		case slices.Contains(resumeFlags, arg):
 			out = append(out, arg, id)
 		case i > 0 && slices.Contains(resumeFlags, args[i-1]) && !strings.HasPrefix(arg, "-"):
-		case valued && slices.Contains(resumeFlags, name):
-			out = append(out, name+"="+id)
+		case strings.HasPrefix(arg, "-r="):
+			out = append(out, "-r", id)
+		case strings.HasPrefix(arg, "--resume="):
+			out = append(out, "--resume="+id)
 		default:
 			out = append(out, arg)
 		}
@@ -186,6 +187,8 @@ func resumeByID(args []string, id string) []string {
 	return out
 }
 
+// option is the value of the first of names that has one. A next argument that
+// starts with a dash is none.
 func option(args []string, names ...string) string {
 	for i, arg := range args {
 		for _, name := range names {
