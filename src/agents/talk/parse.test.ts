@@ -16,13 +16,40 @@ test("the text form: an alias or # and a token names a conversation, anything el
   expect(parseCall("read")).toEqual({ method: "read", limit: 20 });
   expect(parseCall("read 5")).toEqual({ method: "read", limit: 5 });
   expect(parseCall("read #team 200")).toEqual({ method: "read", channel: "#team", limit: 200 });
-  for (const bad of ["read 0", "read 201", "read #team 5 6", "read abcd1234", "read 5x", "whoami now", "sub", "sub list x", "sub add team #q", "sub add #team", "sub delete", "react #team 5 x", "", "nonsense"]) expect(parseCall(bad)).toEqual({ method: "help" });
+  for (const bad of ["read 0", "read 201", "read #team 5 6", "read abcd1234", "read 5x", "whoami now", "sub", "sub list x", "sub add team #q", "sub add #team", "sub delete", "", "nonsense"]) expect(parseCall(bad)).toEqual({ method: "help" });
   expect(parseCall("channels dev team")).toEqual({ method: "channels", filter: "dev team" });
   expect(parseCall("users #team ann lee")).toEqual({ method: "users", channel: "#team", filter: "ann lee" });
   expect(parseCall("users ann")).toEqual({ method: "users", filter: "ann" });
   expect(parseCall("sub add #team #claude/main@n /error|fail/i now")).toEqual({ method: "sub.add", channel: "#team", target: "#claude/main@n", filter: "/error|fail/i now" });
   expect(parseCall("sub add #team #q x=y")).toEqual({ method: "sub.add", channel: "#team", target: "#q", filter: "x=y" });
   for (const key of ["from", "mentions", "thread-reply"]) for (const kinds of ["", "kinds=edits "]) expect(parseCall(`sub add #team #q ${kinds}${key}=ann`)).toEqual({ method: "help", why: `${key}= is not supported by this agent` });
+});
+
+test("a reaction, an edit and a deletion name one message by its id, here or in the default conversation", () => {
+  expect(parseCall("react #team 5 👍")).toEqual({ method: "react", channel: "#team", id: "5", emoji: "👍" });
+  expect(parseCall(" react  4711 👍 ")).toEqual({ method: "react", id: "4711", emoji: "👍" });
+  expect(parseCall("edit #team 5 new  text \n with 6 lines\n")).toEqual({ method: "edit", channel: "#team", id: "5", text: "new  text \n with 6 lines" });
+  expect(parseCall("edit 5 #team is a word here")).toEqual({ method: "edit", id: "5", text: "#team is a word here" });
+  expect(parseCall("delete @ann 5")).toEqual({ method: "delete", channel: "@ann", id: "5" });
+  expect(parseCall("delete 9223372036854775807")).toEqual({ method: "delete", id: "9223372036854775807" });
+  // What is no id is no message: a forgotten one must not turn into a word of the new text.
+  const no = ["5a", "a5", "0", "05", "-5", "5.0", "#5", "١٢", "../5", "12345678901234567890"];
+  for (const bad of ["react", "react #team", "react #team 5", "react 5", "react #team 5 👍 👍", "edit", "edit 5", "edit #team 5", "edit #team new text", "delete", "delete #team", "delete #team 5 6", "delete all", ...no.flatMap(id => [`react #team ${id} 👍`, `edit #team ${id} text`, `delete #team ${id}`])])
+    expect([bad, parseCall(bad)]).toEqual([bad, { method: "help" }]);
+  expect(parseCall('{"method":"react","channel":"#team","id":5,"emoji":"👍"}')).toEqual({ method: "react", channel: "#team", id: "5", emoji: "👍" });
+  expect(parseCall('{"method":"edit","id":"5","text":"new "}')).toEqual({ method: "edit", id: "5", text: "new " });
+  expect(parseCall('{"method":"delete","id":5}')).toEqual({ method: "delete", id: "5" });
+  const why = (body: string) => { const c = parseCall(body); return c.method === "help" ? c.why : c.method; };
+  for (const [method, rest, needs] of [["react", '"emoji":"👍"', "react needs a message's id and an emoji"], ["edit", '"text":"new"', "edit needs a message's id and a text"], ["delete", '"channel":"#team"', "delete needs a message's id"]] as const) {
+    expect(why(`{"method":"${method}",${rest}}`)).toBe(needs);
+    for (const id of ["0", '"05"', "-1", "1.5", '"12a"', '"../12"', '" 5"', "true", "null", "[5]", "9007199254740993"]) expect([id, why(`{"method":"${method}",${rest},"id":${id}}`)]).toEqual([id, `${method}: id is not a message id`]);
+  }
+  expect(why('{"method":"react","id":5}')).toBe("react needs a message's id and an emoji");
+  expect(why('{"method":"react","id":5,"emoji":" "}')).toBe("react: emoji is not an emoji");
+  expect(why('{"method":"edit","id":5}')).toBe("edit needs a message's id and a text");
+  expect(why('{"method":"delete","id":5,"text":"x"}')).toBe('delete takes no "text"');
+  // A subscription's id is another kind.
+  expect(parseCall('{"method":"sub.delete","id":"0a1b2c3d4e5f"}')).toEqual({ method: "sub.delete", id: "0a1b2c3d4e5f" });
 });
 
 test("a subscription names its kinds before the filter, and what is not one of the five is refused by name, never taken for a filter", () => {

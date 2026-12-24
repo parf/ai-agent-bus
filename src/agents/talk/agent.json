@@ -89,6 +89,64 @@
       ],
       "returns": "User ID, name and role of each"
     },
+    "react": {
+      "help": "React to a message with an emoji; without a channel, in the default conversation.",
+      "args": [
+        {
+          "name": "channel",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "help": "Message ID"
+        },
+        {
+          "name": "emoji",
+          "type": "string",
+          "help": "One emoji, such as 👍"
+        }
+      ],
+      "returns": "Conversation and message ID"
+    },
+    "edit": {
+      "help": "Change the text of a message that your session posted, within 24 hours.",
+      "args": [
+        {
+          "name": "channel",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "help": "Message ID"
+        },
+        {
+          "name": "text",
+          "type": "string",
+          "help": "Replacement text",
+          "rest": true
+        }
+      ],
+      "destructive": true,
+      "returns": "Conversation and message ID"
+    },
+    "delete": {
+      "help": "Delete a message that your session posted, within seven days.",
+      "args": [
+        {
+          "name": "channel",
+          "optional": true
+        },
+        {
+          "name": "id",
+          "type": "string",
+          "help": "Message ID"
+        }
+      ],
+      "destructive": true,
+      "returns": "Conversation and message ID"
+    },
     "whoami": {
       "help": "See which Nextcloud account and server you are talking to, their versions, and what keeps messages from arriving, if anything.",
       "args": [],

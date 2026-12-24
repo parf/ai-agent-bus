@@ -17,8 +17,8 @@ export function refusedNotice(r: RefusedReply<string>): string {
 
 const hourMs = 60 * 60_000;
 
-/** The router's stored posts, "<conversation>:<message>", as far as `active` needs them. */
-type Posts = Record<string, { until: number }>;
+/** The router's stored posts, "<conversation>:<message>", as far as `active` and `postedBy` need them. */
+type Posts = Record<string, { to: string; until: number }>;
 type Deps = Omit<RouterDeps<string>, "fallback" | "platform" | "refusedNotice" | "refusedAnswer"> & {
   /** Give the message to the matching subscriptions; true when there was one. */
   forward: (m: TalkMessage, room: Room) => Promise<boolean>;
@@ -52,6 +52,13 @@ export class TalkRouter extends Router<string> {
   active(): string[] {
     const now = Date.now();
     return [...new Set(Object.entries(this.stored.posts).filter(([, post]) => post?.until > now).map(([key]) => key.split(":")[0]!))];
+  }
+
+  /** Whether that session posted the message, as long as a Reply to it still finds the way. The server cannot say:
+   *  there every post is the account's. */
+  postedBy(session: string, token: string, message: string): boolean {
+    const post = own(this.stored.posts, `${token}:${message}`);
+    return post?.to === session && post.until > Date.now();
   }
 
   /** One ordinary message of another person. A failure is thrown, and the receiver tries again. */

@@ -13,7 +13,7 @@ test("the manifest, the parser and the handlers know the same methods and argume
   expect(methods).toEqual(Object.keys(KEYS).sort());
   const handlers = [...source("./talk.ts").matchAll(/case "([a-z.]+)":/g)].map(m => m[1]!);
   expect([...handlers, "help"].sort()).toEqual(methods);
-  const examples: Record<string, unknown> = { channel: "#fixture", text: "hello", id: "1", target: "#target@t" };
+  const examples: Record<string, unknown> = { channel: "#fixture", text: "hello", id: "1", emoji: "👍", target: "#target@t" };
   for (const [name, method] of Object.entries(manifest.methods)) {
     expect(method.args.map(a => a.name).sort()).toEqual([...KEYS[name]!].sort());
     const call: Record<string, unknown> = { method: name };

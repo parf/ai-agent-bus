@@ -24,6 +24,7 @@ AGENTS = TREE / 'src/agents'
 P, R, V, I, X = 'parse.test.ts', 'routing.test.ts', 'receive.test.ts', 'api.test.ts', 'agent.test.ts'
 PORT, S = '../shared/subscription-port.ts', '../shared/subscriptions.test.ts'
 FAULTS = []
+GUARD = 'if (call.method !== "react" && !router.postedBy(e.from, token, call.id))'
 
 
 def m(id, file, old, new, test, name):
@@ -478,6 +479,49 @@ m('kinds-left-out', 'talk.ts', 'undefined, undefined, undefined, call.kinds);', 
 m('kinds-from-before', 'talk.ts', "call.kinds?.some(kind => kind !== \"messages\") ? receiver.atEnd(place.token, deadline, add) : add()", 'add()', X, DONE)
 m('kinds-read-for-messages', 'talk.ts', 'call.kinds?.some(kind => kind !== "messages") ?', 'true ?', X, DONE)
 m('kinds-reason-unsaid', 'talk.ts', ' || error instanceof CannotRead', '', X, DONE)
+
+# --- a reaction, an edit, a deletion: how they are typed (parse.ts)
+ONE = 'name one message by its id'
+m('id-anything', 'parse.ts', 'typeof word === "string" && /^[1-9]\\d{0,18}$/.test(word)', 'typeof word === "string"', P, ONE)
+m('id-any-number', 'parse.ts', '/^[1-9]\\d{0,18}$/', '/^\\d+$/', P, ONE)
+m('id-forgotten-is-text', 'parse.ts', 'n > at + 1 && isId(word(at))', 'n > at + 1', P, ONE)
+m('react-more-words', 'parse.ts', 'n === at + 2 && isId(word(at))', 'n >= at + 2 && isId(word(at))', P, ONE)
+m('delete-more-words', 'parse.ts', 'n === at + 1 && isId(word(at))', 'n > at && isId(word(at))', P, ONE)
+m('edit-in-default', 'parse.ts', '{ method: "edit", ...named, id: word(at)!', '{ method: "edit", id: word(at)!', P, ONE)
+m('json-id-anything', 'parse.ts', 'm === "sub.delete" ? field<string>("id", words, "a subscription id") : messageId("id")', 'field<string>("id", words, "a subscription id")', P, ONE)
+m('json-sub-id-a-number', 'parse.ts', 'm === "sub.delete" ? field<string>("id", words, "a subscription id") : messageId("id")', 'messageId("id")', P, ONE)
+m('json-react-with-nothing', 'parse.ts', 'id === undefined || emoji === undefined ?', 'id === undefined ?', P, ONE)
+m('json-edit-to-nothing', 'parse.ts', 'id === undefined || text === undefined ?', 'id === undefined ?', P, ONE)
+
+# --- … whose post it is (routing.ts), asked before the server hears of it (talk.ts)
+RECORD, OWN = 'on record as its session', 'only for the session.s own posts'
+m('posted-by-anyone', 'routing.ts', 'post?.to === session && post.until', 'post !== undefined && post.until', R, RECORD)
+m('posted-for-ever', 'routing.ts', 'post?.to === session && post.until > Date.now()', 'post?.to === session', R, RECORD)
+m('posted-anywhere', 'routing.ts', 'own(this.stored.posts, `${token}:${message}`)', 'Object.entries(this.stored.posts).find(([key]) => key.endsWith(`:${message}`))?.[1]', R, RECORD)
+m('posted-for-ever-whole', 'routing.ts', 'post?.to === session && post.until > Date.now()', 'post?.to === session', X, 'a stop is quick')
+m('edit-unguarded', 'talk.ts', GUARD, GUARD.replace('!== "react"', '=== "delete"'), X, OWN)
+m('delete-unguarded', 'talk.ts', GUARD, GUARD.replace('!== "react"', '=== "edit"'), X, OWN)
+m('react-guarded', 'talk.ts', GUARD, GUARD.replace('call.method !== "react" && ', ''), X, OWN)
+m('guard-spares-the-owner', 'talk.ts', GUARD, GUARD.replace('!router', '!staff(e, name) && !router'), X, OWN)
+m('guard-after-a-request', 'talk.ts', GUARD, 'await absent(await login(cfg), place, deadline);\n  ' + GUARD, X, OWN)
+m('act-anywhere', 'talk.ts', 'if (why) return fail(why);\n  const request', 'const request', X, OWN)
+m('edit-answers-bare', 'talk.ts', '{ channel: named, token: `#${token}`, message_id', '{ channel: named, token, message_id', X, OWN)
+m('edit-without-tag', 'talk.ts', '`${call.text}\\n\\n#${await router.tag(e.from, cfg)}`', 'call.text', X, OWN)
+
+# --- … and what became of it (talk.ts)
+ONCE = 'is sent once, and the answer says'
+m('act-202-refused', 'talk.ts', 'a.status > 299 || a.data === undefined', 'a.status > 201 || a.data === undefined', X, ONCE)
+m('act-any-200', 'talk.ts', 'a.status > 299 || a.data === undefined', 'a.status > 299', X, ONCE)
+m('act-lost-as-unsent', 'talk.ts', 'error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"', '"nothing was changed"', X, ONCE)
+m('act-unsent-as-lost', 'talk.ts', 'error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"', '"it may have been done all the same, and asking again does no harm"', X, ONCE)
+m('act-missing-unsaid', 'talk.ts', 'if (a.status === 404) return `there is no ${message} for the account (404)`;', '', X, ONCE)
+m('act-no-emoji-unsaid', 'talk.ts', 'a.status === 400 && method === "react"', 'false', X, OWN)
+m('act-every-400-is-age', 'talk.ts', '(method === "delete" || a.data?.error === "age")', 'true', X, ONCE)
+m('act-old-deletion-unsaid', 'talk.ts', '(method === "delete" || a.data?.error === "age")', 'a.data?.error === "age"', X, ONCE)
+m('act-one-age-for-both', 'talk.ts', 'method === "edit" ? 24 : 6', '24', X, ONCE)
+m('act-deleted-as-too-old-server', 'talk.ts', 'method === "edit" && a.data === undefined ?', 'method === "edit" ?', X, ONCE)
+m('act-old-server-unsaid', 'talk.ts', 'method === "edit" && a.data === undefined ?', 'false ?', X, ONCE)
+m('act-again-5xx', 'talkapi.ts', '&& !first.maintenance && r.method === "GET"', '&& !first.maintenance && r.method !== "POST"', I, 'a read is asked again once')
 
 
 def tests(file):

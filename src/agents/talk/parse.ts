@@ -13,6 +13,9 @@ export type Call =
   | { method: "read"; channel?: string; limit: number }
   | { method: "channels"; filter?: string }
   | { method: "users"; channel?: string; filter?: string }
+  | { method: "react"; channel?: string; id: string; emoji: string }
+  | { method: "edit"; channel?: string; id: string; text: string }
+  | { method: "delete"; channel?: string; id: string }
   | { method: "sub.list" }
   | { method: "sub.add"; channel: string; target: string; kinds?: Kind[]; filter?: string }
   | { method: "sub.delete"; id: string }
@@ -25,10 +28,13 @@ const usualLimit = 20;
 const help = (why?: string): Call => (why === undefined ? { method: "help" } : { method: "help", why });
 /** `#alias`, `@alias` or `#token`. */
 export const isChat = (word: string | undefined): word is string => word !== undefined && /^[#@]\S+$/.test(word);
+/** A message's id, as the server counts them. */
+const isId = (word: unknown): word is string => typeof word === "string" && /^[1-9]\d{0,18}$/.test(word);
 
 /** The keys each JSON method takes besides "method". */
 export const KEYS: Record<string, string[]> = {
   post: ["channel", "text", "reply_to"], read: ["channel", "limit"], channels: ["filter"], users: ["channel", "filter"],
+  react: ["channel", "id", "emoji"], edit: ["channel", "id", "text"], delete: ["channel", "id"],
   whoami: [], refused: [], "sub.add": ["channel", "target", "kinds", "filter"], "sub.list": [], "sub.delete": ["id"], help: [],
 };
 
@@ -63,11 +69,13 @@ function fromJSON(body: string): Call {
   const words = (v: unknown) => typeof v === "string" && v.trim() !== "";
   const channel = field<string>("channel", v => typeof v === "string" && isChat(v), "a conversation: #alias, @alias or # and its token");
   const text = field<string>("text", words, "a text");
-  const reply_to = field("reply_to", v => (Number.isSafeInteger(v) && (v as number) > 0) || (typeof v === "string" && /^[1-9]\d{0,18}$/.test(v)), "a message id", String);
+  const messageId = (key: string) => field(key, v => (Number.isSafeInteger(v) && (v as number) > 0) || isId(v), "a message id", String);
+  const reply_to = messageId("reply_to");
   const limit = field<number>("limit", v => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= maxLimit, `a number from 1 to ${maxLimit}`);
   const filter = field<string>("filter", v => typeof v === "string", "a string");
   const target = field<string>("target", words, "a bus name");
-  const id = field<string>("id", words, "a subscription id");
+  const emoji = field<string>("emoji", words, "an emoji");
+  const id = m === "sub.delete" ? field<string>("id", words, "a subscription id") : messageId("id");
   const named = field<unknown[]>("kinds", Array.isArray, "a list"), kinds = named && kindsOf(named);
   if (bad !== undefined) return help(bad);
   if (typeof kinds === "string") return help(`${m}: ${kinds}`);
@@ -79,6 +87,9 @@ function fromJSON(body: string): Call {
     case "read": return some({ method: m, channel, limit: limit ?? usualLimit });
     case "channels": return some({ method: m, filter });
     case "users": return some({ method: m, channel, filter });
+    case "react": return id === undefined || emoji === undefined ? help("react needs a message's id and an emoji") : some({ method: m, channel, id, emoji });
+    case "edit": return id === undefined || text === undefined ? help("edit needs a message's id and a text") : some({ method: m, channel, id, text });
+    case "delete": return id === undefined ? help("delete needs a message's id") : some({ method: m, channel, id });
     case "sub.add": return channel === undefined || target === undefined ? help("sub.add needs a channel and a target") : some({ method: m, channel, target, kinds, filter });
     case "sub.delete": return id === undefined ? help("sub.delete needs an id") : { method: m, id };
     case "whoami": case "refused": case "sub.list": return { method: m };
@@ -101,6 +112,9 @@ function fromText(body: string): Call {
     }
     case "channels": return { method: "channels", ...(n > 1 ? { filter: tail(1) } : {}) };
     case "users": return { method: "users", ...named, ...(n > at ? { filter: tail(at) } : {}) };
+    case "react": return n === at + 2 && isId(word(at)) ? { method: "react", ...named, id: word(at)!, emoji: word(at + 1)! } : help();
+    case "edit": return n > at + 1 && isId(word(at)) ? { method: "edit", ...named, id: word(at)!, text: tail(at + 1) } : help();
+    case "delete": return n === at + 1 && isId(word(at)) ? { method: "delete", ...named, id: word(at)! } : help();
     case "whoami": case "refused": return n === 1 ? { method: word(0) as "whoami" | "refused" } : help();
     case "sub": switch (word(1)) {
       case "list": return n === 2 ? { method: "sub.list" } : help();

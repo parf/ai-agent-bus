@@ -147,6 +147,23 @@ test("a session's post brings its conversation into use for a week; a notice to 
   expect((await world(listed, () => false, "not JSON")).router.active()).toEqual([]);
 });
 
+test("a post is on record as its session's own, whatever the session posted it for, and only for a week", async () => {
+  const w = await world(listed), by = (session: string, message = "50", token = "team1234") => w.router.postedBy(session, token, message);
+  expect([by("#a"), by("#beta"), by("#A"), by("")]).toEqual([true, false, false, false]);
+  expect([by("#a", "51"), by("#a", "50", "dm012345"), by("#a", "constructor"), by("#a", "")]).toEqual([false, false, false, false]);
+  // The answer to a person is a post of the session as well; a notice of the agent itself is nobody's.
+  await w.hear({ text: "go", reply_to: "50" });
+  const { topic, tag } = Object.values(w.state().answers)[0] as any;
+  await w.router.answer({ message_id: "s1", from: "#a", topic, tag, body: "done" });
+  await w.hear({ person: "bob", text: "hi", mentioned: true });
+  expect(w.said.map(s => s.text)).toEqual(["done\n\n#a", "we do not know you"]);
+  expect([by("#a", "1001"), by("#a", "1002"), by("#talk/office", "1002")]).toEqual([true, false, false]);
+  // The next start knows it from what was stored, and it ends with the way back for a Reply.
+  const next = await world(listed, () => false, JSON.stringify(w.state())), week = 7 * 24 * 3600 * 1000, now = Date.now;
+  const after = (ms: number) => { try { Date.now = () => now() + ms; return next.router.postedBy("#a", "team1234", "50"); } finally { Date.now = now; } };
+  expect([after(0), after(week - 60_000), after(week + 1)]).toEqual([true, true, false]);
+});
+
 test("a Reply to a session's post that somebody else changed is not passed on, and the chat says so", async () => {
   const w = await world({ ...listed, chats: { open1234: { anyone: true, route: "#main" } } }), told = "somebody else changed the message you replied to, so your reply was not passed on";
   await w.hear({ text: "yes", reply_to: "50", reply_changed: true });

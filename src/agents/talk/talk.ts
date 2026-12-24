@@ -23,7 +23,7 @@ import { parseCall, type Call } from "./parse.ts";
 import { CannotRead, pageEntry, readable, Receiver, type Me, type Room } from "./receive.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { TalkRouter } from "./routing.ts";
-import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, signedIn, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
+import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, messagePath, NoAnswer, noTalk, reactionPath, roomPath, sameLogin, signedIn, Talk, whyNoList, whyNot, type Answer, type Login, type Request } from "./talkapi.ts";
 
 loopbackDirect(); // a Nextcloud on the runner's own host is asked directly, whatever proxy the environment names
 const log = (line: string): void => console.error(`talk: ${line}`);
@@ -151,6 +151,38 @@ async function post(call: Extract<Call, { method: "post" }>, deadline: number, e
   if ("error" in posted) return fail(posted.error);
   await router.posted(place.token, posted.id, { to: e.from, topic: e.topic, tag: e.tag, re: e.message_id });
   return ok(`${place.named} message ${posted.id}`, { channel: place.named, token: `#${place.token}`, message_id: Number(posted.id) });
+}
+
+/** React to a message, or change or delete one. Those two are for the session that posted it alone, and only the
+ *  agent knows which that is: for the server every post is the account's, and a moderator may change everybody's. */
+async function act(call: Extract<Call, { method: "react" | "edit" | "delete" }>, deadline: number, e: Message): Promise<Result> {
+  const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
+  if (!place.ok) return fail(place.error);
+  const { token, named } = place, message = `message ${call.id} in ${named}`;
+  // Refused before the server is asked for anything.
+  if (call.method !== "react" && !router.postedBy(e.from, token, call.id))
+    return fail(`${message} is not on record as your post; a session can edit or delete only what it posted itself, for at most seven days`);
+  const who = await login(cfg), why = await absent(who, place, deadline);
+  if (why) return fail(why);
+  const request: Request = call.method === "react" ? { method: "POST", path: reactionPath(token, call.id), params: { reaction: call.emoji } }
+    : call.method === "edit" ? { method: "PUT", path: messagePath(token, call.id), params: { message: `${call.text}\n\n#${await router.tag(e.from, cfg)}` } }
+    : { method: "DELETE", path: messagePath(token, call.id) };
+  let a: Answer;
+  try { a = await talk.call(who, request, deadline); }
+  catch (error) { if (error instanceof NoAnswer) return fail(`${error.message}; ${error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"}`); throw error; }
+  // 200, 201 for a new reaction, and 202 where the server also tells a bot or another service of it.
+  if (a.status < 200 || a.status > 299 || a.data === undefined) return fail(undone(call.method, a, message, named));
+  return ok(call.method === "react" ? `reacted ${call.emoji} to ${message}` : `${message} ${call.method}${call.method === "edit" ? "ed" : "d"}`, { channel: named, token: `#${token}`, message_id: Number(call.id) });
+}
+/** Why the server did not do it, where that is about this very message; ./talkapi.ts whyNot knows the rest. */
+function undone(method: "react" | "edit" | "delete", a: Answer, message: string, where: string): string {
+  if (a.status === 404) return `there is no ${message} for the account (404)`;
+  // The server does not say which of the two it was.
+  if (a.status === 400 && method === "react") return `the server took no such reaction to ${message}: give one emoji, such as 👍, and a message that is not deleted`;
+  if (a.status === 400 && (method === "delete" || a.data?.error === "age")) return `${message} is older than ${method === "edit" ? 24 : 6} hours; the server's Talk does not ${method} it any more`;
+  // Before Talk 19 there is nothing at that address for an edit, so the answer is not Talk's.
+  if (a.status === 405) return method === "edit" && a.data === undefined ? "the server cannot edit messages; that needs Talk 19 or later" : `${message} is deleted already, or is no ordinary message`;
+  return whyNot(a, where);
 }
 
 async function read(call: Extract<Call, { method: "read" }>, deadline: number): Promise<Result> {
@@ -284,6 +316,7 @@ async function run(call: Exclude<Call, { method: "help" }>, deadline: number, e:
     case "read": return read(call, deadline);
     case "channels": return channels(call, deadline);
     case "users": return users(call, deadline);
+    case "react": case "edit": case "delete": return act(call, deadline, e);
     case "whoami": return whoami(deadline);
     case "refused": {
       if (!staff(e, name)) return fail("refused requires owner or maintainer");

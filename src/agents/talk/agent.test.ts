@@ -333,8 +333,80 @@ test("a subscription with kinds forwards what else is done there, one line each,
   fake.rooms.delete("plans123");
 }, 60_000);
 
+const notYours = (id: number, where = "#team") => `message ${id} in ${where} is not on record as your post; a session can edit or delete only what it posted itself, for at most seven days`;
+const numberOf = (answer: string) => Number(/^#\S+ message (\d+)$/.exec(answer)?.[1]);
+
+test("a reaction is for any message; an edit and a deletion only for the session's own posts, though the account is a moderator", async () => {
+  const room = fake.room("mods1234", ["agentbus", "ann", "bob"], 2, "Mods"), row = (id: number) => room.messages.find(m => m.id === id)!, all = () => room.messages.map(m => `${m.id} ${m.message}`);
+  const own = numberOf(await call("post #mods1234 Deploy now?", alpha)), others = numberOf(await call("post #mods1234 Lunch?")), hers = fake.say("mods1234", "ann", "hello").id, before = all();
+  // What is asked for a call. The receiving side only reads, and asks for its list without that field.
+  const asked = () => fake.requests.splice(0).filter(r => r.method !== "GET" || r.params.includeLastMessage !== undefined).map(r => `${r.method} ${r.path.split("/api/")[1]}`);
+  asked();
+  // Another session's post, a person's message, none at all, and for the Owner a session's: the agent refuses them all.
+  for (const [id, as] of [[others, alpha], [hers, alpha], [9999, alpha], [own, owner], [hers, owner]] as const)
+    for (const body of [`edit #mods1234 ${id} changed`, `delete #mods1234 ${id}`]) expect(await call(body, as)).toBe(`error: ${notYours(id, "#mods1234")}`);
+  // The same number in another conversation is another message.
+  expect(await call(`delete ${own}`, alpha)).toBe(`error: ${notYours(own)}`);
+  expect(JSON.parse(await call(JSON.stringify({ method: "edit", channel: "#mods1234", id: others, text: "changed" }), alpha))).toEqual({ ok: false, error: notYours(others, "#mods1234") });
+  // Where the account is not, the agent would have to ask first.
+  for (const body of ["edit #zzzz9999 5 changed", "delete #zzzz9999 5"]) expect(await call(body, alpha)).toBe(`error: ${notYours(5, "#zzzz9999")}`);
+  // The server would have done it, so it must not hear of it at all.
+  expect([asked(), all()]).toEqual([[], before]);
+
+  expect(await call(`edit #mods1234 ${own} Deploy at five,\n  Ann?`, alpha)).toBe(`message ${own} in #mods1234 edited`);
+  expect(row(own)).toMatchObject({ message: "Deploy at five,\n  Ann?\n\n#a", lastEditActorId: "agentbus" });
+  // The session changed it itself, so a Reply to it still arrives.
+  fake.say("mods1234", "ann", "yes", { replyTo: own });
+  expect((await inbox(alpha, 1)).map(m => m.body)).toEqual(["[ann (Talk)] yes"]);
+  expect(JSON.parse(await call(JSON.stringify({ method: "delete", channel: "#mods1234", id: String(own) }), alpha))).toEqual({ ok: true, channel: "#mods1234", token: "#mods1234", message_id: own });
+  expect(row(own).deleted).toBe(true);
+  for (const body of [`delete #mods1234 ${own}`, `edit #mods1234 ${own} again`]) expect(await call(body, alpha)).toBe(`error: message ${own} in #mods1234 is deleted already, or is no ordinary message`);
+
+  // Twice is once, whoever asks: every session has the one account.
+  for (const as of [alpha, owner]) expect(await call(`react #mods1234 ${hers} 👍`, as)).toBe(`reacted 👍 to message ${hers} in #mods1234`);
+  expect(room.messages.filter(m => m.systemMessage === "reaction").map(m => [m.actorId, m.message, m.parent.id])).toEqual([["agentbus", "👍", hers]]);
+  for (const [id, emoji] of [[hers, "ok"], [own, "👍"]] as const) expect(await call(`react #mods1234 ${id} ${emoji}`)).toBe(`error: the server took no such reaction to message ${id} in #mods1234: give one emoji, such as 👍, and a message that is not deleted`);
+  expect(await call("react #mods1234 9999 👍")).toBe("error: there is no message 9999 in #mods1234 for the account (404)");
+  expect(await call("react #zzzz9999 5 👍")).toBe("error: the account is not in #zzzz9999; add it to the conversation first");
+  const change = `v1/chat/mods1234/${own}`, reaction = `POST v1/reaction/mods1234/`;
+  expect(asked().filter(r => !r.startsWith("GET"))).toEqual([`PUT ${change}`, `DELETE ${change}`, `DELETE ${change}`, `PUT ${change}`, ...[hers, hers, hers, own, 9999].map(id => `${reaction}${id}`)]);
+}, 60_000);
+
+test("a reaction, an edit or a deletion is sent once, and the answer says what became of it", async () => {
+  const id = numberOf(await call("post Try me", alpha)), at = `message ${id} in #team`, words = { edit: `edit ${id} new`, delete: `delete ${id}`, react: `react ${id} 👍` };
+  const said = async (what: keyof typeof words, answer: () => Response): Promise<string> => {
+    fake.rules = [{ path: new RegExp(`/${id}$`), answer }]; fake.requests.length = 0;
+    const says = await call(words[what], alpha);
+    fake.rules = [];
+    expect([what, fake.requests.filter(r => r.path.endsWith(`/${id}`)).length]).toEqual([what, 1]);
+    return says;
+  };
+  const wrong = { error: "message" };
+  for (const [what, status, data, says] of [
+    // 202: done, and the server tells a bot or another service of it.
+    ["edit", 202, { id: 1 }, `${at} edited`], ["delete", 202, { id: 1 }, `${at} deleted`], ["react", 201, { "👍": [] }, `reacted 👍 to ${at}`],
+    ["edit", 400, { error: "age" }, `error: ${at} is older than 24 hours; the server's Talk does not edit it any more`], ["delete", 400, [], `error: ${at} is older than 6 hours; the server's Talk does not delete it any more`],
+    ["edit", 400, wrong, "error: the server refused the request (400)"], ["edit", 403, null, "error: the account may not do that in #team (403)"],
+    ["edit", 404, [], `error: there is no ${at} for the account (404)`], ["delete", 404, wrong, `error: there is no ${at} for the account (404)`],
+    ["edit", 405, [], `error: ${at} is deleted already, or is no ordinary message`], ["delete", 412, null, "error: the lobby of #team is closed to the account (412)"],
+    ["edit", 413, wrong, "error: the message is too long for this server (413)"], ["edit", 500, null, "error: the server failed (500)"], ["delete", 502, null, "error: the server failed (502)"], ["react", 503, null, "error: the server failed (503)"],
+  ] as const) expect([what, status, await said(what, () => ocs(status, data))]).toEqual([what, status, says]);
+  // Before Talk 19 nothing is there for an edit, and what answers is not Talk.
+  expect(await said("edit", () => new Response(null, { status: 405 }))).toBe("error: the server cannot edit messages; that needs Talk 19 or later");
+  expect(await said("delete", () => new Response("<html>", { status: 200 }))).toBe("error: the server's answer was not Nextcloud Talk's; check server in the Configuration");
+  // The answer breaks off: it may be done, and a second time changes nothing more.
+  const lost = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('{"ocs":')); setTimeout(() => c.error(), 50); } }), { status: 200 });
+  for (const what of ["edit", "delete", "react"] as const) expect(await said(what, lost)).toBe("error: the server did not answer (ECONNRESET); it may have been done all the same, and asking again does no harm");
+  const usual = await owner.record(self).config() as object;
+  await configure({ ...usual, server: "http://127.0.0.1:1" });
+  expect(await call(words.edit, alpha)).toMatch(/^error: the server did not answer \((ConnectionRefused|ECONNREFUSED)\); nothing was changed$/);
+  await configure(usual);
+  await until("the list again", async () => (await ask("status")) === "ok");
+}, 60_000);
+
 test("a stop is quick, and the next start goes on: links, subscriptions, tags and what was missed", async () => {
   await call(`sub add #team ${alphaName} kinds=edits`);
+  const old = numberOf(await call("post An old one", alpha));
   await alpha.send(self, "post Still there?", { topic: "again", tag: "g1" });
   await until("the post", () => last("team1234").message === "Still there?\n\n#a");
   const asked = last("team1234").id;
@@ -345,10 +417,18 @@ test("a stop is quick, and the next start goes on: links, subscriptions, tags an
   expect(await agent!.exited).toBe(0);
   expect(Date.now() - at).toBeLessThan(3000);
   expect((await logs()).slice(logged)).not.toContain("warning");
+  // Meanwhile a week passes for one of its posts.
+  const { kv } = owner.record(self), { value } = await kv.get("string", "reply_routes"), routes = JSON.parse(typeof value === "string" ? value : new TextDecoder().decode(value as Uint8Array));
+  routes.messages[`team1234:${old}`].until = Date.now() - 1;
+  await kv.set("string", "reply_routes", JSON.stringify(routes), { mode: "set" });
   fake.say("team1234", "ann", "yes", { replyTo: asked }); const error = fake.say("team1234", "bob", "an error while away").id; fake.edit("team1234", error, "bob", "an error, solved");
   await up();
   const missed = await inbox(alpha, 3);
   expect(missed.map(m => [m.topic, m.body.startsWith("{") ? JSON.parse(m.body).text : m.body])).toEqual([["again", "[ann (Talk)] yes"], ["talk", "an error, solved"], ["talk", `[edit] #team bob edited message ${error}: an error, solved`]]);
+  fake.requests.length = 0;
+  for (const body of [`edit #team ${old} new`, `delete #team ${old}`]) expect(await call(body, alpha)).toBe(`error: ${notYours(old)}`);
+  expect(fake.requests.filter(r => r.method !== "GET")).toEqual([]);
+  expect(await call(`edit #team ${asked} Still here?`, alpha)).toBe(`message ${asked} in #team edited`);
   // Its own stored state must not stop the subscriptions, which refuse to work beside a key they do not know.
   expect(JSON.parse(await call(`sub add #team ${alphaName} later`)).id).toMatch(/^[0-9a-f]{12}$/);
 }, 60_000);

@@ -20,6 +20,7 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 - A person is `<id>` only as a user of this server; every other kind is `<kind>/<id>`, and no `users` key can hold a `/`.
 - The account's own messages are dropped by kind and id, and nothing is read before the server has said that id.
 - Whoever edited a message last is the one who says it: a moderator may change other people's words, and the message still names its first author. A Reply to a session's post that somebody else changed goes nowhere.
+- A session edits and deletes only what the router has on record as its own post, and a refusal comes before any request. The server cannot tell: every post is the account's, and a moderator may change everybody's. Another session's edit would look like the author's own, and a person's “yes” would then answer words that the session never wrote.
 - A conversation that lives on another server is not used: who wrote there is only what that server says.
 - Names are chosen by strangers: they are quoted in lists and inside a text, and cut to plain letters in lines a session reads.
 - Only a session's post brings a conversation into use. A notice to a stranger does not, so nobody can fill the polls with conversations of their own.
