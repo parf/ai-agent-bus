@@ -352,6 +352,41 @@ test("lookups that ran out at an empty desk go on with the person's next action,
   // Beside a live session's own checks a lookup renews nothing more, so it goes on by itself.
   watch.heard(READY, true);
   expect(fail(200 * MIN)).toBeGreaterThan(0);
+  watch.heard(READY, true); // the next check says the same, and the wait stays
+  expect(watch.lookUpIn([row], 200 * MIN)).toBeGreaterThan(0);
+});
+
+test("a long silence is looked into once at an empty desk, and a session that ends after it gets one lookup more", () => {
+  const row = { id: "q", time: 0 };
+  const start = (status: Parameters<AskAIWatch["heard"]>[0]) => {
+    const watch = new AskAIWatch();
+    watch.opened(0);
+    watch.heard(status, true);
+    watch.follows(0);
+    watch.updated(true, 0);
+    watch.known();
+    return watch;
+  };
+  const lookedUp = (watch: AskAIWatch, now: number) => { watch.looking(); watch.looked("done", now); watch.follows(now); watch.updated(true, now); watch.known(); };
+  // Status checks have stopped, the updates go on without a word of the question.
+  const quiet = start(ENDED);
+  quiet.updated(false, 11 * MIN);
+  expect(quiet.lookUpIn([row], 11 * MIN)).toBe(0);
+  lookedUp(quiet, 11 * MIN);
+  quiet.updated(false, 22 * MIN);
+  expect(quiet.lookUpIn([row], 22 * MIN)).toBeUndefined();
+  // The runner restarts between two status checks, long after the person has gone.
+  const restarted = start(READY);
+  restarted.updated(false, 11 * MIN);
+  expect(restarted.lookUpIn([row], 11 * MIN)).toBe(0);
+  lookedUp(restarted, 11 * MIN);
+  restarted.unfollowed(false, 12 * MIN);
+  restarted.heard(ENDED, true);
+  expect(restarted.lookUpIn([row], 12 * MIN)).toBe(0);
+  lookedUp(restarted, 12 * MIN);
+  restarted.unfollowed(false, 13 * MIN);
+  restarted.heard(ENDED, true);
+  expect(restarted.lookUpIn([row], 13 * MIN)).toBeUndefined();
 });
 
 test("a question the runner has is still looked up when its subscription was cut off, and once more when it may be on its way", () => {

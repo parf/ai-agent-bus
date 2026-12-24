@@ -96,7 +96,7 @@ export class AskAIWatch {
   heard(reply: Reply, waiting: boolean): { say?: string; alert: boolean } {
     const ready = reply.state === "ready", unreachable = reply.state === "unreachable";
     const key = ready ? "ready" : JSON.stringify([reply.state, reply.message, reply.login, reply.enabled_runtimes]);
-    const changed = key !== this.#shown;
+    const changed = key !== this.#shown, live = this.#knows === "ready";
     this.#shown = key;
     this.#message = reply.message;
     if (changed) this.#stopped = false;
@@ -106,8 +106,8 @@ export class AskAIWatch {
       if (!ready && waiting) this.#doubt = true;
     }
     const answers = !unreachable && !reply.away && reply.message !== "Sign in to use Ask AI.";
-    // After an outage the lookups start anew.
-    if (answers && !this.#answers) this.#lookAnew();
+    // After an outage the lookups start anew, and at a session's end: the one that a long silence used up came too early.
+    if (answers && (!this.#answers || live && this.#knows === "ended")) this.#lookAnew();
     this.#answers = answers;
     // The same trouble opens settings once, also when the page was away in between.
     const alert = !unreachable && key !== this.#alerted;
