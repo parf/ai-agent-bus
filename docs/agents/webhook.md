@@ -71,7 +71,7 @@ Use the complete name of your [enabled instance](#installing-it) in the commands
 |---|---|
 | `name` | Required unique name, also used by outbound `post` |
 | `path` | Inbound only, required: literal HTTP path |
-| `target` | Inbound: the queue or agent that gets the body unchanged; or use `publish` |
+| `target` | Inbound: the queue or agent that gets the body, unchanged and marked as [relayed](../09-daemon-api.md#send-and-consume), so `#ai`, `#bedrock`, `#imap` and `#rag` open no bigfile it names; or use `publish` |
 | `publish` | Inbound, instead of `target`: a pubsub name that gets a [new-code event](#publishing-new-code) |
 | `event` | With `publish`, required: `gitlab-push`, `github-push` or `deploy` |
 | `branches` | With `publish`, required: 1–16 branch names; any other branch publishes nothing |

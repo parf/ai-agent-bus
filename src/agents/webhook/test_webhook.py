@@ -105,7 +105,7 @@ class FakeBus:
     def __init__(self):self.sent=[];self.published=[];self.kind='queue';self.may=True;self.problem=None;self.lock=threading.Lock()
     def may_send(self,who,name):return self.may
     def publish(self,channel,body,**options):
-        with self.lock:self.published.append((channel,body))
+        with self.lock:self.published.append((channel,body,options))
     def record(self,name):
         self.name=name;return self
     def lookup(self):return {'kind':self.kind}
@@ -140,7 +140,7 @@ class HTTP(unittest.TestCase):
     def test_exact_body_target_and_one_send_per_request(self):
         body=b'{  "x": "\xc3\xa9" }\n'
         status,result,h=self.request(body=body)
-        self.assertEqual(status,202,result);self.assertEqual(self.bus.sent,[('events@fixture',body.decode(),{})])
+        self.assertEqual(status,202,result);self.assertEqual(self.bus.sent,[('events@fixture',body.decode(),{'relayed':True})])
         self.assertIn(('Connection','close'),h)
         self.assertEqual(self.agent.state.snapshot()['accepted'],1)
     def test_thousand_bad_auth_does_not_consume_a_delivery_token(self):
@@ -213,7 +213,7 @@ class HTTP(unittest.TestCase):
         self.assertIn(b' 404 ',result);self.assertEqual(self.bus.sent,[])
     def test_empty_authenticated_body_is_forwarded_once(self):
         self.assertEqual(self.request(body=b'')[0],202)
-        self.assertEqual(self.bus.sent,[('events@fixture','',{})])
+        self.assertEqual(self.bus.sent,[('events@fixture','',{'relayed':True})])
     def test_stop_drains_an_inflight_send_and_rejects_new_acceptance(self):
         entered=threading.Event();release=threading.Event();original=self.bus.send
         def send(*args,**kwargs):
@@ -308,7 +308,7 @@ class PublishHTTP(unittest.TestCase):
     def test_gitlab_push_publishes_one_event_and_bad_token_or_branch_nothing(self):
         good={'X_Gitlab_Token':'fixture-signing-unique','X_Gitlab_Event':'Push Hook'}
         self.assertEqual(self.post('/lab',GITLAB,**good)[0],202)
-        self.assertEqual(self.bus.published,[('autopull-cmd@fixture',PUSH)]);self.assertEqual(self.bus.sent,[])
+        self.assertEqual(self.bus.published,[('autopull-cmd@fixture',PUSH,{})]);self.assertEqual(self.bus.sent,[])
         self.assertEqual(self.post('/lab',GITLAB,**dict(good,X_Gitlab_Token='wrong'))[0],404)
         self.assertEqual(self.post('/lab',GITLAB,X_Gitlab_Event='Push Hook')[0],404)
         self.assertEqual(self.post('/lab',dict(GITLAB,ref='refs/heads/other'),**good),(202,b'Ignored\n'))

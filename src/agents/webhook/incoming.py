@@ -219,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
             if record.get('kind') not in (('pubsub',) if channel else ('queue', 'agent')):
                 self.fail(503, 'target', route['name']); return
             if channel: self.server.bus.publish(channel, decoded)
-            else: self.server.bus.send(route['target'], decoded)
+            else: self.server.bus.send(route['target'], decoded, relayed=True)
         except UncertainOutcome:
             self.server.state.count('unknown', route['name']); self.server.state.log(route['name'], size, 'unknown')
             self.respond(503, b'Delivery outcome unknown; not retried\n'); return

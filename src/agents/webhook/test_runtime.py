@@ -163,7 +163,7 @@ class Runtime(unittest.TestCase):
                     response=connection.getresponse();self.assertEqual(response.status,202);response.read()
                 finally:connection.close()
                 delivered=owner.consume(inbox='#helper@fixture',wait=.1)
-                self.assertEqual((delivered.envelope['from'],delivered.body),(worker.name,'agent body'))
+                self.assertEqual((delivered.envelope['from'],delivered.body,delivered.envelope.get('relayed')),(worker.name,'agent body',True))
                 self.assertEqual(owner.record('#helper@fixture').lookup().get('in'),1)
                 self.assertEqual(errors,[])
             finally:
@@ -200,7 +200,7 @@ class Runtime(unittest.TestCase):
                 finally:c.close()
                 for inbox in ('#helper@fixture','#caller@fixture'):
                     got=owner.consume(inbox=inbox,wait=1)
-                    self.assertEqual((got.envelope['from'],got.body),(worker.name,PUSH))
+                    self.assertEqual((got.envelope['from'],got.body,got.envelope.get('relayed')),(worker.name,PUSH,None))
                     self.assertIsNone(owner.consume(inbox=inbox,wait=.1))
             finally:
                 for a in agents:a.close()
