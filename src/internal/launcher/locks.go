@@ -20,8 +20,10 @@ import (
 // same ones.
 //
 // A lock is a directory with its holder's owner file in it. It is published
-// whole, and only owner files that somebody has read are ever removed from it,
-// so it is never seen without an owner and never taken from a new one.
+// whole, so one that is being taken always names its owner; one that is being
+// given up is empty for a moment, and free. A claimant removes only the owner
+// files it has read, and every owner's has a new name, so it never removes a
+// new holder's.
 type Locks struct {
 	dir  string
 	mu   sync.Mutex
@@ -66,7 +68,8 @@ func (l *Locks) Lock(key string) (bool, error) {
 		if !taken(err) {
 			return false, fmt.Errorf("lock %s: %w", path, err)
 		}
-		// Each round that goes on has removed a dead launcher's.
+		// A round goes on only when a dead launcher's is gone, by us or by
+		// another claimant.
 		if freed, err := retire(path); !freed {
 			return false, err
 		}
@@ -92,7 +95,8 @@ func (l *Locks) Holder(key string) (int, error) {
 
 // Pass gives a lock of ours to the living launcher that holds the lock offer,
 // and says its pid, or 0 when nobody waits there any more: then nothing has
-// changed. Its own owner file moves over before ours goes, so the lock is never
+// changed. The pid decides, also beside an error: the lock is the other's then,
+// and only our own file could not be removed. The other's own owner file moves over before ours goes, so the lock is never
 // empty, and nobody has read the new name in it yet, so nobody can remove it.
 func (l *Locks) Pass(key, offer string) (int, error) {
 	l.mu.Lock()
@@ -119,7 +123,9 @@ func (l *Locks) Pass(key, offer string) (int, error) {
 
 // Settle ends an offer of ours and says whether the lock was passed to it.
 // Whoever moves the offer's owner file first decides: removed here, it can never
-// be passed any more; gone already, it is in the lock, which is ours then.
+// be passed any more; gone already, it is in the lock, which is ours then. The
+// answer true decides, also beside an error: only the old launcher's file could
+// not be removed.
 func (l *Locks) Settle(key, offer string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -262,7 +268,8 @@ func (o owner) living() bool {
 	return !errors.Is(syscall.Kill(o.pid, 0), syscall.ESRCH)
 }
 
-// proc is empty on systems without one.
+// Where this folder is missing (macOS), nothing can be read and the pid alone
+// decides.
 var proc = "/proc"
 
 // startTime is field 22 of a process's stat, counted from the last ")": its name

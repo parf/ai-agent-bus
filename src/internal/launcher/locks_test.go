@@ -3,6 +3,7 @@ package launcher
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -414,6 +415,99 @@ func TestWithoutAStartTimeThePidAloneDecides(t *testing.T) {
 	if ok, err := l.Lock("hidden"); ok || err != nil {
 		t.Errorf("a living launcher whose start time is hidden: %v, %v", ok, err)
 	}
+}
+
+// The offer is withdrawn just as the lock is passed on: both sides say the same
+// of it, and one of them has the lock.
+func TestAnOfferIsWithdrawnOrTaken(t *testing.T) {
+	dir := t.TempDir()
+	a, b, c := openLocks(t, dir), openLocks(t, dir), openLocks(t, dir)
+	seen := map[bool]int{}
+	for round := range 2000 {
+		if ok, err := a.Lock("name"); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		if ok, err := b.Lock("offer"); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		var pid int
+		var passErr error
+		start, done := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(done)
+			<-start
+			pid, passErr = a.Pass("name", "offer")
+		}()
+		close(start)
+		for range round % 40 * 25 {
+			runtime.Gosched()
+		}
+		got, err := b.Settle("name", "offer")
+		<-done
+		if err != nil || passErr != nil || got != (pid != 0) || a.Holds("name") == got || b.Holds("name") != got || b.Holds("offer") {
+			t.Fatalf("round %d: passed to %d, %v; settled %v, %v", round, pid, passErr, got, err)
+		}
+		if ok, err := c.Lock("name"); ok || err != nil {
+			t.Fatalf("round %d: a third claimant: %v, %v", round, ok, err)
+		}
+		seen[got]++
+		if err := errors.Join(a.Close(), b.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if seen[true] == 0 || seen[false] == 0 {
+		t.Errorf("taken and withdrawn: %v", seen)
+	}
+	// An offer that somebody removed was passed to nobody.
+	if ok, err := b.Lock("offer"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if err := os.RemoveAll(lockDir(dir, "offer")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.Settle("name", "offer"); got || err != nil {
+		t.Errorf("an offer that is gone: %v, %v", got, err)
+	}
+}
+
+// A lock that cannot be cleaned up has still changed hands.
+func TestTheAnswerDecidesBesideAnError(t *testing.T) {
+	dir := t.TempDir()
+	a, b := openLocks(t, dir), openLocks(t, dir)
+	if ok, err := a.Lock("name"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, err := b.Lock("offer"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// A folder with something in it, in the place of a's owner file.
+	mine := filepath.Join(lockDir(dir, "name"), filesIn(lockDir(dir, "name"))[0])
+	if err := errors.Join(os.Remove(mine), os.MkdirAll(filepath.Join(mine, "x"), 0o700)); err != nil {
+		t.Fatal(err)
+	}
+	if pid, err := a.Pass("name", "offer"); pid != os.Getpid() || err == nil || a.Holds("name") {
+		t.Errorf("passed to %d, %v; still ours: %v", pid, err, a.Holds("name"))
+	}
+	if ok, err := b.Settle("name", "offer"); !ok || err == nil || !b.Holds("name") {
+		t.Errorf("settled %v, %v; ours: %v", ok, err, b.Holds("name"))
+	}
+}
+
+func TestOneLaunchersLocksServeSeveralGoroutines(t *testing.T) {
+	l := openLocks(t, t.TempDir())
+	var all sync.WaitGroup
+	for n := range 8 {
+		all.Go(func() {
+			for range 200 {
+				ok, err := l.Lock(strconv.Itoa(n))
+				if err := errors.Join(err, l.Unlock(strconv.Itoa(n))); !ok || err != nil {
+					t.Errorf("%v, %v", ok, err)
+					return
+				}
+			}
+		})
+	}
+	all.Wait()
 }
 
 func TestALockThatIsNoneIsLeftAsItIs(t *testing.T) {
