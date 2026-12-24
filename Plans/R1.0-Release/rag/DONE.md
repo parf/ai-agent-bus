@@ -2,6 +2,13 @@
 
 Completed steps of the [RAG TODO](TODO.md#steps), newest first.
 
+## R.5 Keyword comparison
+
+- **Closed 2026-12-24 as evidence, not a gate:** the default stays as [settled](README.md#rules), and no product code changed.
+- **Result:** on the owner's texts stemming helped Russian and barely moved English. [Report](done/r5-keyword-comparison.md#results).
+- **Limit:** scored in Python with Qdrant's formula, no Qdrant server; one run by its author, not reproduced.
+- **Later:** stemming as an option is an [undecided idea](../../R2.0-Future/rag-ideas.md#stemming-as-an-option).
+
 ## R.10 Large Markdown files
 
 - **Landed:** RAG's L.1 and L.3 at `a055ac62`, app **0.4.2**, no shared bump; FileScan's L.2 at `a254f562` (team 2); steps of [large files](large-files.md#steps).

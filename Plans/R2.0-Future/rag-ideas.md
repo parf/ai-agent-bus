@@ -1,6 +1,7 @@
 # RAG ideas
 
-📌 **TL;DR:** Two ideas for `#rag` built on the fingerprints it already stores: write a new document in the shape of the ones nearest to it, and draw how the stored documents relate. Both reuse the stored embeddings; neither needs new embedding calls for what is already stored. Not assigned to a release.
+📌 **TL;DR:** Three ideas for `#rag`, not assigned to a release. Two are built on the fingerprints it already stores: write a new document in the shape of the ones nearest to it, and draw how the stored documents relate; neither needs new embedding calls for what is already stored.
+The third is stemming as an option for keyword search.
 
 ## Write similar docs
 
@@ -18,6 +19,12 @@ Owner, 2026-11-25: "draw graph; (at least support this)".
 - **Then:** a picture of it, such as a web-face page or an exported file, so clusters of related documents, outliers and near-duplicates can be seen.
 - **Limits worth keeping:** a bounded selection (one namespace, table or topic filter) and a bounded number of edges per node, so a large namespace does not turn into a full pairwise comparison.
 
+## Stemming as an option
+
+- **What:** a setting that reduces words to their stem for keyword search, so a question finds a text that uses another form of the word. Russian gains most.
+- **Evidence:** the [R.5 comparison](../R1.0-Release/rag/done/r5-keyword-comparison.md#results), with its [limits](../R1.0-Release/rag/done/r5-keyword-comparison.md#limits).
+- **Undecided:** whether to build it is Parf's choice, later. The built-in default is unchanged.
+
 ## Not yet decided
 
-- Which release takes either idea, and whether the drawing lives in the web face, in `#rag`'s answer, or both.
+- Which release takes any of these ideas, and whether the drawing lives in the web face, in `#rag`'s answer, or both.
