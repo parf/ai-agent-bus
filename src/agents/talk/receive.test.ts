@@ -248,7 +248,7 @@ test("nothing is read before the server has said who the account is", async () =
   expect(r.receiver.status()).toBe("nothing arrives now: the server failed (500)");
   await running;
   expect(r.receiver.status()).toBe("ok");
-  // Three looks of two tries each, and then the answer: only after it anything else is asked.
+  // Six looks, and then the answer: only after it anything else is asked.
   expect(fake.requests.findIndex(q => !/cloud\/user/.test(q.path))).toBe(7);
   expect(r.lines).toEqual(["warning: nothing arrives now: the server failed (500); asking again", "receiving goes on"]);
 });

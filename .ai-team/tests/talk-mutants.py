@@ -137,6 +137,7 @@ m('stored-warning-counts-read', 'receive.ts', '.filter(r => r.rank === 2).length
 # --- the login and the address (talkapi.ts, config.ts)
 m('redirect-followed', 'talkapi.ts', 'redirect: "manual"', 'redirect: "follow"', I, 'a redirect is an answer')
 m('write-again-5xx', 'talkapi.ts', '&& !first.maintenance && r.method === "GET"', '&& !first.maintenance', I, 'a read is asked again once')
+m('read-not-again-5xx', 'talkapi.ts', 'pauseMs: 30_000, reread: true }', 'pauseMs: 30_000, reread: false }', I, 'a read is asked again once')
 # --- a refused login is asked for twice, and then not until it changes (talkapi.ts, talk.ts, receive.ts)
 TWICE, ALONE, ENDS, SAYS = 'tried twice in a day', 'one request alone tries', 'a login that ends in use', 'a refusal says when'
 m('login-every-minute', 'talkapi.ts', 'if (before && (before.last || Math.abs(Date.now() - before.at) < againMs)) throw before;', 'if (before && Math.abs(Date.now() - before.at) < againMs) throw before;', I, TWICE)
@@ -154,6 +155,7 @@ m('login-page-accepts', 'talkapi.ts', 'a.status === 200 && typeof a.data?.id ===
 m('login-never-accepted', 'talkapi.ts', 'this.accepted.add(login); ', '', I, ALONE)
 m('login-others-may-have-arrived', 'talkapi.ts', 'throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e;', 'throw e;', I, ALONE)
 m('login-try-not-stopped', 'talkapi.ts', 'Date.now() + 2 * answerMs + delayMs, this.stop,', 'Date.now() + 2 * answerMs + delayMs, undefined,', I, ALONE)
+m('login-again-5xx', 'talkapi.ts', 'pauseMs: answerMs / 2, reread: false }', 'pauseMs: answerMs / 2, reread: true }', I, ALONE)
 m('login-late-moves-minute', 'talkapi.ts', 'throw this.refused.get(login) ?? this.refuse(login, false);', 'throw this.refuse(login, false);', I, ENDS)
 m('login-stays-accepted', 'talkapi.ts', '    this.accepted.delete(login);\n    throw', '    throw', I, ENDS)
 m('login-ends-at-once', 'talkapi.ts', '?? this.refuse(login, false);', '?? this.refuse(login, true);', I, ENDS)

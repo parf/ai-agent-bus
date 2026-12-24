@@ -6,7 +6,7 @@
 // followed, since that would hand the login to whatever it names.
 //
 // Every call stays inside one absolute deadline. A write is sent once, and once more only after a
-// 429 that says how long to wait; a read is asked again once after a 5xx.
+// 429 that says how long to wait; a read is asked again once after a 5xx, unless it tries a login.
 import { setTimeout as sleep } from "node:timers/promises";
 import { VERSION } from "../../clients/typescript/src/index.js";
 import { assertTestLoopback } from "../shared/test-network.ts";
@@ -53,7 +53,8 @@ export class Stopped extends Error {
 /** The name an administrator finds in the server's logs, with the version of the bus the agent was built with. */
 const userAgent = `agent-bus-talk/${VERSION}`;
 // answer: for so long an answer is waited for. pause: for so long at most after a 429, before the second try.
-const usual = { answerMs: 15_000, pauseMs: 30_000 };
+// reread: whether a read is asked again after a 5xx.
+const usual = { answerMs: 15_000, pauseMs: 30_000, reread: true };
 // Failures before anything was sent: no connection, no such host, or a certificate not trusted here.
 const neverSent = /^(ConnectionRefused|FailedToOpenSocket|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH)$|CERT|SIGNATURE|TLS/;
 
@@ -98,13 +99,13 @@ async function attempt(login: Login, r: Request, deadline: number, signal: Abort
 }
 
 /** One call under the policy above. HTTP refusals are answers; only a missing answer throws. */
-export async function talkCall(login: Login, r: Request, deadline = Date.now() + 60_000, signal?: AbortSignal, { answerMs, pauseMs } = usual): Promise<Answer> {
+export async function talkCall(login: Login, r: Request, deadline = Date.now() + 60_000, signal?: AbortSignal, { answerMs, pauseMs, reread } = usual): Promise<Answer> {
   const ask = () => attempt(login, r, deadline, signal, answerMs), first = await ask(), after = (first.retryAfter ?? Infinity) * 1000;
   if (first.status === 429 && after <= pauseMs && Date.now() + after < deadline) {
     try { await sleep(after, undefined, { signal }); } catch { throw new Stopped(); }
     return ask();
   }
-  if (first.status >= 500 && !first.maintenance && r.method === "GET") {
+  if (reread && first.status >= 500 && !first.maintenance && r.method === "GET") {
     try { return await ask(); } catch (e) { if (e instanceof Stopped) throw e; return first; }
   }
   return first;
@@ -175,8 +176,9 @@ export class Talk {
     // sent, and nothing is sent until the bus has stored that.
     if (before) try { await within(this.stands(login, { at: before.at, last: true }), answerMs / 2); } catch { throw before; }
     let a: Answer;
-    // It may be asked twice, and after a 429 only when those who wait are still there then.
-    try { a = await talkCall(login, { method: "GET", path: mePath, waitS: delayMs / 1000 }, Date.now() + 2 * answerMs + delayMs, this.stop, { answerMs, pauseMs: answerMs / 2 }); }
+    // After a 429 it is asked again, when those who wait are still there then. Not after a 5xx: what stands in
+    // front of the server says that as well, while the server holds back a refusal.
+    try { a = await talkCall(login, { method: "GET", path: mePath, waitS: delayMs / 1000 }, Date.now() + 2 * answerMs + delayMs, this.stop, { answerMs, pauseMs: answerMs / 2, reread: false }); }
     catch (e) {
       if (before && !(e instanceof Stopped)) void this.stands(login, before);
       // What those who wait wanted to send was not sent.

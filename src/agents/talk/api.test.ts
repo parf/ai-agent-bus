@@ -117,6 +117,10 @@ test("one request alone tries a new login, and what the server says to it holds 
   first(() => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }));
   for (const r of await five(same)) expect((r as PromiseFulfilledResult<any>).value).toMatchObject({ status: 503, maintenance: true });
   expect(paths()).toEqual([`GET ${mePath}`]);
+  // Not even that one is sent again at once, as another read would be: a proxy says 504 while the server holds back a refusal.
+  first(() => ocs(504, null));
+  for (const r of await five(same)) expect((r as PromiseFulfilledResult<any>).value.status).toBe(504);
+  expect(paths()).toEqual([`GET ${mePath}`]);
   first(() => new Response("<html>login</html>"));
   for (const r of await five(same)) expect(whyNot((r as PromiseFulfilledResult<any>).value)).toContain("not Nextcloud Talk's");
   expect(paths()).toEqual([`GET ${mePath}`]);
