@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -108,9 +110,100 @@ func TestCLITakesItsIdentityFromTheSessionFile(t *testing.T) {
 	}
 }
 
-// actOutside is what both refusals tell a person to type, written out here so
-// that a change of the words is seen.
-const actOutside = "As your User, or on another bus with its own token: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
+// The two commands a refusal prints, run in a shell exactly as printed, in the
+// environment that was refused: the first sends no token, the second only the
+// other bus's, and neither ever the session's.
+func TestARefusalsCommandsWorkAsPrinted(t *testing.T) {
+	// A short path without symlinks, for BSD's sun_path limit.
+	base, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp(base, "ab-hint-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "user-x.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own, other := &seenTokens{}, &seenTokens{}
+	serve := func(seen *seenTokens) *httptest.Server {
+		s := httptest.NewUnstartedServer(counting(seen))
+		t.Cleanup(s.Close)
+		return s
+	}
+	ownBus, otherBus := serve(own), serve(other)
+	ownBus.Listener.Close()
+	ownBus.Listener = listener
+	ownBus.Start()
+	otherBus.Start()
+	// `agent-bus` in that shell is the real entry point.
+	cli := fmt.Sprintf("#!/bin/sh\na=\nfor x; do a=\"$a${a:+$(printf '\\037')}$x\"; done\nAB_SESSION_FILE_FIXTURE=1 AB_SESSION_FILE_ARGS=\"$a\" exec '%s' '-test.run=^TestSessionFileMainFixture$'\n", os.Args[0])
+	if err := os.WriteFile(filepath.Join(dir, "agent-bus"), []byte(cli), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	garbled := filepath.Join(dir, "garbled.json")
+	if err := os.WriteFile(garbled, []byte("no session"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := writeSession(t, map[string]string{"AGENT_BUS_ADDR": socket, "AGENT_BUS_TOKEN": "session-token"})
+	for _, c := range []struct{ why, file, args string }{
+		{"no file", filepath.Join(dir, "gone.json"), "status"},
+		{"not a session file", garbled, "status"},
+		{"another bus", session, "--addr=" + otherBus.URL + " status"},
+	} {
+		shell := func(command string) (string, error) {
+			cmd := exec.Command("/bin/sh", "-c", command)
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(kv, "AGENT_BUS_") && !strings.HasPrefix(kv, "PATH=") {
+					cmd.Env = append(cmd.Env, kv)
+				}
+			}
+			cmd.Env = append(cmd.Env, "PATH="+dir+":"+os.Getenv("PATH"), "AGENT_BUS_SESSION_FILE="+c.file, "AGENT_BUS_ADDR="+socket, "AGENT_BUS_TOKEN=session-token")
+			out, err := cmd.CombinedOutput()
+			return string(out), err
+		}
+		out, err := shell("agent-bus " + c.args)
+		if err == nil {
+			t.Errorf("%s: not refused:\n%s", c.why, out)
+			continue
+		}
+		noneSent(t, map[string]*seenTokens{"the session's bus": own, "the other bus": other})
+		printed := regexp.MustCompile(`env -u [^…]*…`).FindAllString(out, -1)
+		if len(printed) != 2 {
+			t.Errorf("%s: want two commands in the refusal, got %q:\n%s", c.why, printed, out)
+			continue
+		}
+		fill := strings.NewReplacer("<its token>", "other-token", "<bus>", otherBus.URL, "…", "status")
+		for i, want := range []struct {
+			at, not *seenTokens
+			token   string
+		}{{own, other, ""}, {other, own, "other-token"}} {
+			command := fill.Replace(printed[i])
+			if out, err := shell(command); err != nil {
+				t.Errorf("%s: %s: %v\n%s", c.why, command, err, out)
+			}
+			if got := want.at.take(); len(got) == 0 || slices.ContainsFunc(got, func(token string) bool { return token != want.token }) {
+				t.Errorf("%s: %s: its bus saw the tokens %q, want %q alone", c.why, command, got, want.token)
+			}
+			if got := want.not.take(); len(got) != 0 {
+				t.Errorf("%s: %s: it reached the wrong bus with %q", c.why, command, got)
+			}
+		}
+	}
+}
+
+// take gives the tokens seen since the last take.
+func (s *seenTokens) take() []string {
+	s.Lock()
+	defer s.Unlock()
+	seen := s.tokens
+	s.tokens = nil
+	return seen
+}
 
 func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone.json")
@@ -120,9 +213,6 @@ func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 	}
 	if !strings.Contains(out, "AGENT_BUS_SESSION_FILE") || !strings.Contains(out, missing) {
 		t.Fatalf("the refusal does not name the variable and the file:\n%s", out)
-	}
-	if !strings.Contains(out, actOutside) {
-		t.Fatalf("the refusal does not say %q:\n%s", actOutside, out)
 	}
 	seen.Lock()
 	defer seen.Unlock()
@@ -262,7 +352,13 @@ func TestHelpAnswersBeforeAnUnreadableSessionFile(t *testing.T) {
 func countingServer(t *testing.T) (*httptest.Server, *seenTokens) {
 	t.Helper()
 	seen := &seenTokens{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(counting(seen))
+	t.Cleanup(server.Close)
+	return server, seen
+}
+
+func counting(seen *seenTokens) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seen.Lock()
 		seen.tokens = append(seen.tokens, r.Header.Get("X-Agent-Bus-Token"))
 		seen.Unlock()
@@ -271,9 +367,7 @@ func countingServer(t *testing.T) (*httptest.Server, *seenTokens) {
 			return
 		}
 		w.Write([]byte(`{"you":"whoever"}`))
-	}))
-	t.Cleanup(server.Close)
-	return server, seen
+	})
 }
 
 // cliRun runs the real CLI entry with args and env alone: none of this
@@ -353,7 +447,7 @@ func TestACallNamingAnotherBusThanTheSessionsIsRefused(t *testing.T) {
 			t.Errorf("%s: not refused:\n%s", c.why, out)
 			continue
 		}
-		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent", actOutside) {
+		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent", "env -u AGENT_BUS_SESSION_FILE") {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: the refusal does not say %q:\n%s", c.why, want, out)
 			}
