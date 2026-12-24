@@ -4,7 +4,7 @@ import { SendUncertain, type Config } from "../shared/router.ts";
 import { changed, FakeTalk, ocs } from "./fake-talk.ts";
 import { tell } from "./events.ts";
 import type { TalkMessage } from "./message.ts";
-import { pageEntry, Receiver, storedAtMost, undoneAtMost, windowS, type Room, type Timing } from "./receive.ts";
+import { pageEntry, Receiver, storedAtMost, windowS, type Room, type Timing } from "./receive.ts";
 import { TalkRouter } from "./routing.ts";
 import { mePath, Talk, whyNot, type Login, type LoginTiming } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
@@ -767,8 +767,8 @@ test("a server that leaves out the second row of a reaction taken back hides no 
   expect(await read("two")).toEqual([`[reaction] #team1234 ann added 🎉 to message ${post}`, "two"]);
   off("ann", "🎉");
   expect(await read("three")).toEqual([back("ann"), "three"]);
-  // Of too many at once the oldest are forgotten, so only their second rows are told.
-  const people = Array.from({ length: undoneAtMost + 3 }, (_, i) => `p${i}`);
+  // A hundred are remembered. Of more at once the oldest are forgotten, so only their second rows are told.
+  const people = Array.from({ length: 103 }, (_, i) => `p${i}`);
   for (const who of people) on(who, "👍");
   for (const who of people) off(who, "👍");
   expect(await read("four")).toEqual([back("p0"), back("p1"), back("p2"), "four"]);
