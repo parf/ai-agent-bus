@@ -23,6 +23,10 @@ function readLimit(signal?: AbortSignal): AbortSignal {
   return signal ? AbortSignal.any([signal, limit]) : limit;
 }
 
+// The request that carries a question ends by itself only after the Web Face has given up on it (idleTimeout, 150 s),
+// so that a question the runner took is on its list by then. Without an end its subscription would go on for hours.
+const SEND_LIMIT_MS = 180_000;
+
 // Availability messages end in the one setup guide. Other runner text stays
 // text, even if it looks like markup or contains a URL.
 function setStatus(target: HTMLElement, message: string) {
@@ -679,7 +683,7 @@ export function initAskAI() {
       const reply = await request({
         action: "prompt", job_id: id, prompt, page, name,
         selection: snippet?.text ?? "", anchor: snippet?.anchor ?? "",
-      });
+      }, AbortSignal.timeout(SEND_LIMIT_MS));
       if (signingOut) return;
       if (reply.job) {
         // Their own question always comes into view.

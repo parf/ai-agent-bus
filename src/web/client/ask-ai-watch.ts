@@ -47,11 +47,13 @@ export class AskAIWatch {
   #sent = new Map<string, number>();
   #looking = 0;
   #lookups = 0;
+  #lookedUp = false;
   #lookAt = 0;
   // The question's updates: whether a word without its job is news, how many failed in a row, and since when none has
   // named the job.
   #listed = false;
   #first = true;
+  #following = false;
   #unfollowed = 0;
   #quiet = 0;
 
@@ -59,7 +61,7 @@ export class AskAIWatch {
   acted(now: number): boolean {
     const stopped = this.#stopped;
     // After an absence a question is looked up at once, not after the last failure's wait.
-    if (!this.#attended(now)) this.#lookups = this.#lookAt = 0;
+    if (!this.#attended(now)) this.#lookAnew();
     this.#acted = now;
     this.#stopped = this.#cameBack = false;
     if (stopped) this.#shown = undefined;
@@ -70,8 +72,9 @@ export class AskAIWatch {
   opened(now: number): void {
     this.acted(now);
     this.#knows = "nothing";
-    this.#failures = this.#lookups = this.#lookAt = this.#unfollowed = 0;
-    this.#answers = false;
+    this.#failures = this.#unfollowed = 0;
+    this.#lookAnew();
+    this.#answers = this.#following = false;
     this.redraw();
   }
 
@@ -104,7 +107,7 @@ export class AskAIWatch {
     }
     const answers = !unreachable && !reply.away && reply.message !== "Sign in to use Ask AI.";
     // After an outage the lookups start anew.
-    if (answers && !this.#answers) this.#lookups = 0;
+    if (answers && !this.#answers) this.#lookAnew();
     this.#answers = answers;
     // The same trouble opens settings once, also when the page was away in between.
     const alert = !unreachable && key !== this.#alerted;
@@ -126,9 +129,9 @@ export class AskAIWatch {
   /** The person's tab shows again: 0 to ask now, a short wait when that was only just done, or nothing to change. */
   back(now: number): number | undefined {
     // Lookups that ran out at the empty desk get one more, by the same once per return as the status.
-    if (this.#knows === "ended" && this.#lookups && !this.#cameBack && !this.#attended(now)) {
+    if (this.#knows === "ended" && this.#lookedUp && !this.#cameBack && !this.#attended(now)) {
       this.#cameBack = true;
-      this.#lookups = this.#lookAt = 0;
+      this.#lookAnew();
     }
     if (this.#knows !== "no page" && this.#knows !== "runner away") return undefined;
     if (this.#knows === "runner away" && (this.#stopped || !this.#attended(now))) {
@@ -158,12 +161,16 @@ export class AskAIWatch {
     if (!waiting.length) this.#doubt = false;
     if (!this.#doubt || !this.#answers || this.#looking) return undefined;
     const due = Math.max(now, this.#lookAt, ...waiting.map(row => Math.max(row.time, this.#sent.get(row.id) ?? 0) + ASK_AI_ARRIVAL_MS));
-    // A read that keeps failing is a request like any other: not for hours at an empty desk. Beside a live session's
-    // status checks it renews nothing more.
-    return due === Infinity || this.#lookups && this.#knows !== "ready" && !this.#attended(due) ? undefined : due - now;
+    // One lookup after an outage or a return, but no more at an empty desk, whatever it finds: it is a request like any
+    // other. Beside a live session's status checks it renews nothing more.
+    return due === Infinity || this.#lookedUp && this.#knows !== "ready" && !this.#attended(due) ? undefined : due - now;
   }
 
-  looking(): void { this.#looking++; }
+  /** The lookup takes the place of the subscription. */
+  looking(): void {
+    this.#looking++;
+    this.#following = false;
+  }
 
   /** done: every question is found or lost; early: one may still arrive; failed: no list came; cut off: another took over. */
   looked(result: "done" | "early" | "failed" | "cut off", now: number): void {
@@ -171,12 +178,14 @@ export class AskAIWatch {
     if (result === "cut off") return;
     this.#listed = result === "done";
     this.#doubt = result !== "done";
+    this.#lookedUp ||= result !== "early";
     this.#lookups = result === "failed" ? this.#lookups + 1 : 0;
     this.#lookAt = result === "failed" ? now + askAIPollWait(this.#lookups, false) : 0;
   }
 
   /** The panel subscribes to a question's updates. */
   follows(now: number): void {
+    this.#following = true;
     this.#first = !this.#listed;
     this.#listed = false;
     this.#quiet = now;
@@ -188,22 +197,28 @@ export class AskAIWatch {
   updated(job: boolean, now: number): void {
     if (job) this.#quiet = now;
     // A runner that was replaced between two updates may have lost the job, so a long silence is looked into.
-    const silent = now - this.#quiet > ASK_AI_UNATTENDED_MS && (this.#knows === "ready" || this.#attended(now));
+    const silent = now - this.#quiet > ASK_AI_UNATTENDED_MS;
     if (silent) this.#quiet = now;
     if (!job && (this.#first || silent)) this.#doubt = true;
     this.#first = false;
   }
 
-  /** The runner has every waiting question. */
-  known(): void { this.#doubt = false; }
+  /** The runner has every waiting question. With no subscription open the lookup stays due: it opens the next one. */
+  known(): void { if (this.#following) this.#doubt = false; }
 
   /** The updates ended with the question still open: it is looked up, and followed again when the runner has it.
    *  failed: the runner or the page said no, or nothing at all. */
   unfollowed(failed: boolean, now: number, chance?: () => number): void {
+    this.#following = false;
     this.#unfollowed = failed ? this.#unfollowed + 1 : 0;
     const n = Math.max(this.#unfollowed, 1) - 1;
     this.#doubt = true;
     this.#lookAt = now + (FOLLOW_AGAIN_MS[n] ?? askAIPollWait(n + 1 - FOLLOW_AGAIN_MS.length, false, chance));
+  }
+
+  #lookAnew(): void {
+    this.#lookups = this.#lookAt = 0;
+    this.#lookedUp = false;
   }
 
   #attended(at: number): boolean { return at <= this.#acted + ASK_AI_UNATTENDED_MS; }

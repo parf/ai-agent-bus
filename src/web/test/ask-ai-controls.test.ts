@@ -284,9 +284,12 @@ test("whatever ends a question's updates, the question is looked up, later after
   const after = (failed: boolean) => { watch.unfollowed(failed, MIN, half); return watch.lookUpIn([row], MIN); };
   expect([1, 2, 3, 4, 5, 6, 7, 8].map(() => after(true))).toEqual([750, 1_500, 3_000, 5_000, 10_000, 20_000, 30_000, 30_000]);
   expect([after(false), after(true)]).toEqual([750, 750]);
-  // The runner has the question after all.
+  // The runner has the question, but nobody follows it: the lookup stays due, and opens the next subscription.
   watch.known();
-  expect(watch.lookUpIn([row], MIN)).toBeUndefined();
+  expect(watch.lookUpIn([row], MIN)).toBe(750);
+  watch.looking();
+  watch.looked("done", MIN);
+  watch.follows(MIN);
   // A subscription starts with the job of a question that the runner knows; later silence is the AI at work.
   watch.follows(MIN);
   watch.updated(false, MIN);
@@ -333,16 +336,46 @@ test("lookups that ran out at an empty desk go on with the person's next action,
   expect(fail(60 * MIN)).toBeUndefined();
   watch.acted(60 * MIN);
   expect(watch.lookUpIn([row], 60 * MIN)).toBe(0);
+  expect(fail(60 * MIN)).toBeLessThanOrEqual(6_000); // and the waits start anew
+  // The same answer again is no end of an outage.
+  fail(75 * MIN);
+  watch.heard(ENDED, true);
+  expect(watch.lookUpIn([row], 75 * MIN)).toBeUndefined();
+  watch.acted(75 * MIN);
   // An outage of ten minutes that ends without a session: failures from before it do not count.
   watch.heard(GONE, true);
   watch.heard(READY, true);
-  fail(61 * MIN);
+  fail(76 * MIN);
   watch.heard(GONE, true);
   watch.heard(ENDED, true);
-  expect(watch.lookUpIn([row], 80 * MIN)).toBe(0);
+  expect(watch.lookUpIn([row], 90 * MIN)).toBe(0);
   // Beside a live session's own checks a lookup renews nothing more, so it goes on by itself.
   watch.heard(READY, true);
   expect(fail(200 * MIN)).toBeGreaterThan(0);
+});
+
+test("a question the runner has is still looked up when its subscription was cut off, and once more when it may be on its way", () => {
+  const row = { id: "q", time: 0 };
+  const cuts: ((watch: AskAIWatch) => void)[] = [
+    watch => { watch.looking(); watch.looked("failed", MIN); },
+    watch => { watch.opened(MIN); watch.heard(ENDED, true); },
+  ];
+  for (const cut of cuts) {
+    const watch = new AskAIWatch();
+    watch.opened(0);
+    watch.heard(ENDED, true);
+    watch.follows(MIN);
+    cut(watch);
+    watch.known();
+    expect(watch.lookUpIn([row], 2 * MIN)).toBe(0);
+  }
+  // Its request ended long after the person had gone.
+  const late = new AskAIWatch();
+  late.opened(0);
+  late.heard(ENDED, true);
+  late.looking();
+  late.looked("early", 20 * MIN);
+  expect(late.lookUpIn([row], 20 * MIN)).toBe(0);
 });
 
 test("a stopped panel says so again under a new trouble, a start in between keeps the waits, and nobody answers while the runner is away", () => {
@@ -364,67 +397,94 @@ test("a stopped panel says so again under a new trouble, a start in between keep
 test("no trouble leaves an open question without anybody asking about it", () => {
   const real = Math.random;
   Math.random = () => 0.5;
-  type World = "ready" | "page" | "away" | "ended" | "starting" | "jobs fail" | "job gone from the stream";
-  const worlds: World[] = ["ready", "page", "away", "ended", "starting", "jobs fail", "job gone from the stream"];
+  type World = "ready" | "page" | "away" | "ended" | "starting" | "jobs fail" | "job gone from the stream"
+    | "updates fail" | "ended, updates fail" | "ended, updates cut";
+  const worlds: World[] = ["ready", "page", "away", "ended", "starting", "jobs fail", "job gone from the stream", "updates fail", "ended, updates fail", "ended, updates cut"];
   const steps = worlds.flatMap(world => [1, 11].map(minutes => ({ world, minutes })));
-  const status = { ready: READY, page: GONE, away: AWAY, ended: ENDED, starting: { state: "starting", message: "Starting." }, "jobs fail": READY, "job gone from the stream": READY };
+  const status = { ready: READY, page: GONE, away: AWAY, ended: ENDED, starting: { state: "starting", message: "Starting." }, "jobs fail": READY, "job gone from the stream": READY, "updates fail": READY, "ended, updates fail": ENDED, "ended, updates cut": ENDED };
   const wrong: string[] = [];
   let runs = 0, events = 0;
-  const run = (past: typeof steps, hidden: boolean) => {
+  // The request that carried the question: when the runner got it, and when the reply came, if at all; and whether the
+  // first subscription broke off before either. Its end without a reply is the panel's three minutes.
+  type Sent = { taken: number; replied: number; breaks: boolean };
+  const run = (past: typeof steps, hidden: boolean, sent?: Sent) => {
     runs++;
     const watch = new AskAIWatch(), row = { id: "q", time: 0 };
     let now = 0, statusAt: number | undefined = 0, lineAt: number | undefined, first = true, seen = false, late = 0, bad = "";
     const total = past.reduce((sum, step) => sum + step.minutes, 0) * MIN;
     const at = (time: number): World => { let end = 0; for (const step of past) if (time < (end += step.minutes * MIN)) return step.world; return "ready"; };
     const answered = () => now >= total + MIN;
+    let replyAt: number | undefined, breaksAt: number | undefined;
+    const taken = () => now >= (sent?.taken ?? 0);
     const follow = () => { watch.follows(now); first = true; lineAt = now; };
     const until = (end: number) => {
       while (!seen) {
         const look = watch.lookUpIn([row], now), lookAt = look === undefined ? undefined : now + look;
-        const due = Math.min(statusAt ?? Infinity, lineAt ?? Infinity, lookAt ?? Infinity);
+        const due = Math.min(statusAt ?? Infinity, lineAt ?? Infinity, lookAt ?? Infinity, replyAt ?? Infinity, breaksAt ?? Infinity);
         if (due > end) break;
         now = due;
         if (++events > 20_000_000) throw new Error(`asks without a pause: ${JSON.stringify(past)}`);
         const world = at(now);
-        const idle = now > 10 * MIN && past.every(step => step.world === "away" || step.world === "ended");
-        if (idle && now < total) late++;
-        if (statusAt === due) {
+        const idle = now > 10 * MIN && past.every(step => step.world === "away" || step.world.startsWith("ended"));
+        // The lines of a subscription that is open all along are no new requests.
+        if (idle && now < total && lineAt !== due) late++;
+        if (replyAt === due) {
+          replyAt = undefined;
+          const accepted = sent!.replied < Infinity;
+          if (accepted) watch.known();
+          watch.sent("q", now, !accepted);
+        } else if (breaksAt === due) {
+          lineAt = breaksAt = undefined;
+          watch.unfollowed(true, now);
+        } else if (statusAt === due && replyAt !== undefined) statusAt = now + 5_000; // one request at a time
+        else if (statusAt === due) {
           watch.asks(now);
           watch.heard(status[world], true);
           const { wait } = world === "starting" ? { wait: 750 } : watch.next(now, hidden);
           statusAt = wait === undefined ? undefined : now + wait;
         } else if (lineAt === due) {
-          if (world === "page" || world === "away" || world === "jobs fail") { lineAt = undefined; watch.unfollowed(true, now); }
-          else if (world === "job gone from the stream") { watch.updated(false, now); first = false; lineAt = now + 8_000; }
+          if (world === "page" || world === "away" || world.endsWith(" fail")) { lineAt = undefined; watch.unfollowed(true, now); }
+          else if (world === "job gone from the stream" || !taken()) { watch.updated(false, now); first = false; lineAt = now + 8_000; }
           else if (answered()) seen = true;
+          else if (world === "ended, updates cut") { watch.updated(true, now); watch.known(); lineAt = undefined; watch.unfollowed(false, now); }
           else { watch.updated(first, now); if (first) watch.known(); first = false; lineAt = now + 8_000; }
         } else {
           lineAt = undefined;
           watch.looking();
           if (world === "page" || world === "away" || world === "jobs fail") watch.looked("failed", now);
-          else { watch.looked("done", now); if (answered()) seen = true; else follow(); }
+          else if (!taken()) {
+            if (watch.arriving(row, now)) watch.looked("early", now);
+            else { watch.looked("done", now); seen = true; if (sent!.taken < Infinity) bad = "lost on its way"; }
+          } else { watch.looked("done", now); if (answered()) seen = true; else follow(); }
         }
       }
       now = Math.max(now, end);
     };
     watch.opened(0);
     follow();
+    if (sent) {
+      watch.sending("q");
+      replyAt = Math.min(sent.replied, 3 * MIN);
+      if (sent.breaks) breaksAt = 500;
+    }
     until(total + 15 * MIN);
     // Only a session's end, or a runner away from an empty desk, may need the person.
-    const mayStop = past.some(step => step.world === "ended" || step.world === "away");
+    const mayStop = past.some(step => step.world.startsWith("ended") || step.world === "away");
     if (!seen && !mayStop) bad = "stuck by itself";
     if (!seen) {
       if (watch.acted(now)) statusAt = now;
       until(now + 2 * MIN);
       if (!seen) bad = "stuck after a click";
     }
-    // Two of the lines are those of a stream that was open all along.
-    if (late > 2 && past.every(step => step.world === "away")) bad = `asks ${late} times at an empty desk`;
-    if (bad) wrong.push(`${bad}: ${JSON.stringify(past.map(step => `${step.world} ${step.minutes}`))} hidden ${hidden}`);
+    if (late > 2 && !bad) bad = `asks ${late} times at an empty desk`;
+    if (bad) wrong.push(`${bad}: ${JSON.stringify(past.map(step => `${step.world} ${step.minutes}`))} hidden ${hidden} ${JSON.stringify(sent)}`);
   };
+  const requests: Sent[] = [{ taken: 1_000, replied: 1_000 }, { taken: 30_000, replied: 30_000 }, { taken: 1_000, replied: Infinity }, { taken: Infinity, replied: Infinity }]
+    .flatMap(sent => [false, true].map(breaks => ({ ...sent, breaks })));
   try {
+    for (const hidden of [false, true]) for (const a of steps) for (const b of steps) for (const sent of requests) run([a, b], hidden, sent);
     for (const hidden of [false, true]) for (const a of steps) for (const b of steps) for (const c of steps) run([a, b, c], hidden);
   } finally { Math.random = real; }
-  expect(runs).toBe(2 * 14 ** 3);
+  expect(runs).toBe(2 * 20 ** 3 + 2 * 20 ** 2 * 8);
   expect(wrong.length + " " + wrong.slice(0, 4).join("\n")).toBe("0 ");
 });

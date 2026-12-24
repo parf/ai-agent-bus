@@ -1287,7 +1287,7 @@ test("a check that fails leaves a running question alone: its answer still comes
       await Bun.sleep(5);
       page.submit("Long?");
       await Bun.sleep(5);
-      expect(deadlines).toEqual([undefined]);
+      expect(deadlines).toEqual([expect.any(AbortSignal)]);
       send("accepted", 1);
       statusDown = true;
       await Bun.sleep(40);
@@ -1526,4 +1526,57 @@ test("a question in doubt does not wait for its updates to say so", async () => 
       });
     } finally { Date.now = now; }
   }
+});
+
+test("a question accepted after its first updates broke off is followed, and its answer comes", async () => {
+  const now = Date.now, storage = new Map<string, string>(), reply = Promise.withResolvers<Response>();
+  let later = 0, follows = 0;
+  Date.now = () => now() + later;
+  try {
+    await quickPolls(async () => {
+      await panel(storage, async page => {
+        page.open();
+        await Bun.sleep(5);
+        meet(action => action !== "watch-job" ? undefined : ++follows === 1 ? lines({ state: "failed", message: "The runner did not answer.", away: true })
+          : lines({ state: "job", job: jobOf(storage, "answer", "Here it is.") }));
+        page.submit("Long?");
+        await until(() => page.jobsLine() === "The runner did not answer.");
+        reply.resolve(Response.json({ state: "job", job: jobOf(storage, "accepted") }));
+        await Bun.sleep(10);
+        later = 60_000;
+        await until(() => page.text().includes("Here it is."));
+        expect(page.jobsLine()).toBe("");
+      }, undefined, () => reply.promise, "panel", undefined, action => action === "jobs" ? { state: "jobs", jobs: [jobOf(storage, "accepted")] } : undefined);
+    });
+  } finally { Date.now = now; }
+});
+
+test("a question's request that hangs ends after three minutes, and Start's check after 20 s without a reset", async () => {
+  await quickPolls(() => quickLimit(async limits => {
+    const now = Date.now;
+    let later = 0;
+    Date.now = () => now() + later;
+    try {
+      await panel(new Map(), async page => {
+        page.open();
+        await Bun.sleep(5);
+        meet(action => action === "prompt" ? "hang" : undefined);
+        limits.length = 0;
+        page.submit("Lost?");
+        await until(() => page.status().startsWith("This page cannot reach Agent Bus."));
+        expect(limits).toContain(180_000);
+        expect(page.text()).toContain("Working…");
+        later = 60_000;
+        await until(() => page.text().includes("This reply was lost."));
+      });
+    } finally { Date.now = now; }
+    await panel(new Map(), async page => {
+      page.open();
+      await until(() => page.startLabel() === "Start");
+      meet(action => action === "status" ? "hang" : undefined);
+      page.clickStart();
+      await until(() => page.status().startsWith("This page cannot reach Agent Bus."));
+      expect(page.calls).not.toContain("reset");
+    }, undefined, undefined, "panel", NONE);
+  }));
 });
