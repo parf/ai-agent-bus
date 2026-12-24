@@ -593,7 +593,7 @@ if (args[0] === "app-server") {
   writeFileSync(dir + "/app-server.json", JSON.stringify({ askAI: config.filter(c => c.startsWith("mcp_servers.ask_ai=")),
     trust: config.filter(c => c.startsWith("projects=")),
     admin: config.some(c => c.includes("agent-bus-ask-ai-admin")) || !!process.env.AGENT_BUS_ADMIN_TOKEN,
-    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH }));
+    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH, bus: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^AGENT_BUS_(SESSION_FILE|ADDR|TOKEN|NAME)$/.test(k))) }));
   // As Codex does: turn and item events reach only a connection that started or resumed the thread, and a
   // thread the TUI started has no rollout to resume until its first turn begins.
   const thread = { id: "thread-from-codex", cwd: process.cwd(), turns: [] };
@@ -665,7 +665,7 @@ if (args[0] === "serve") {
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
   writeFileSync(dir + "/server.json", JSON.stringify({ askAI: config.mcp?.servers?.["ask-ai"] ?? null,
     admin: JSON.stringify(config).includes("agent-bus-ask-ai-admin") || !!process.env.AGENT_BUS_ADMIN_TOKEN,
-    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH }));
+    bridge: process.env.AGENT_BUS_ASK_AI_BRIDGE ?? null, path: process.env.PATH, bus: Object.fromEntries(Object.entries(process.env).filter(([k]) => /^AGENT_BUS_(SESSION_FILE|ADDR|TOKEN|NAME)$/.test(k))) }));
   const session = { id: "ses_fromopencode", title: null, directory: process.cwd(), location: { directory: process.cwd() } };
   const streams = new Set(), encoder = new TextEncoder();
   let seq = 0;
@@ -833,6 +833,8 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       // No admin MCP and no person token for a runtime whose session still takes bus delivery.
       expect(server.admin).toBe(false);
       expect(server.bridge).toBeNull();
+      // Nor a session's name for the commands that run there: they are the person's.
+      expect(server.bus).toEqual({});
       // The turn runs in the server: it finds the person's agent-bus CLI there, first on PATH.
       expect(server.path.split(":")[0]).toBe("/srv/ab/src");
       // J178, T-96: the session acts as the person. The launcher's one write registers the person's fixed
@@ -854,6 +856,8 @@ for (const [runtime, id] of [["codex", "thread-from-codex"], ["opencode", "ses_f
       expect(await plain.finish()).toBe(0);
       const ordinary = await plain.server();
       expect(runtime === "codex" ? ordinary.askAI : ordinary.askAI).toEqual(runtime === "codex" ? [] : null);
+      // Its shell has the session's name: the private file, and the bus that the file is for. No token.
+      expect(ordinary.bus).toEqual({ AGENT_BUS_SESSION_FILE: expect.stringMatching(/\/runs\/[^/]+\/bus-env\.json$/), AGENT_BUS_ADDR: bus.addr });
     } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
   }, 90_000);
 }
@@ -1117,8 +1121,8 @@ test("Codex's and OpenCode's admin MCP name the token's variable and never its v
   // The launcher puts the token only in the MCP holder's environment: Claude, or the Codex or OpenCode server, not their terminal client.
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
   expect(launcher.match(/adminEnv\b/g)?.length).toBe(4);
-  expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password,");
-  expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv };");
+  expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password,");
+  expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv };");
   expect(launcher).toContain('start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd)');
   expect(launcher).toContain('...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }');
   expect(launcher).toContain("...opencodeAdminServers(!!adminToken)");

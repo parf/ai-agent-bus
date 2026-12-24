@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, writeAskAISettings, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, shellIdentity, writeAskAISettings, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Agy, validateAgyBinding } from "../mcp/agy.ts";
@@ -519,7 +519,7 @@ ${COPYRIGHT}`);
       mcp: { servers },
     };
     // An Ask AI turn runs in the server, so it finds the person's agent-bus CLI there too.
-    const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
+    const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -642,7 +642,7 @@ ${COPYRIGHT}`);
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
-      const serverEnv = { ...cleanEnv, ...askAIPath, ...adminEnv };
+      const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv };
       const startCodex = (listen: string) => start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd);
       let socket: string | undefined;
       let owned: Awaited<ReturnType<typeof startRuntimeServer<Child>>> | undefined;

@@ -1,5 +1,6 @@
 import { guardedBuild, guardedPath, refusal } from "./bus-guard.ts";
 import { restartChecks } from "./restart-smoke.ts";
+import { sessionShells } from "./shell-smoke.ts";
 import { takeOvers } from "./takeover-smoke.ts";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -153,6 +154,7 @@ async function lostFaces(launcher: string, cwd: string, env: NodeJS.ProcessEnv):
   };
 }
 let faces: Promise<() => void> | undefined, takes: ReturnType<typeof takeOvers> | undefined;
+const shells: ReturnType<typeof sessionShells>[] = [];
 // Every launcher here runs with a proxy named for everything. The bus, the control endpoint and the runtimes' servers
 // are all on this machine, so nothing may arrive there, from a launcher, a face or a runtime.
 const strays: string[] = [];
@@ -182,6 +184,7 @@ try {
     const launcher = join(build, `ab-${runtime}`);
     if (runtime === "claude" && !process.env.TEST_RESTART_ONLY && !process.env.TEST_COLLISIONS_ONLY) faces = lostFaces(launcher, cwd, env);
     if (runtime === "claude" && !process.env.TEST_RESTART_ONLY) takes = takeOvers(launcher, cwd, env, dir, processes);
+    if (runtime !== "claude" && !process.env.TEST_RESTART_ONLY && !process.env.TEST_COLLISIONS_ONLY) shells.push(sessionShells(runtime, launcher, cwd, env, dir, processes));
     await restartChecks(launcher, cwd, env, check);
     if (process.env.TEST_RESTART_ONLY) continue;
     if (process.env.TEST_COLLISIONS_ONLY) {
@@ -484,6 +487,7 @@ try {
   }
   (await faces)?.();
   (await takes)?.(check);
+  for (const shell of shells) (await shell)(check);
   check("every call to this machine's own addresses goes straight there, from launchers, faces and runtimes", !strays.length);
   if (strays.length) console.log([...new Set(strays)].join("\n"));
 } finally {

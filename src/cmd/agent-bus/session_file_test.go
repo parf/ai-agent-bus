@@ -477,6 +477,7 @@ func TestACallNamingAnotherBusThanTheSessionsIsRefused(t *testing.T) {
 	other, toOther := countingServer(t)
 	onSocket := writeSession(t, map[string]string{"AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#claude/s@h"})
 	onServer := writeSession(t, map[string]string{"AGENT_BUS_ADDR": session.URL, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#claude/s@h"})
+	moved := writeSession(t, map[string]string{"AGENT_BUS_ADDR": "/run/x/bus.sock", "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#codex/s@h"})
 	busIs := `the session's bus is "` + session.URL + `"`
 	for _, c := range []struct {
 		why, file string
@@ -486,6 +487,9 @@ func TestACallNamingAnotherBusThanTheSessionsIsRefused(t *testing.T) {
 	}{
 		{"AGENT_BUS_ADDR names another bus", onServer, map[string]string{"AGENT_BUS_ADDR": other.URL, "AGENT_BUS_TOKEN": "other-token"}, []string{"status"},
 			[]string{busIs, `AGENT_BUS_ADDR is "` + other.URL + `"`}},
+		// The launcher moved the session to the shared socket after its server had started.
+		{"the server's shell kept the address from before a move", moved, map[string]string{"AGENT_BUS_ADDR": "/run/x/user-me.sock"}, []string{"status"},
+			[]string{`the session's bus is "/run/x/bus.sock"`, `AGENT_BUS_ADDR is "/run/x/user-me.sock"`}},
 		{"--addr names another bus", onServer, map[string]string{"AGENT_BUS_ADDR": session.URL}, []string{"--addr=" + other.URL, "status"},
 			[]string{busIs, `--addr is "` + other.URL + `"`}},
 		{"--addr names another bus for a token", onServer, map[string]string{"AGENT_BUS_ADDR": session.URL}, []string{"--addr", other.URL, "token", "someone@h"},

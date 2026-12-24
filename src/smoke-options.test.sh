@@ -106,7 +106,7 @@ echo 'explicit shards skip the release opt-in and still require the slow lock: g
 
 export AB_RELEASE=1
 probe no-lock-normal 2 --normal
-[[ $PROBE_OUTPUT == *"A Claude worker: run smoke from your session shell (do not unset AGENT_BUS_SESSION_FILE) after taking the lock under your own name. A Codex worker: normal and slow runs are the gate's."* ]] || { echo 'no-lock-normal: missing actionable session-shell guidance'; exit 1; }
+[[ $PROBE_OUTPUT == *"Whoever holds slow under their session's name runs smoke from that session's shell (do not unset AGENT_BUS_SESSION_FILE). Codex workers: normal and slow runs are the gate's."* ]] || { echo 'no-lock-normal: missing actionable session-shell guidance'; exit 1; }
 [[ $PROBE_OUTPUT == *'holder: none'* ]]
 probe no-lock-slow 2 --slow all
 SMOKE_PROBE_HOLDER=parf

@@ -334,22 +334,37 @@ The internal control listener binds loopback and requires a random credential.
 
 ### The session's shell after a rename
 
-Whose name `agent-bus` has in the session's shell depends on the runtime:
+In a session's shell `agent-bus` has the same name as the session's bus tools: its current name, also after a rename. With Codex and OpenCode, a second conversation or a fork in the same start shares that name.
 
-- `ab-claude` and `ab-agy`: the session's current name.
-- `ab-codex` and `ab-opencode`: your User. The shell gets no bus settings from the launcher, so `agent-bus` there connects as in any other shell of your account. Only the session's bus tools use its name.
-
-For `ab-claude` and `ab-agy`:
-
-- The runtime carries `AGENT_BUS_SESSION_FILE`, the private file the launcher rewrites on a rename.
+- The runtime carries `AGENT_BUS_SESSION_FILE`, the private file the launcher rewrites on a rename. For `ab-codex` and `ab-opencode` their server carries it, with the bus address and no token.
 - When it is set, the CLI takes its token, name, address and TLS pin from that file, never from the environment the runtime started with.
 - A file that cannot be read refuses the call and names the file; the CLI never falls back to the environment's identity.
-- A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone.
+- A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone. A CLI older than the launcher refuses in the same way, in older words.
 - After another session has taken the name over (`--take-over`), `agent-bus` in the old session's shell refuses every call and names the session file. A command that was already running then goes on under the name, such as `agent-bus consume --follow`: stop it yourself.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
 - For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `agent-bus`.
 - For a one-off call on another bus: `env -u AGENT_BUS_SESSION_FILE AGENT_BUS_TOKEN=<its token> agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.
+- A refusal for lack of rights says which name the call was made in.
+- An [Ask AI](user/ask-ai.md#what-it-can-do-and-what-that-means) session in Codex or OpenCode acts as you, and so does its shell.
+- A launcher started in a Codex or OpenCode session's shell is yours: it gets a session of its own. That works on your account's own socket; on any other address it asks for a token.
 - A script run by `agent-bus run` never receives the variable, and receives a token only as its agent's own, with [`--pass-token`](06-dedicated-runner.md#calls-the-script-makes).
+
+What succeeds there, but differs from a shell of your own:
+
+| Command | In the session's shell |
+|---|---|
+| `register` | The new record belongs to you, not to the session, and the session cannot manage or remove it |
+| `token` without a name | Prints the session's token |
+| `send`, `call` | The session is the sender, and answers come to it |
+| `lock`, `try-lock` | The session holds the lock |
+| `ls`, `schedule list`, `status` | Shows what the session may see |
+
+`consume` is refused while the session's bus tools read its inbox. `run` with a new name is refused, after it has registered the name: the record is yours, and stays until you remove it.
+
+With Codex and OpenCode, two settings of yours matter:
+
+- Codex's `shell_environment_policy` can keep the variables from the shell. With `inherit = "core"`, `agent-bus` there acts as you. A policy that drops the address alone makes every call refuse.
+- OpenCode's server passes them to everything it starts. An MCP server of your own that calls `agent-bus` acts as the session.
 
 ## Running the launchers
 

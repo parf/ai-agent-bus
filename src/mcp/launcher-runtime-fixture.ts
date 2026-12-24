@@ -34,6 +34,18 @@ const savedTitle = () => process.env.TEST_TITLE_FILE && existsSync(process.env.T
 const saveTitle = (title: string) => { if (process.env.TEST_TITLE_FILE) writeFileSync(process.env.TEST_TITLE_FILE, title); };
 if (process.env.TEST_FAIL_START && (args[0] === "app-server" || args[0] === "serve")) { console.error("fixture server refuses to start: TEST_FAIL_START"); process.exit(7); }
 
+// The session's shell: Codex and OpenCode run commands in their server, with the server's environment. A test's
+// commands stand one to a line; all that are there run at the same time.
+if (process.env.TEST_SHELL && ["app-server", "serve"].includes(args[0]!)) void (async () => {
+  for (let n = 0; ; await Bun.sleep(25)) {
+    const lines = existsSync(file + ".shell") ? readFileSync(file + ".shell", "utf8").split("\n").slice(0, -1) : [];
+    for (; n < lines.length; n++) {
+      const at = n, proc = Bun.spawn(["sh", "-c", JSON.parse(lines[n]!)[0]], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      void Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]).then(said => event("shell", { n: at, said: said.join("") }));
+    }
+  }
+})();
+
 // opencode: the server the launcher owns, and the TUI attaches to it. The
 // fixture speaks v2: responses are wrapped as {data}, the API is under /api,
 // and prompt bodies carry text.
