@@ -13,7 +13,9 @@ export type SendResult = { message_id: string; readers?: number };
 export interface CallOptions extends Omit<SendOptions,'tag'|'wait'> { timeout: number; onAck?: (message: Message) => void }
 /** `asks: 'only'` takes only messages that carry an ask and leaves the rest queued; it may wait beside the unfiltered reader of the same inbox. */
 export interface ConsumeOptions extends Operation { inbox?: string; topic?: string; tag?: string; wait?: string | number; share?: boolean; asks?: 'only' }
-export interface ServeOptions { inbox?: string; topic?: string; share?: boolean; workers?: number; signal?: AbortSignal; drainTimeout?: number; matchesReply?: (message: Message) => boolean | Promise<boolean>; onReply?: (message: Message) => void | Promise<void>; onError?: (id: string, errorType: string) => void }
+export interface ServeOptions { inbox?: string; topic?: string; share?: boolean; workers?: number; signal?: AbortSignal; drainTimeout?: number; matchesReply?: (message: Message) => boolean | Promise<boolean>; onReply?: (message: Message) => void | Promise<void>; 
+  /** Told instead of the console: a handler that failed, or one of serve's own responses that did not get through, which `response` describes. */
+  onError?: (id: string, errorType: string, response?: string) => void }
 export type CallOutcome = { kind: 'answer'; message: Message } | { kind: 'done' } | { kind: 'timeout'; acked: boolean };
 const units: {[unit:string]:number} = {h:3_600_000,m:60_000,s:1000,ms:1,us:1e-3,'µs':1e-3,ns:1e-6};
 /** A request the daemon holds open (consume, lock) gets its wait, up to 60 s, on top of the budget; as Go, an unreadable wait adds nothing. */
@@ -272,8 +274,20 @@ export class Bus {
     return Date.now() >= at;
   }
   private async handle(server:Serving,message:Message): Promise<void> {
-    try { if (this.expired(message)) return; await this.ack(message); if (this.expired(message)) return; const answer = await server.handler(message); if (!bindings.get(message)!.terminal && !this.closed) { if (answer === null) await this.done(message); else await this.reply(message,answer); } }
+    try { if (this.expired(message)) return; await this.told(server,'ack',message,() => this.ack(message)); const answer = await server.handler(message); if (!bindings.get(message)!.terminal && !this.closed) { if (answer === null) await this.told(server,'done',message,() => this.done(message)); else await this.told(server,'answer',message,() => this.reply(message,answer)); } }
     catch (error) { const type = error instanceof Error ? error.name : 'Error'; if (server.options.onError) { try { server.options.onError(message.message_id,type); } catch {} } else console.error(`agent-bus handler failed for message ${message.message_id} (${type})`); }
+  }
+  /** Sends one of serve's own responses. The message is already taken, so one that fails is told and never thrown. */
+  private async told(server:Serving,what:string,message:Message,send:() => Promise<string>): Promise<void> {
+    try { await send(); }
+    catch (error) {
+      const type = error instanceof Error ? error.name : 'Error';
+      // Names and the type only: a message may carry the request or a private value.
+      const why = error instanceof BusError && error.status === 403 && error.kind === 'acl'
+        ? `refused; to allow it, add ${this.name} to the Allow of ${message.reply_to?.name ?? message.from}` : type;
+      const response = `could not send the ${what}: ${why}`;
+      if (server.options.onError) { try { server.options.onError(message.message_id,type,response); } catch {} } else console.error(`agent-bus ${response} (message ${message.message_id})`);
+    }
   }
   async serve(handler:Serving['handler'],options:ServeOptions = {}): Promise<void> {
     this.check(); const workers = options.workers ?? 1; const drain = options.drainTimeout ?? 30_000;

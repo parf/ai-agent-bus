@@ -143,6 +143,37 @@ test('empty answer differs from done, manual answer stays single, exceptions pro
  // The budget is only the window in which no answer may come: what is proved is the ack and the error, so it is wide enough for a loaded host (J114).
  let acks=0;const result=await caller.call('#worker@fixture','fail',{timeout:1000,onAck:()=>{acks++;}});expect(result).toEqual({kind:'timeout',acked:true});expect(acks).toBe(1);expect(errors).toBe(1);await expect(caller.consume({wait:0})).resolves.toBeNull();
 });
+// The answer goes to the sender, or to the reply-to when there is one: that agent's Allow counts.
+for (const [what,returned,redirected] of [['answer','text',false],['done',null,false],['answer','text',true]] as const) test(`a refused ack and ${what} are told and the handler runs once${redirected?', with a reply-to':''}`,async()=>{
+ const owner=bus('owner@fixture'),outsider=bus('#outsider@fixture'),caller=bus('#caller@fixture'),worker=bus('#worker@fixture');
+ await owner.request('POST','/manage',{name:'#outsider@fixture',allow:['#caller@fixture']});
+ const handled:string[]=[],told:unknown[]=[];
+ const quiet=await (redirected?caller.send('#worker@fixture','quiet',{reply_to:{name:'#outsider@fixture'}}):outsider.send('#worker@fixture','quiet'));
+ await serve(worker,msg=>{handled.push(msg.body);return returned;},{onError:(...args)=>told.push(args)});
+ const next=await caller.call('#worker@fixture','next',{timeout:2000});
+ expect(next.kind).toBe(what);expect(handled).toEqual(['quiet','next']);
+ expect(told).toEqual(['ack',what].map(w=>[quiet,'BusError',`could not send the ${w}: refused; to allow it, add #worker@fixture to the Allow of #outsider@fixture`]));
+});
+test('an ack that breaks is told by its type and the handler runs once',async()=>{
+ const caller=bus('#caller@fixture'),worker=bus('#worker@fixture'),handled:string[]=[],lines:unknown[][]=[],said=console.error;let broken:Error;
+ worker.ack=async()=>{throw broken;};console.error=(...args)=>{lines.push(args);};
+ try{
+  await serve(worker,msg=>{handled.push(msg.body);return 'ok';});
+  for(broken of [new UncertainOutcome('private words'),new BusError(503,'private words','unavailable'),new BusError(403,'private words','other')]){
+   handled.length=lines.length=0;
+   const outcome=await caller.call('#worker@fixture','work',{timeout:2000});
+   expect(outcome.kind).toBe('answer');expect(handled).toEqual(['work']);
+   expect(lines).toEqual([[expect.stringMatching(new RegExp(`^agent-bus could not send the ack: ${broken.name} \\(message [0-9a-f]+\\)$`))]]);
+  }
+ }finally{console.error=said;}
+});
+test('a deadline that passes during the ack does not stop the handler',async()=>{
+ const caller=bus('#caller@fixture'),worker=bus('#worker@fixture'),ran=barrier(),ack=worker.ack.bind(worker);
+ worker.ack=async message=>{await sleep(Math.max(0,Date.parse(message.deadline as string)-Date.now())+20);return ack(message);};
+ await caller.send('#worker@fixture','late ack',{wait:'400ms'});
+ await serve(worker,()=>{ran.resolve();return null;});
+ await bounded(ran.promise,'the handler');
+});
 test('no prefetch at capacity; stopping drains the taken message and pending handler call',async()=>{
  const caller=bus('#caller@fixture'),worker=bus('#worker@fixture'),helper=bus('#helper@fixture');let entered!:()=>void,release!:()=>void;const began=new Promise<void>(r=>entered=r),gate=new Promise<void>(r=>release=r);let count=0;
  await serve(helper,async()=>{await gate;return 'nested';});const running=await serve(worker,async msg=>{count++;entered();const result=await worker.call('#helper@fixture',msg.body,{timeout:700});return result.kind==='answer'?result.message.body:null;},{workers:1});
