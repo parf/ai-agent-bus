@@ -171,7 +171,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
   elif ((docs_only)); then
     check="docs check"
     echo "== docs only: the docs commands of go_checks" >>"$log"
-    # The gate's own bus variables stay out, as smoke.sh keeps them out of its checks.
+    # None of the gate's own bus variables reaches a check.
     (cd "$WT" && unset "${!AGENT_BUS_@}" && python3 -B src/smoke-fast.py go_checks --docs) >>"$log" 2>&1; rc=$?
     local secs=$((SECONDS - t0))
     ((rc == 0)) || receipt red "docs-only check rc=$rc (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"

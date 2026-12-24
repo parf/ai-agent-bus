@@ -199,6 +199,6 @@ def run(check, docs=False):
 if __name__ == '__main__':
     for number in STOPS:
         signal.signal(number, stop)
-    if sys.argv[2:] not in ([], ['--docs']):
+    if len(sys.argv) < 2 or sys.argv[1].startswith('-') or sys.argv[2:] not in ([], ['--docs']):
         sys.exit('usage: smoke-fast.py <shard> [--docs]')
     sys.exit(run(sys.argv[1], docs=bool(sys.argv[2:])))

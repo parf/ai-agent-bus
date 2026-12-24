@@ -138,6 +138,12 @@ printf 'test result: ok. %s passed; 0 failed\n' "$PASSED"
         mark(code=False)
         self.assertEqual(probe(), (1, ['FAIL no docs command in the fast allowlist for probe']))
 
+    def test_a_call_it_does_not_know_gets_the_usage(self):
+        for args in ([], ['--docs'], ['go_checks', '--doc'], ['go_checks', '--docs', 'more']):
+            with self.subTest(args=args):
+                ran = subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('smoke-fast.py')), *args], capture_output=True, text=True, timeout=5)
+                self.assertEqual((ran.returncode, ran.stdout, ran.stderr), (1, '', 'usage: smoke-fast.py <shard> [--docs]\n'))
+
     # The commands marked "beside": every script is one command, and the names in `beside` are marked.
 
     def commands(self, scripts, beside):
