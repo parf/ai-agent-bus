@@ -6,15 +6,18 @@
 # src/agents/<agent dir>/CHANGELOG.md in the same commit. A bumped agent without a note refuses by name, and so does a note
 # for an agent that is not bumped. The entry is written only when that changelog's top heading is the agent's version before
 # the bump: ahead, behind, without a heading or without the file refuses, naming the agent and both versions; the file is
-# never created. A seed or stamp row takes no note and writes no entry. CHANGELOG.md never ships, so the entry starts no bump.
+# never created. A seed or stamp row takes no note and writes no entry. CHANGELOG.md never counts, so the entry starts no bump.
 # AV.1: every bundled agent has its own version and released (agent.json). Besides the bus and pack bumps below,
 # each agent whose shipped files changed since the last deploy gets PATCH+1 and released=<today UTC>, written together into its agent.json inside the
 # same commit, measured from the newest deploy commit (the `Version X.Y.Z` commit that changed src/internal/version/VERSION):
 # what an agent shipped up to it is deployed already. An agent that deploy did not hold yet has no release: it
 # missed nothing, and counts from the landing that brought it, which main's own log here shows as one step; until
 # something changes after that it ships at the version it was written with.
-# An agent ships its folder (not CHANGELOG.md, help.golden.json or test files), the files its smoke-map checks list beside that
-# folder (its agent_<name> paths), and src/clients/python/agent_bus/ when its package.sh bundles the client.
+# An agent ships what the packagers name, and nothing else counts: "$here/..." in its own package.sh and <agent dir>/... in the
+# list of src/agents/package.sh, with agent.json's picture and what a TypeScript bundle, or a standalone script, imports.
+# A test, a README or a fake server in its folder does not count; nor do the licences, the VERSION files, protocol.json and
+# package-tree.sh, which packages share, or CHANGELOG.md. package.sh itself counts when its commands change, not its comments.
+# .ai-team/tests/deploy-bump-ship-test.py holds this against the packages as they are really built.
 # --seed is the first per-agent bump: an agent.json without version gets 1.0.0 and without released the day;
 # an agent that has both is bumped as usual. Without --seed, a bundled agent lacking either refuses, naming it.
 # --ship=<agent dir, e.g. standalone/git> prints the paths that agent ships and exits.
@@ -94,7 +97,7 @@ done
 
 
 read -r -d '' AV_PY <<'PYEOF' || true
-import datetime, json, os, re, subprocess, sys
+import ast, datetime, functools, json, os, re, subprocess, sys
 from pathlib import Path
 repo, mode, seed, today = Path(sys.argv[1]), sys.argv[2], sys.argv[3] == '1', sys.argv[4]
 AG = repo / 'src/agents'
@@ -104,60 +107,74 @@ def git(*a):
     return subprocess.run(['git', '-C', str(repo), *a], capture_output=True, text=True, check=True).stdout
 def manifests():
     return sorted(p for p in AG.rglob('agent.json') if 'node_modules' not in p.parts)
-TESTFILE = re.compile(r'(^test_.*\.py|_test\.py|\.test\.ts|_test\.go)$')
-SHARED = AG / 'shared'
-def imported_shared(directory):
-    """Shared modules an agent folder ships: its package.sh's ../shared/X copies, the shared modules its Python and
-    TS sources import (a module the folder itself defines is its own), then what those modules import in turn."""
-    found, local = set(), {p.stem for p in directory.glob('*.py')}
-    texts = []
-    package = directory / 'package.sh'
-    if package.is_file():
-        texts.append(package.read_text())
-        found |= {m for m in re.findall(r'shared/([A-Za-z0-9_.-]+\.(?:py|ts))', package.read_text())}
-    for source in list(directory.rglob('*.py')) + list(directory.rglob('*.ts')):
-        if 'node_modules' in source.parts or TESTFILE.search(source.name):
-            continue
-        text = source.read_text(errors='replace')
-        if source.suffix == '.py':
-            for name in re.findall(r'^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_]*)', text, re.M):
-                if name not in local and (SHARED / f'{name}.py').is_file():
-                    found.add(f'{name}.py')
-        else:
-            found |= {m for m in re.findall(r'["\'](?:\.\./)+shared/([A-Za-z0-9_.-]+\.ts)["\']', text)}
-    pending = list(found)
+blobs = subprocess.Popen(['git', '-C', str(repo), 'cat-file', '--batch'], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+@functools.lru_cache(None)
+def at(commit, path):
+    """A file's text as of a commit; None when that commit has no such file."""
+    blobs.stdin.write(f'{commit}:{path}\n'.encode()); blobs.stdin.flush()
+    head = blobs.stdout.readline().split()
+    if head[-1] == b'missing':
+        return None
+    text = blobs.stdout.read(int(head[2]) + 1)[:-1].decode(errors='replace')
+    return text if head[1] == b'blob' else None
+# What packages hold beside the agent's own, and the helper that packs them: a change of these bumps nobody.
+COMMON = {'LICENSE.md', 'licenses/NOTICE.md', 'src/clients/LICENSE.md', 'src/internal/version/VERSION', 'src/agents/VERSION',
+          'src/agents/protocol.json', 'src/agents/package-tree.sh'}
+# A TypeScript import by path, its first group set when it brings types alone, which no bundle holds.
+IMPORT = re.compile(r"""\b(?:import|export)\s+(type\s+)?(?:[^'";]*?\bfrom\s*)?["'](\.{1,2}/[^"']+)["']|\bimport\s*\(\s*["'](\.{1,2}/[^"']+)["']""")
+def commands(text):
+    """A packager without its comments and blank lines, which change nothing it ships."""
+    return '\n'.join(line for line in (text or '').splitlines() if line.strip() and not line.lstrip().startswith('#'))
+def named(rel, commit):
+    """The files the packagers name for an agent: "$here/..." in its own package.sh, a loop's words filled in, and <rel>/...
+    in the list of the pack's package.sh, which ships the standalone agents and the installer beside their folders."""
+    folder, text, loops = f'src/agents/{rel}', commands(at(commit, f'src/agents/{rel}/package.sh')), {}
+    for name, words in re.findall(r'\bfor (\w+) in ([^;\n]+)', text):
+        loops[name] = loops.get(name, []) + words.split()
+    for word in re.findall(r'\$\{?here\}?"?/((?:\$\{\w+\}|[^\s"\';)}])*(?:"\*[\w.]*)?)', text):
+        word = word.replace('"', '')
+        variable = re.search(r'\$\{?(\w+)\}?', word)
+        if variable and variable[1] not in loops:
+            sys.exit(f'{folder}/package.sh at {commit[:8]}: cannot tell which file "$here/{word}" is')
+        for value in loops[variable[1]] if variable else ['']:
+            path = os.path.normpath(f'{folder}/{word.replace(variable[0], value) if variable else word}')
+            # A folder above the agent is where a search starts, not something that is copied.
+            if path == folder or not path.startswith('.') and not folder.startswith(f'{path}/'):
+                yield path
+    for word in commands(at(commit, 'src/agents/package.sh')).split():
+        if word.startswith(f'{rel}/') or '/' in rel and os.path.dirname(word) == os.path.dirname(rel):
+            yield f'src/agents/{word}'
+def imports(path, folder, commit):
+    """What a source file loads from this checkout: a TypeScript file by its path (.js is the .ts beside it), a Python file
+    by the name of a shared module, unless the agent has a module of that name itself."""
+    text = at(commit, path) if path.endswith(('.ts', '.py')) else None
+    if text is None:
+        return []
+    if path.endswith('.ts'):
+        beside = [os.path.normpath(f'{os.path.dirname(path)}/{m[2] or m[3]}') for m in IMPORT.finditer(text) if not m[1]]
+        beside = [f'{name[:-3]}.ts' if name.endswith('.js') and at(commit, name) is None else name for name in beside]
+        return [name for name in beside if not name.startswith('src/clients/')]  # the client it loads is not counted
+    names = set()
+    for node in ast.walk(ast.parse(text)):
+        names |= {a.name for a in node.names} if isinstance(node, ast.Import) else {node.module or ''} if isinstance(node, ast.ImportFrom) else set()
+    return [f'src/agents/shared/{n}.py' for n in sorted(names) if at(commit, f'{folder}/{n}.py') is None and at(commit, f'src/agents/shared/{n}.py') is not None]
+def shipped(rel, commit='HEAD'):
+    """What an agent's package is made of as of a commit, read from the packagers alone: the files they name, the picture
+    agent.json names, and what a bundle, or a script that runs from the checkout, imports in turn. Empty when none names it."""
+    folder = f'src/agents/{rel}'
+    pending, found = list(named(rel, commit)), set()
+    if f'{folder}/agent.json' not in pending:
+        return []
+    picture = json.loads(at(commit, f'{folder}/agent.json') or '{}').get('image')
+    own = at(commit, f'{folder}/package.sh') is not None
+    pending += [f'{folder}/{picture}'] * bool(picture) + [f'{folder}/package.sh'] * own
     while pending:
-        name = pending.pop()
-        path = SHARED / name
-        if not path.is_file():
-            continue
-        text = path.read_text(errors='replace')
-        more = set()
-        if name.endswith('.py'):
-            more = {f'{m}.py' for m in re.findall(r'^\s*(?:from|import)\s+([A-Za-z_][A-Za-z0-9_]*)', text, re.M) if (SHARED / f'{m}.py').is_file()}
-        else:
-            more = {m for m in re.findall(r'from\s+["\']\./([A-Za-z0-9_.-]+\.ts)["\']', text) if (SHARED / m).is_file()}
-        for m in more - found:
-            found.add(m); pending.append(m)
-    return {f'src/agents/shared/{n}' for n in found if (SHARED / n).is_file()}
-def shipped(rel):
-    folder = f'src/agents/{rel}/'
-    paths = [folder]
-    smoke = json.loads((repo / 'src/smoke-map.json').read_text())
-    for check in smoke.get('checks', {}).values():
-        listed = check.get('paths', []) if isinstance(check, dict) else []
-        if folder in listed:
-            for x in listed:
-                # Declared files only when they ship from src/agents/: shared files and standalone/install.py;
-                # never a Go, client-test or other agent's path a check also lists. Test files never ship.
-                if x.startswith('src/agents/') and not x.endswith('/') and not TESTFILE.search(Path(x).name) \
-                        and (x.startswith('src/agents/shared/') or x == 'src/agents/standalone/install.py'):
-                    paths.append(x)
-    paths += sorted(x for x in imported_shared(AG / rel) if not TESTFILE.search(Path(x).name))
-    package = AG / rel / 'package.sh'
-    if package.is_file() and 'clients/python/agent_bus' in package.read_text():
-        paths.append('src/clients/python/agent_bus/')
-    return folder, sorted(set(paths))
+        path = pending.pop()
+        if path not in found:
+            found.add(path)
+            # A package.sh names every Python module it copies; a bundle holds what its entry imports.
+            pending += imports(path, folder, commit) if path.endswith('.ts') or not own else []
+    return sorted(found - COMMON)
 def deploy_commits():
     """The deploy commits, newest first: the `Version X.Y.Z` subject that changes src/internal/version/VERSION. An agent
     has shipped everything up to the newest, so it is bumped only for shipped files changed since, never since its own
@@ -166,8 +183,10 @@ def deploy_commits():
     out = git('log', '--format=%H %s', '--', 'src/internal/version/VERSION')
     return [line.split(' ', 1)[0] for line in out.splitlines() if re.fullmatch(r'\S+ Version [0-9]+\.[0-9]+\.[0-9]+', line)]
 def shipped_names(paths, a, b):
-    return [n for n in git('diff', '--name-only', a, b, '--', *paths).split('\n')
-            if n and Path(n).name not in ('CHANGELOG.md', 'help.golden.json') and not TESTFILE.search(Path(n).name)]
+    """Which of these files changed from a to b. An agent's CHANGELOG.md is the bump's own record. A package.sh is not in the
+    package but decides what is: it counts when its commands change."""
+    names = [n for n in git('diff', '--name-only', a, b, '--', *paths).splitlines() if Path(n).name != 'CHANGELOG.md'] if paths else []
+    return [n for n in names if Path(n).name != 'package.sh' or commands(at(a, n)) != commands(at(b, n))]
 def last_bump(rp, window='HEAD'):
     """The newest commit of the window that changed an agent's version or released; its first commit is one."""
     return git('log', '-1', '--format=%H', '-G^\\s*"(version|released)"\\s*:', window, '--', rp).strip()
@@ -196,8 +215,7 @@ def subjects(rel):
     deploys = deploy_commits()
     if not deploys:
         return
-    _, paths = shipped(rel)
-    rp = f'src/agents/{rel}/agent.json'
+    paths, rp = shipped(rel), f'src/agents/{rel}/agent.json'
     # A bump missed in the previous deploy window (--accept-missed) has its commits there, not after the newest deploy.
     start = counted_from(rp, deploys[0])
     for start in [start] if start != deploys[0] else deploys[:2]:
@@ -238,14 +256,15 @@ def plan():
             print(f'refuse\t{rel}\tcommit {last[:8]} changed version without released: the pair must move together'); continue
         if changed('released') and not changed('version') and not first_stamp:
             print(f'refuse\t{rel}\tcommit {last[:8]} changed released without version: the pair must move together'); continue
-        folder, paths = shipped(rel)
-        start = counted_from(rp, baseline)
-        # Bookkeeping and fixtures never ship: an agent's own CHANGELOG.md (added or edited, at any depth), its reviewed
-        # help.golden.json and every test file by pattern.
+        paths, start = shipped(rel), counted_from(rp, baseline)
+        if not paths:
+            print(f'refuse\t{rel}\tno package.sh names its agent.json, so what it ships is unknown'); continue
         names = shipped_names(paths, start, 'HEAD')
         # A bump must never be missed silently: shipped changes in the previous deploy window without a version or
         # released change in that same window (an older script, a hand-made Version commit) were lost to the baseline.
-        missed = bool(previous and start == baseline and shipped_names(paths, previous, baseline) and not last_bump(rp, f'{previous}..{baseline}'))
+        # What the agent shipped then is what counts: one that did not exist missed nothing, nor did one that took a file
+        # up later miss that file's change.
+        missed = bool(previous and shipped_names(shipped(rel, baseline), previous, baseline) and not last_bump(rp, f'{previous}..{baseline}'))
         if missed and not accept:
             print(f'refuse\t{rel}\tmissed bump: shipped files changed in {previous[:8]}..{baseline[:8]} with no version or released change; --accept-missed bumps it now'); continue
         if missed:
@@ -275,7 +294,7 @@ def edit(path, new):
 if mode == 'plan':
     plan()
 elif mode == 'ship':
-    print('\n'.join(shipped(sys.argv[5])[1]))
+    print('\n'.join(shipped(sys.argv[5]) or sys.exit(f'no package.sh names src/agents/{sys.argv[5]}/agent.json')))
 elif mode == 'subjects':
     subjects(sys.argv[5])
 else:

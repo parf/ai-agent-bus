@@ -9,25 +9,48 @@ script=${1:-$here/../deploy-bump.sh}
 base=$(mktemp -d /usr/local/src/ai-agent-bus/tmp/av1-bump-test.XXXXXX) || exit 1
 today=$(date -u +%F); fails=0
 check() { if [[ $2 == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: got '$2', want '$3'"; fails=$((fails+1)); fi; }
-mkrepo() { # dir; leaves a main with agents a (client bundled), b, standalone/c; window boundary commit made
-  local d=$1; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
+mkrepo() { # dir; leaves a main with agents a and b (their package.sh copies files), d (its package.sh bundles x.ts) and standalone/c
+  # (the pack's package.sh lists its files); window boundary commit made
+  local d=$1 n; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
   git init -q -b main . && git config user.email t@t && git config user.name t
-  mkdir -p src/internal/version src/agents/a src/agents/b src/agents/standalone/c src/agents/shared src/clients/python/agent_bus
+  mkdir -p src/internal/version src/agents/{a,b,d,standalone/c,shared} src/clients/{python/agent_bus,typescript/src,tests} src/cmd/runner licenses
   echo 1.0.5 >src/internal/version/VERSION; echo 1.0.0 >src/agents/VERSION
   printf '# Changes\n' >CHANGELOG.1.0.md; printf '# Agents\n' >src/agents/CHANGELOG.md
-  for n in a b standalone/c; do
-    printf '{\n  "description": "Agent %s",\n  "version": "1.0.0",\n  "released": "2026-01-01",\n  "command": "./x.py"\n}\n' "$n" >src/agents/$n/agent.json
-    echo "print(1)" >src/agents/$n/x.py
+  for n in a b d standalone/c; do
+    printf '{\n  "description": "Agent %s",\n  "version": "1.0.0",\n  "released": "2026-01-01",\n  "image": "agent.webp",\n  "command": "./x.py"\n}\n' "$n" >src/agents/$n/agent.json
+    echo "print(1)" >src/agents/$n/x.py; echo p >src/agents/$n/agent.webp
     printf '# %s changelog\n\n## 1.0.0\n\nFirst version.\n' "$n" >src/agents/$n/CHANGELOG.md
   done
-  echo 'cp "$here/../../clients/python/agent_bus/"*.py x; cp "$here/../shared/metadata.py" y' >src/agents/a/package.sh
-  echo "m=1" >src/agents/shared/metadata.py; echo "n=1" >src/agents/shared/names.ts; echo "t=1" >src/agents/shared/test-network.ts
-  printf 'import metadata\n' >src/agents/b/x.py; printf 'import { n } from "../../shared/names.ts";\n' >src/agents/standalone/c/x.ts
-  mkdir -p src/cmd/runner src/clients/tests; echo "go=1" >src/cmd/runner/main.go; echo "t=1" >src/agents/shared/test_sb.py; echo "k=1" >src/clients/tests/kv.py
-  echo "s=1" >src/agents/shared/sa.py; echo "s=1" >src/agents/shared/sb.py; echo "s=1" >src/agents/shared/sn.py; echo "c=1" >src/clients/python/agent_bus/client.py
-  cat >src/smoke-map.json <<'J'
-{"checks":{"agent_a":{"tags":"L","paths":["src/agents/a/","src/agents/shared/sa.py"]},"agent_b":{"tags":"L","paths":["src/agents/b/","src/agents/shared/sb.py","src/cmd/runner/main.go","src/agents/shared/test_sb.py","src/clients/tests/kv.py","src/agents/shared/test-network.ts"]},"agent_c":{"tags":"L","paths":["src/agents/standalone/c/"]}}}
-J
+  for n in LICENSE.md licenses/NOTICE.md src/clients/LICENSE.md src/agents/package-tree.sh src/agents/protocol.json; do echo 1 >$n; done
+  cat >src/agents/a/package.sh <<'P'
+#!/bin/sh
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../package-tree.sh"
+# "$here/notes.md" stays here
+install -m 0755 "$here/x.py" "$dest/x.py"
+install -m 0644 "$here/agent.json" "$here/CHANGELOG.md" "$here/../../../LICENSE.md" "$dest/"
+for file in metadata.py sa.py; do
+  install -m 0644 "$here/../shared/$file" "$dest/support/agents/shared/"
+done
+install -m 0644 "$here/../../clients/python/agent_bus/"*.py "$dest/support/clients/python/agent_bus/"
+install -m 0644 "$here/../../internal/version/VERSION" "$dest/support/internal/version/"
+install -m 0644 "$here/../VERSION" "$here/../protocol.json" "$dest/support/agents/"
+for legal in "$here/../.." "$here/../../.."; do [ -f "$legal/LICENSE.md" ] && break; done
+install -m 0644 "$legal/LICENSE.md" "$here/../../../licenses/NOTICE.md" "$here/../../clients/LICENSE.md" "$dest/licenses/"
+P
+  echo 'cp "$here/x.py" "$here/agent.json" "${PINS:-$here/pins.txt}" "$dest/"; cp "$here/../shared/metadata.py" "$here/../shared/sb.py" "$dest/support/"' >src/agents/b/package.sh
+  echo 1 >src/agents/b/pins.txt
+  printf 'bun build "$here/x.ts" --target=bun --outfile "$tmp/x.js"\nsed s/x.ts/x.js/ "$here/agent.json" >"$tmp/agent.json"\n' >src/agents/d/package.sh
+  printf 'import { n } from "../shared/names.js";\nimport {\n  t,\n} from "../shared/test-network.ts";\nimport type { T } from "../shared/types.ts";\nimport type {\n  U,\n} from "../shared/types.ts";\nimport { Bus } from "../../clients/typescript/src/index.js";\nconst own = await import("./own.ts");\n' >src/agents/d/x.ts
+  echo 'export { deep } from "./deep.ts";' >src/agents/shared/names.ts
+  for n in d/own shared/deep shared/test-network shared/types; do echo "t=1" >src/agents/$n.ts; done
+  printf 'files=(\n  package-tree.sh\n  shared/metadata.py\n  standalone/c/agent.json standalone/c/agent.webp standalone/c/x.py standalone/c/filters.py\n  standalone/install.py\n)\n' >src/agents/package.sh
+  printf 'import os, one\nfrom filters import f\ndef later():\n    import late\n    from agent_bus.errors import BusError\n' >src/agents/standalone/c/x.py
+  echo "import two" >src/agents/shared/one.py
+  for n in standalone/c/filters standalone/install shared/{filters,two,late,metadata,sa,sb,sn,test_sb}; do echo "s=1" >src/agents/$n.py; done
+  echo "go=1" >src/cmd/runner/main.go; echo "k=1" >src/clients/tests/kv.py; echo "c=1" >src/clients/python/agent_bus/client.py; echo "c=1" >src/clients/typescript/src/bus.ts; echo 'export { Bus } from "./bus.js";' >src/clients/typescript/src/index.ts
+  # What the checks of an agent load, its tests included: nothing the bump may read.
+  echo '{"checks":{"agent_b":{"tags":"L","paths":["src/agents/b/","src/agents/shared/sb.py","src/agents/shared/sn.py","src/agents/shared/test_sb.py"]}}}' >src/smoke-map.json
   git add -A && git commit -q -m seed && echo 1.0.5 >src/internal/version/VERSION && git commit -q -am "Version 1.0.5 boundary" --allow-empty
   git commit -q --allow-empty -m "boundary marker"
 }
@@ -42,7 +65,7 @@ run() { # a note for every agent the plan bumps, under the same --seed and --acc
 # a version change of the bus VERSION marks the window start
 window() { echo 1.0.5 >src/internal/version/VERSION; git commit -q -am "Version 1.0.5" ; git commit -q -m "VERSION touch" --allow-empty; }
 
-# (c1) a shared file only A declares bumps A and not B
+# (c1) a shared file only A ships bumps A and not B
 mkrepo $base/c1; echo 1.0.5 >src/internal/version/VERSION; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 touch_commit src/agents/shared/sa.py
 out=$(run --agents-summary='a'); echo "$out" | tail -3
@@ -50,7 +73,7 @@ check "c1 A bumped to 1.0.1 and today (UTC)" "$(ver src/agents/a/agent.json)" "1
 check "c1 B unchanged pair" "$(ver src/agents/b/agent.json)" "1.0.0 2026-01-01"
 check "c1 version and released moved in one commit with the bus Version" "$(git show --stat --format=%s HEAD | grep -c 'agents/a/agent.json')" "1"
 check "c1 the Version commit holds A's agent.json and not B's" "$(git show --name-only --format= HEAD | grep -c 'agents/b/agent.json')" "0"
-# (c2) a shared file neither declares bumps neither
+# (c2) a shared file neither ships bumps neither, though the smoke map lists it for B's tests
 mkrepo $base/c2; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 touch_commit src/agents/shared/sn.py
 out=$(run --agents-summary='n'); echo "$out" | tail -2
@@ -63,30 +86,82 @@ out=$(run); echo "$out" | tail -2
 check "c3 A (bundles the client) bumped" "$(ver src/agents/a/agent.json)" "1.0.1 $today"
 check "c3 B unchanged" "$(ver src/agents/b/agent.json)" "1.0.0 2026-01-01"
 check "c3 standalone/c unchanged" "$(ver src/agents/standalone/c/agent.json)" "1.0.0 2026-01-01"
-# (m2) a check that also lists a Go path, a client test or a shared test never bumps the agent for them
+# (m2) a Go file, a client test and a shared test never bump an agent
 mkrepo $base/m2; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 check "m2 the plan right after seeding prints no bump" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
 touch_commit src/cmd/runner/main.go; touch_commit src/clients/tests/kv.py; touch_commit src/agents/shared/test_sb.py
 check "m2 --plan prints no bump for those paths" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
 out=$(run --agents-summary='n'); echo "$out" | tail -1
 check "m2 B unchanged" "$(ver src/agents/b/agent.json)" "1.0.0 2026-01-01"
-# (i1) a shared file bumps exactly the agents that ship it: package.sh copies and Python/TS imports, beyond the declared paths
+# (i1) a shared file bumps exactly the agents that ship it: package.sh copies and what a bundle imports
 mkrepo $base/i1; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 touch_commit src/agents/shared/metadata.py
 out=$(run --agents-summary='m'); echo "$out" | tail -1
 check "i1 metadata.py: A (package.sh copy) bumped" "$(ver src/agents/a/agent.json)" "1.0.1 $today"
-check "i1 metadata.py: B (python import) bumped" "$(ver src/agents/b/agent.json)" "1.0.1 $today"
-check "i1 metadata.py: standalone/c (imports names.ts only) unchanged" "$(ver src/agents/standalone/c/agent.json)" "1.0.0 2026-01-01"
+check "i1 metadata.py: B (package.sh copy) bumped" "$(ver src/agents/b/agent.json)" "1.0.1 $today"
+check "i1 metadata.py: standalone/c (does not import it) unchanged" "$(ver src/agents/standalone/c/agent.json)" "1.0.0 2026-01-01"
 touch_commit src/agents/shared/names.ts
 out=$(run --agents-summary='n'); echo "$out" | tail -1
-check "i1 names.ts: standalone/c (TS import) bumped" "$(ver src/agents/standalone/c/agent.json)" "1.0.1 $today"
+check "i1 names.ts: D (its bundle imports it) bumped" "$(ver src/agents/d/agent.json)" "1.0.1 $today"
 check "i1 names.ts: A not bumped again" "$(ver src/agents/a/agent.json)" "1.0.1 $today"
-# (t1) test-network.ts is not a test file by pattern, so B (its check declares it) bumps; test_sb.py never does
+# (t1) test-network.ts is no test: D's bundle holds it, so it bumps D; test_sb.py never bumps anybody
 mkrepo $base/t1; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
 touch_commit src/agents/shared/test_sb.py
 check "t1 test_sb.py (a test pattern) bumps nobody" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
 touch_commit src/agents/shared/test-network.ts
-check "t1 test-network.ts (declared, not a test pattern) bumps B" "$(DEPLOY_REPO=$PWD "$script" --plan | grep -c '^bump.b\b')" "1"
+check "t1 test-network.ts (in D's bundle) bumps D" "$(DEPLOY_REPO=$PWD "$script" --plan | grep -c '^bump.d\b')" "1"
+# (f1) a file bumps exactly the agents whose packages hold it, wherever it lies
+mkrepo $base/f1; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
+bumped_by() { touch_commit "$1"; DEPLOY_REPO=$PWD "$script" --plan 2>&1 | awk -F'\t' '/^[^ ]/ {printf "%s%s", s, $1 == "bump" ? $2 : $0; s = " "}'; git reset -q --hard HEAD~1; }
+while read -r file want why; do check "f1 $file: $why" "$(bumped_by "$file")" "$(sed 's/^-$//; s/,/ /g' <<<"$want")"; done <<'T'
+src/agents/a/x.py a copied
+src/agents/a/agent.webp a the picture agent.json names
+src/agents/a/package.sh a its commands decide what the package holds
+src/agents/a/notes.md - named in a comment only
+src/agents/a/README.md - not packaged
+src/agents/a/fake_server.py - not packaged
+src/agents/a/CHANGELOG.md - packaged, but the record of the bumps
+src/agents/b/pins.txt b named as a default
+src/agents/shared/sa.py a named in a loop
+src/agents/shared/metadata.py a,b named in a loop and directly
+src/agents/shared/sn.py - only the smoke map lists it, for the tests of b
+src/agents/shared/filters.py - standalone/c has a module of that name itself
+src/agents/standalone/c/filters.py standalone/c listed by the pack
+src/agents/standalone/c/check.py - not listed by the pack
+src/agents/standalone/install.py standalone/c the installer beside its folder
+src/agents/shared/one.py standalone/c its script imports it
+src/agents/shared/two.py standalone/c an imported module imports it
+src/agents/shared/late.py standalone/c a function imports it late
+src/agents/shared/names.ts d imported as .js
+src/agents/shared/deep.ts d an imported file exports from it
+src/agents/shared/types.ts - imported for its types alone
+src/agents/d/own.ts d imported late
+src/agents/d/fake.ts - not imported
+src/clients/python/agent_bus/client.py a copied by a pattern; standalone/c only loads it
+src/clients/typescript/src/bus.ts - a bundle only loads it
+src/clients/LICENSE.md - shared by packages
+src/agents/VERSION - shared by packages
+src/agents/protocol.json - shared by packages
+src/agents/package-tree.sh - shared by packages
+src/agents/package.sh - the pack's list names nothing more
+licenses/NOTICE.md - shared by packages
+LICENSE.md - shared by packages
+T
+sed -i '2i # a comment, and a blank line\n' src/agents/a/package.sh; git commit -qam "a comment in a packager"
+check "f1 a comment in a package.sh bumps nobody" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
+check "f1 a packager's comments and blank lines hide no command beside them" "$(sed -i 's/0755/0750/' src/agents/a/package.sh; git commit -qam "a command"; DEPLOY_REPO=$PWD "$script" --plan | grep -c '^bump.a\b')" "1"
+# (q1) what an agent ships must be known: one that no packager names, and a name that cannot be followed, are refused
+mkrepo $base/q1; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
+sed -i 's/standalone.c.agent.json//' src/agents/package.sh; git commit -qam "the pack forgets c"
+check "q1 an agent no packager names is refused by name" "$(DEPLOY_REPO=$PWD "$script" --plan | cut -f1-3 | tr '\t' ' ')" "refuse standalone/c no package.sh names its agent.json, so what it ships is unknown"
+echo 'cp "$here/$other" x' >>src/agents/b/package.sh; git commit -qam "an unknown name"
+out=$(DEPLOY_REPO=$PWD "$script" --plan 2>&1); check "q1 a name that cannot be followed stops the plan and says which" "$? $out" "1 src/agents/b/package.sh at HEAD: cannot tell which file \"\$here/\$other\" is"
+# (w1) what an agent shipped then decides what it missed: a file it took up after the previous deploy was not missed by it
+mkrepo $base/w1; echo "1.0.4 " >src/internal/version/VERSION; git commit -qam "Version 1.0.4"
+touch_commit src/agents/shared/sn.py; echo "1.0.5 " >src/internal/version/VERSION; git commit -qam "Version 1.0.5"
+check "w1 a file that no agent ships was missed by nobody" "$(DEPLOY_REPO=$PWD "$script" --plan | wc -l)" "0"
+sed -i 's/metadata.py sa.py/metadata.py sa.py sn.py/' src/agents/a/package.sh; git commit -qam "a takes sn.py up"
+check "w1 the agent that takes it up is bumped, not refused" "$(DEPLOY_REPO=$PWD "$script" --plan | grep -v '^  ' | tr '\t' ' ')" "bump a 1.0.0 1.0.1"
 # (r1) a commit that changes released without version refuses, except the first stamp that adds it
 mkrepo $base/r1; python3 - <<'P'
 import json

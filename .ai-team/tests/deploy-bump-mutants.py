@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The mutants of deploy-bump.sh, by the test that must catch them: each must make it fail on an assertion (a FAIL line), never on a crash.
 Run under your own slow hold on smoke-gate: python3 -B .ai-team/tests/deploy-bump-mutants.py [script]   (default .ai-team/deploy-bump.sh;
-under a minute). Exit 1 when a mutant survives, its pattern is not found exactly once, or it does not parse."""
+about a minute). Exit 1 when a mutant survives, its pattern is not found exactly once, it does not parse, or the script itself fails a test."""
 import os, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,13 +29,32 @@ CORE = [('main not required', 'refuse "$REPO is not on main"', 'true'),
      ('missing pack changelog accepted', '[[ -f $REPO/$ACL ]] || refuse', 'true || refuse'),
      ('success exits 1 when no agent is bumped', 'if ((${#agent_line[@]})); then printf \'deploy-bump agent: %s\\n\' "${agent_line[@]}"; fi\nexit 0', '((${#agent_line[@]})) && printf \'deploy-bump agent: %s\\n\' "${agent_line[@]}"')]
 # Which agents are bumped, and from where: deploy-bump-av1-test.sh.
-AGENTS = [('a new agent refused as missed', 'bool(previous and start == baseline and', 'bool(previous and'),
-     ('an agent that was there not refused', 'bool(previous and start == baseline and', 'bool(False and'),
+AGENTS = [('a missed bump passed over', 'missed = bool(previous and', 'missed = bool(False and'),
      ('a new agent counted from the deploy before it', '    if held(deploy):\n        return deploy', '    return deploy'),
      ('a new agent counted from its first commit', '        landing = tip\n', '        pass\n'),
      ('a hand bump after the landing counted again', "landing and last_bump(rp, f'{landing}..HEAD') or landing", 'landing'),
      ('a log that starts too late counts nothing', '        landing = tip\n    return last_bump(rp)', '        landing = tip\n    return landing'),
-     ('the draft of a new agent starts too early', 'for start in [start] if start != deploys[0] else deploys[:2]:', 'for start in deploys[:2]:')]
+     ('the draft of a new agent starts too early', 'for start in [start] if start != deploys[0] else deploys[:2]:', 'for start in deploys[:2]:'),
+     ('the smoke map read again', "    pending, found = list(named(rel, commit)), set()\n", "    pending, found = list(named(rel, commit)), set()\n    pending += [x for c in json.loads(at(commit, 'src/smoke-map.json') or '{}').get('checks', {}).values() if f'{folder}/' in c.get('paths', []) for x in c['paths'] if x.startswith('src/agents/shared/')]\n"),
+     ('the whole folder counted', "    pending, found = list(named(rel, commit)), set()\n", "    pending, found = list(named(rel, commit)) + [folder], set()\n"),
+     ('the picture not counted', "[f'{folder}/{picture}'] * bool(picture) + ", ''),
+     ('a changed package.sh not counted', "[f'{folder}/package.sh'] * own", '[]'),
+     ('a comment in a package.sh counted', "if Path(n).name != 'package.sh' or commands(", "if True or commands("),
+     ('a file named in a comment counted', "if line.strip() and not line.lstrip().startswith('#')", 'if line.strip()'),
+     ('common files counted', 'return sorted(found - COMMON)', 'return sorted(found)'),
+     ('the changelog counted', "if Path(n).name != 'CHANGELOG.md'] if paths", '] if paths'),
+     ('the words of a loop not filled in', "for value in loops[variable[1]] if variable else ['']:", "for value in [] if variable else ['']:"),
+     ('an unknown name passed over', "        if variable and variable[1] not in loops:\n            sys.exit(", "        if variable and variable[1] not in loops:\n            continue\n            sys.exit("),
+     ('a folder above the agent counted', "if path == folder or not path.startswith('.') and not folder.startswith(f'{path}/'):", "if not path.startswith('.'):"),
+     ('the pack list not read', "        if word.startswith(f'{rel}/') or ", '        if '),
+     ('the shared installer not counted', "word.startswith(f'{rel}/') or '/' in rel and os.path.dirname(word) == os.path.dirname(rel)", "word.startswith(f'{rel}/')"),
+     ('an import as .js not followed', "if name.endswith('.js') and at(commit, name) is None else name", 'if False else name'),
+     ('an import for types counted', 'IMPORT.finditer(text) if not m[1]]', 'IMPORT.finditer(text)]'),
+     ('a late import of a bundle missed', 'm[2] or m[3]', "m[2] or 'none.ts'"),
+     ('a module of its own taken for a shared one', "if at(commit, f'{folder}/{n}.py') is None and", 'if'),
+     ('the imports of an import missed', '            pending += imports(path, folder, commit) if', "            pending += imports(path, folder, commit) if '/shared/' not in path and"),
+     ('an unknown package passed over', "        if not paths:\n            print(f'refuse", "        if False:\n            print(f'refuse"),
+     ('missed by what it ships today', 'shipped_names(shipped(rel, baseline), previous, baseline)', 'shipped_names(paths, previous, baseline)')]
 SUITES = {'deploy-bump-core-test.sh': CORE, 'deploy-bump-av1-test.sh': AGENTS}
 base = open(SCRIPT).read()
 def run(test, name, a, b):
@@ -54,7 +73,11 @@ def run(test, name, a, b):
         return f'{name}: {"CRASHED" if crashed else "killed" if r.returncode and fails else "SURVIVED"} rc={r.returncode} fails={len(fails)} {fails[0][:110] if fails else ""}'
     finally:
         os.unlink(path)
-with ThreadPoolExecutor(8) as pool:
+with ThreadPoolExecutor(12) as pool:
+    # A test that fails on the script itself would "kill" every mutant.
+    for test, r in zip(SUITES, pool.map(lambda t: subprocess.run(['bash', os.path.join(HERE, t), SCRIPT], capture_output=True, text=True), SUITES)):
+        if r.returncode or 'FAIL' in r.stdout:
+            sys.exit(f'{test} fails on the script itself, so its mutants would tell nothing')
     told = list(pool.map(lambda m: run(*m), [(test, *m) for test, mutants in SUITES.items() for m in mutants]))
 bad = sum(': killed ' not in line for line in told)
 print('\n'.join(told)); print(f'{len(told)} mutants, {bad} not killed'); sys.exit(1 if bad else 0)

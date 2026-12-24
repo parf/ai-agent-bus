@@ -12,7 +12,8 @@ mkrepo() { # dir: main with agents a, b, standalone/c, each 1.0.0 with a changel
   local d=$1; rm -rf "$d"; mkdir -p "$d"; cd "$d" || exit 1
   git init -q -b main . && git config user.email t@t && git config user.name t
   mkdir -p src/internal/version src/agents/a src/agents/b src/agents/standalone/c src/clients/python/agent_bus
-  echo 'cp "$here/../../clients/python/agent_bus/"*.py x' >src/agents/a/package.sh; echo "c=1" >src/clients/python/agent_bus/client.py
+  echo 'cp "$here/x.py" "$here/agent.json" "$here/../../clients/python/agent_bus/"*.py x' >src/agents/a/package.sh
+  echo 'cp "$here/x.py" "$here/agent.json" x' >src/agents/b/package.sh; echo 'files=( standalone/c/agent.json standalone/c/x.py )' >src/agents/package.sh; echo "c=1" >src/clients/python/agent_bus/client.py
   echo 1.0.4 >src/internal/version/VERSION; echo 1.0.0 >src/agents/VERSION
   printf '# Changes\n\n## 1.0.4 — 2026-01-01\n\nold\n' >CHANGELOG.1.0.md; printf '# Agents\n\n## 1.0.0 — 2026-01-01\n\nold\n' >src/agents/CHANGELOG.md
   for n in a b standalone/c; do
@@ -20,7 +21,6 @@ mkrepo() { # dir: main with agents a, b, standalone/c, each 1.0.0 with a changel
     echo "print(1)" >src/agents/$n/x.py
     printf '# %s changelog\n\n## 1.0.0\n\nFirst version.\n' "$n" >src/agents/$n/CHANGELOG.md
   done
-  echo '{"checks":{}}' >src/smoke-map.json
   git add -A && git commit -q -m seed && echo 1.0.5 >src/internal/version/VERSION && git commit -q -am "Version 1.0.5"
 }
 touch_commit() { local f=$1; echo "x$RANDOM" >>"$f"; git add "$f"; git commit -q -m "change $f"; }
