@@ -118,7 +118,7 @@ test("an Ask AI start with a runtime name in <RUNTIME>_BIN never runs the one on
     writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o700 });
     const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
       cwd: dir, stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
+      env: { ...noBus(), AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
         AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), CLAUDE_BIN: "claude", HOME: dir, CLAUDE_CONFIG_DIR: "",
         XDG_STATE_HOME: join(dir, "state"), PATH: `${bin}:${process.env.PATH}` },
     });
@@ -237,7 +237,7 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
   mkdirSync(work, { recursive: true });
   writeFileSync(claude, standIn(record), { mode: 0o700 });
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
-  Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken,
+  Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AB_TEST_BUS: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
   if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
   Object.assign(env, more);
@@ -372,6 +372,7 @@ import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-nativ
 import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
 import { CODEX_UNBOUND, askAIBound, askAIClientCommand, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
+import { noBus } from "./bus-guard.ts";
 import { launcherCommand } from "./launcher-under-test.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
@@ -726,7 +727,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   writeFileSync(join(dir, runtime), runtime === "codex" ? codexStandIn(dir) : opencodeStandIn(dir), { mode: 0o700 });
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && !["AB_TAB_TITLE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"].includes(k) && !/_proxy$/i.test(k))) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
-    CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
+    CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AB_TEST_BUS: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
   if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
   else writeFileSync(join(dir, "done"), "");
   const proc = Bun.spawn(launcherCommand(runtime, ...(opts.args ?? [])), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
@@ -1349,7 +1350,7 @@ async function refusedStart(env: Record<string, string>, records: [string, Recor
     const base: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && k !== "CLAUDE_CONFIG_DIR")) as Record<string, string>;
     const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
       cwd: dir, stdout: "pipe", stderr: "pipe",
-      env: { ...base, HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: "/bin/false", AGENT_BUS_ADDR: bus.addr, AGENT_BUS_TOKEN: callerToken,
+      env: { ...base, HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: "/bin/false", AGENT_BUS_ADDR: bus.addr, AB_TEST_BUS: bus.addr, AGENT_BUS_TOKEN: callerToken,
         AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), ASK_AI_CLI: "/srv/ab/src/agent-bus", ...env },
     });
     const code = await within(proc.exited, 20_000);

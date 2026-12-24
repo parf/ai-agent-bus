@@ -1,7 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, type Stats, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { ASK_AI_POST_HINT } from "./ask-ai-instructions.ts";
@@ -281,27 +281,57 @@ test("person mode takes the first of the CLI's places that passes, and says why 
   chmodSync(join(bad, "agent-bus"), 0o700);
 });
 
+/** A command in a root of its own, as this account, with `installed` where the installed daemon's sockets are: this
+ *  machine's own bus is not in it. A reason instead where that cannot be made. */
+function withInstalled(installed: string, own: string): { command: string; args: string[] } | { why: string } {
+  if (process.platform !== "linux") return { why: "needs Linux" };
+  const bwrap = Bun.which("bwrap");
+  if (!bwrap) return { why: "bwrap unavailable" };
+  const repo = realpathSync(join(import.meta.dir, "../..")), modules = realpathSync(join(import.meta.dir, "node_modules")), bun = dirname(realpathSync(process.execPath));
+  const read = ["/usr", "/bin", "/lib", ...(existsSync("/lib64") ? ["/lib64"] : []), "/etc", repo, modules, bun];
+  const args = ["--unshare-user", "--die-with-parent", ...read.flatMap(path => ["--ro-bind", path, path]), "--dev", "/dev", "--proc", "/proc",
+    "--bind", own, own, "--bind", installed, "/run/agent-bus", "--"];
+  const probe = Bun.spawnSync([bwrap, ...args, "/bin/sh", "-c", 'test "$(id -un)" = "$1" && ls -A /run/agent-bus', "sh", account], { stdout: "pipe", stderr: "pipe" });
+  const listed = readdirSync(installed).join("\n");
+  if (probe.exitCode !== 0 || probe.stdout.toString().trim() !== listed) return { why: `bwrap could not put a folder over /run/agent-bus: ${probe.stderr.toString().trim()}` };
+  return { command: bwrap, args: [...args, process.execPath, `${import.meta.dir}/server.ts`] };
+}
+
+// The face looks for its socket by itself here, so what it can find is a scratch folder in the installed place, never
+// this machine's own: empty, and then with a socket that passes.
 test("the face speaks on the socket it admitted, never on one a later discovery would pick", async () => {
   // A listening account socket in a runtime directory others may write: discovery would take it, the check does not.
-  const xdg = mkdtempSync(join(scratch, "u-"));
-  mkdirSync(join(xdg, "agent-bus"), { mode: 0o700 });
-  const seen: string[] = [];
-  const decoy = Bun.serve({ unix: join(xdg, "agent-bus", `user-${account}.sock`), fetch: (req) => { seen.push(new URL(req.url).pathname); return Response.json({ you: "decoy" }); } });
+  const xdg = mkdtempSync(join(scratch, "u-")), empty = join(xdg, "empty"), installed = join(xdg, "installed");
+  for (const dir of [join(xdg, "agent-bus"), empty, installed]) mkdirSync(dir, { mode: 0o700 });
+  const seen: string[] = [], reached: string[] = [], servers = [
+    Bun.serve({ unix: join(xdg, "agent-bus", `user-${account}.sock`), fetch: (req) => { seen.push(new URL(req.url).pathname); return Response.json({ you: "decoy" }); } }),
+    Bun.serve({ unix: join(installed, `user-${account}.sock`), fetch: (req) => {
+      const path = new URL(req.url).pathname;
+      reached.push(path);
+      return Response.json(path === "/identity" ? { protocol: 1, protocol_min: 1 } : { you: account });
+    } })];
   chmodSync(join(xdg, "agent-bus"), 0o770);
   try {
-    const client = new Client({ name: "person-test", version: "1" });
-    const transport = new StdioClientTransport({ command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
-      env: { PATH: process.env.PATH ?? "", HOME: xdg, XDG_RUNTIME_DIR: xdg, AGENT_BUS_MCP_PERSON: "1" } });
-    // On a host with the installed daemon the face starts there; without one it refuses to start. Either way, never the decoy.
-    const started = await client.connect(transport).then(() => true, () => false);
-    if (started) { await client.callTool({ name: "ab_kv_get", arguments: { record: "x", key: "y" } }).catch(() => {}); await client.close(); }
-    await Bun.sleep(200);
-    expect(seen).toEqual([]);
+    for (const [place, starts] of [[empty, false], [installed, true]] as const) {
+      const start = withInstalled(place, xdg);
+      if ("why" in start) { console.log(`NOT TESTED: which socket the person-mode face takes by itself: ${start.why}`); return; }
+      const client = new Client({ name: "person-test", version: "1" });
+      const transport = new StdioClientTransport({ ...start, stderr: "pipe", env: { PATH: process.env.PATH ?? "", HOME: xdg, XDG_RUNTIME_DIR: xdg, AGENT_BUS_MCP_PERSON: "1" } });
+      let said = "";
+      transport.stderr!.on("data", chunk => { said += chunk; });
+      const started = await client.connect(transport).then(() => true, () => false);
+      if (started) { await client.callTool({ name: "ab_kv_get", arguments: { record: "x", key: "y" } }).catch(() => {}); await client.close(); }
+      await Bun.sleep(200);
+      expect(started, said).toBe(starts);
+      if (!starts) expect(said).toContain("directory is group- or other-writable");
+      expect(seen).toEqual([]);
+      expect(reached.length > 0).toBe(starts);
+    }
   } finally {
-    decoy.stop(true);
+    for (const server of servers) server.stop(true);
     rmSync(xdg, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 async function personFace(env: Record<string, string> = {}, ordinary = false) {
   mkdirSync(scratch, { recursive: true });
@@ -356,6 +386,8 @@ async function personFace(env: Record<string, string> = {}, ordinary = false) {
     return new Response("unexpected", { status: 500 });
   } });
   cleanup.push(() => daemon.stop(true));
+  // Were this socket not admitted, the face would go on to this machine's installed one.
+  if (!ordinary) expect(personAddress({ AGENT_BUS_MCP_PERSON: "1", XDG_RUNTIME_DIR: dir, ...env }, account)).toEqual({ addr: socket });
   const transport = new StdioClientTransport({
     command: process.execPath, args: [`${import.meta.dir}/server.ts`], stderr: "pipe",
     env: { PATH: process.env.PATH ?? "", HOME: dir, XDG_RUNTIME_DIR: dir, ...(ordinary ? { AGENT_BUS_ADDR: socket, AGENT_BUS_TOKEN: "t", AGENT_BUS_NAME: "#helper@test" } : { AGENT_BUS_MCP_PERSON: "1" }), ...env },

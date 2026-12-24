@@ -1,3 +1,4 @@
+import { guardedBuild, refusal } from "./bus-guard.ts";
 import { restartChecks } from "./restart-smoke.ts";
 import { takeOvers } from "./takeover-smoke.ts";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
@@ -11,6 +12,14 @@ import { glyph } from "./terminal.ts";
 const root = resolve(import.meta.dir, "../../tmp/launcher-smoke");
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, "run-"));
+// Every launcher and agent-bus of this run, and whatever a session's shell starts from this build, has the guard before
+// it: the run's daemon, and below this run's folder what a case starts or links by itself.
+if (!process.env.AGENT_BUS_ADDR) throw new Error("the launcher smoke needs the address of its own scratch bus");
+process.env.AB_TEST_BUS = [process.env.AGENT_BUS_ADDR, ...(process.env.TEST_MAPPED_SOCKET ? [dirname(process.env.TEST_MAPPED_SOCKET)] : []), dir].join("\n");
+const wrong = refusal(process.env);
+if (wrong) throw new Error(`test guard: ${wrong}`);
+const build = guardedBuild(process.env.LAUNCHER_BUILD || import.meta.dir, join(dir, "guarded"));
+if (process.env.LAUNCHER_BUILD) process.env.LAUNCHER_BUILD = build;
 const owner = new Bus();
 const peerName = `#launcher-peer-${process.pid}@srv1`;
 await owner.register({ name: peerName, kind: "agent", allow: ["*"] });
@@ -169,7 +178,7 @@ try {
       TEST_TITLE: "Named session", TEST_EXIT: "17", TEST_DENIED: deniedName,
       AGENT_BUS_OWNER_TOKEN: "must-not-reach-the-runtime",
       TEST_OWNER_TOKEN_SHA: process.env.AGENT_BUS_TOKEN ? new Bun.CryptoHasher("sha256").update(process.env.AGENT_BUS_TOKEN).digest("hex") : "" };
-    const launcher = resolve(process.env.LAUNCHER_BUILD || import.meta.dir, `ab-${runtime}`);
+    const launcher = join(build, `ab-${runtime}`);
     if (runtime === "claude" && !process.env.TEST_RESTART_ONLY && !process.env.TEST_COLLISIONS_ONLY) faces = lostFaces(launcher, cwd, env);
     if (runtime === "claude" && !process.env.TEST_RESTART_ONLY) takes = takeOvers(launcher, cwd, env, dir, processes);
     await restartChecks(launcher, cwd, env, check);

@@ -135,7 +135,7 @@ test("ab-claude passes over the sessions Ask AI opened, and refuses one that is 
       mkdirSync(plugins);
       writeFileSync(join(plugins, "known_marketplaces.json"), JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: resolve(import.meta.dir, "..") } } }));
       writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
-      const env = { ...base, HOME: dir, XDG_STATE_HOME: state, CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, AB_TAB_TITLE: "", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller", ...(name ? { AGENT_BUS_NAME: name } : {}) };
+      const env = { ...base, HOME: dir, XDG_STATE_HOME: state, CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, AB_TAB_TITLE: "", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AB_TEST_BUS: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller", ...(name ? { AGENT_BUS_NAME: name } : {}) };
       const proc = Bun.spawn(launcherCommand("claude", ...args), { cwd, env, stdout: "ignore", stderr: "pipe" });
       const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
       const said = await new Response(proc.stderr).text(), code = await proc.exited;
@@ -198,7 +198,7 @@ test("ab-claude refuses a start it cannot bind to one session, and leaves nothin
   const locks = () => readdirSync(sessions).filter(f => f.includes(".lock"));
   const held = locks();
   const base = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_"))) as Record<string, string>;
-  const env = { ...base, HOME: dir, XDG_STATE_HOME: state, CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, AB_TAB_TITLE: "", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller" };
+  const env = { ...base, HOME: dir, XDG_STATE_HOME: state, CLAUDE_BIN: fake, CLAUDE_CONFIG_DIR: home, AB_TAB_TITLE: "", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AB_TEST_BUS: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller" };
   const bind = "this session mode cannot be bound by the launcher", together = "--fresh starts a new session; it cannot be combined with a resume selector";
   const cases: [string[], string][] = [
     [["--fresh", "--resume", twins[0]!], together], [["--fresh", "-c"], together], [["--fresh", "--session-id", twins[0]!], together],

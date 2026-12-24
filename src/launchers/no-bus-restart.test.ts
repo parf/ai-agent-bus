@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
+import { REFUSED, guardedBuild, machineDirs, refusal } from "./bus-guard.ts";
 import { launcherCommand } from "./launcher-under-test.ts";
 
 // J13: without a bus, a restart after the first session's transcript exists
@@ -94,7 +98,7 @@ if (args[0] === "plugin") {
     return Response.json({ error: "not in this bus" }, { status: 404 });
   } });
   const env = { PATH: `${bin}:${process.env.PATH}`, HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_RUNTIME_DIR: join(dir, "run"), NO_COLOR: "1", [`${runtime.toUpperCase()}_BIN`]: fake,
-    ...(process.env.AB_LAUNCHER_PROGRAM ? { AB_LAUNCHER_PROGRAM: process.env.AB_LAUNCHER_PROGRAM } : {}), ...(onBus ? { AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller" } : {}) };
+    ...(process.env.AB_LAUNCHER_PROGRAM ? { AB_LAUNCHER_PROGRAM: process.env.AB_LAUNCHER_PROGRAM } : {}), ...(onBus ? { AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AB_TEST_BUS: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller" } : {}) };
   try {
     const proc = Bun.spawn(launcherCommand(runtime, ...args), { cwd, env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
     const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
@@ -128,3 +132,110 @@ test("a restart after a crash keeps ab-claude's prompt behind its options", asyn
     expect(args.slice(0, args.indexOf("--"))).toContain("--permission-mode");
   }
 }, 30_000);
+
+// J281: a launcher that lost its address finds the machine's bus by itself. Here a scratch socket plays that bus, where
+// the search finds it first, and counts who connects: the guard decides by the address alone.
+async function beside<T>(run: (at: { dir: string; socket: string; env: Record<string, string>; ran: string; reached: () => number }) => Promise<T>): Promise<T> {
+  const root = resolve(import.meta.dir, "../../tmp");
+  mkdirSync(root, { recursive: true });
+  const dir = realpathSync(mkdtempSync(join(root, "g-"))), folder = join(dir, "run/agent-bus"), socket = join(folder, `user-${userInfo().username}.sock`), ran = join(dir, "ran");
+  mkdirSync(folder, { recursive: true });
+  let connections = 0;
+  // A daemon has both: the shared socket for who holds a token, and the account's own.
+  const live = [socket, join(folder, "bus.sock")].map(at => createServer(c => { connections++; c.destroy(); }).listen(at));
+  await Promise.all(live.map(s => once(s, "listening")));
+  writeFileSync(join(dir, "fake"), `#!/bin/sh\n[ "$1" = plugin ] || echo "$@" >> '${ran}'\n`, { mode: 0o700 });
+  const env: Record<string, string> = { PATH: process.env.PATH!, HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_RUNTIME_DIR: join(dir, "run"), NO_COLOR: "1",
+    ...(process.env.AB_LAUNCHER_PROGRAM ? { AB_LAUNCHER_PROGRAM: process.env.AB_LAUNCHER_PROGRAM } : {}) };
+  for (const runtime of ["CLAUDE", "CODEX", "OPENCODE", "AGY"]) env[`${runtime}_BIN`] = join(dir, "fake");
+  try { return await run({ dir, socket, env, ran, reached: () => connections }); }
+  finally { for (const s of live) s.close(); rmSync(dir, { recursive: true, force: true }); }
+}
+
+test("a launcher that a test starts refuses every bus but the test's own", () => beside(async ({ socket, env, ran, reached }) => {
+  const said = async (runtime: string, more: Record<string, string>) => {
+    const proc = Bun.spawn(launcherCommand(runtime), { env: { ...env, ...more }, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000), text = await new Response(proc.stderr).text();
+    clearTimeout(timer);
+    return { code: await proc.exited, text };
+  };
+  for (const runtime of ["claude", "codex", "opencode", "agy"]) {
+    const { code, text } = await said(runtime, {});
+    expect(text).toContain(`test guard: launcher would reach ${socket}, and the test's bus is not named (AB_TEST_BUS); not started`);
+    expect(code).toBe(REFUSED);
+  }
+  const other = await said("claude", { AB_TEST_BUS: "http://127.0.0.1:1" });
+  expect([other.code, other.text.includes("the test's bus is http://127.0.0.1:1")]).toEqual([REFUSED, true]);
+  expect([reached(), existsSync(ran)]).toEqual([0, false]);
+}), 60_000);
+
+test("the guard goes by the address a program would really reach, and never lets the machine's own through", () => beside(async ({ dir, socket, env }) => {
+  const machine = [join(dir, "run/agent-bus")], link = join(dir, "link.sock"), session = join(dir, "session.json");
+  const other = [join(dir, "no-machine")];
+  symlinkSync(socket, link);
+  writeFileSync(session, JSON.stringify({ AGENT_BUS_ADDR: "http://127.0.0.1:1" }));
+  expect(refusal({ ...env, AB_TEST_BUS: dir }, "launcher", other)).toBeUndefined(); // found by itself, and the test's
+  expect(refusal({ ...env, AGENT_BUS_ADDR: link, AB_TEST_BUS: dir }, "launcher", other)).toBeUndefined();
+  for (const reach of [{}, { AGENT_BUS_ADDR: socket }, { AGENT_BUS_ADDR: link }])
+    expect(refusal({ ...env, ...reach, AB_TEST_BUS: `${dir}\n${socket}\n${link}` }, "launcher", machine)).toContain("this machine's own bus");
+  expect(refusal({ ...env, AGENT_BUS_ADDR: "http://127.0.0.1:2", AB_TEST_BUS: "http://127.0.0.1:1" }, "launcher", other)).toContain("would reach http://127.0.0.1:2");
+  // The session's file is agent-bus's address, not a launcher's.
+  expect(refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1" }, "agent-bus", other)).toBeUndefined();
+  expect(refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1" }, "launcher", other)).toContain(socket);
+  // An `id` that names no account hides the bus from a launcher, not from agent-bus, and neither does a test's socket
+  // before it where nobody listens.
+  const bin = join(dir, "bin"), guard = join(import.meta.dir, "bus-guard.ts");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  const asked = (program: string, more = {}) => Bun.spawnSync([process.execPath, guard, program], { env: { ...env, PATH: `${bin}:${process.env.PATH}`, ...more } });
+  expect(asked("launcher").exitCode).toBe(0);
+  expect(asked("agent-bus").exitCode).toBe(REFUSED);
+  const beyond = asked("agent-bus", { AB_TEST_BUS: join(dir, "run/agent-bus/bus.sock") });
+  expect([beyond.exitCode, beyond.stderr.toString().includes(`would reach ${socket}`)]).toEqual([REFUSED, true]);
+  for (const own of ["/run/agent-bus/bus.sock", `/run/user/${process.getuid!()}/agent-bus/bus.sock`])
+    expect(refusal({ ...env, AGENT_BUS_ADDR: own, AB_TEST_BUS: own }, "launcher", machineDirs())).toContain("this machine's own bus");
+}));
+
+// The way launchers of a test reached a live bus: a session of the test, on the test's bus, whose shell had lost its
+// address, and the commands typed there.
+test("a launcher or agent-bus started in a test session's shell without the address is refused too", () => beside(async ({ dir, env, ran, reached }) => {
+  const build = join(dir, "build"), typed = join(dir, "typed"), kept = join(dir, "kept"), done = join(dir, "cli");
+  mkdirSync(build);
+  for (const runtime of ["claude", "codex", "opencode", "agy"]) symlinkSync(join(import.meta.dir, `ab-${runtime}`), join(build, `ab-${runtime}`));
+  writeFileSync(join(build, "agent-bus"), `#!/bin/sh\necho "$@" >> '${done}'\n`, { mode: 0o700 });
+  const copy = guardedBuild(build, join(dir, "copy"));
+  const lost = "env -u AGENT_BUS_ADDR -u AGENT_BUS_SESSION_FILE";
+  writeFileSync(join(dir, "shell"), `#!/bin/sh
+[ "$1" = plugin ] && exit 0
+[ "$1" = conversations ] && exit 0
+echo "\${AGENT_BUS_SESSION_FILE:-none}" > '${kept}'
+for x in ab-claude ab-codex ab-opencode ab-agy 'agent-bus status'; do ${lost} ${copy}/$x >> '${typed}' 2>&1; echo "$x $?" >> '${typed}'; done
+${copy}/agent-bus kept; ${lost} ${copy}/agent-bus --version
+exit 0
+`, { mode: 0o700 });
+  let session = "";
+  const bus = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    switch (new URL(req.url).pathname) {
+      case "/identity": return Response.json({ protocol: CLIENT_PROTOCOL, protocol_min: CLIENT_PROTOCOL });
+      case "/status": return Response.json({ you: req.headers.get("x-agent-bus-token") === "session" ? session : "owner@test", realm: "test" });
+      case "/ls": return Response.json(session ? [{ name: session, kind: "agent", readers: 0 }] : []);
+      case "/register": { const record = await req.json() as { name: string }; session = record.name; return Response.json(record); }
+      case "/token": return Response.json({ token: "session" });
+    }
+    return Response.json({ error: "not in this bus" }, { status: 404 });
+  } });
+  try {
+    const address = `http://127.0.0.1:${bus.port}`, proc = Bun.spawn(launcherCommand("agy"), { cwd: dir, stdin: "ignore", stdout: "ignore", stderr: "pipe",
+      env: { ...env, AGY_BIN: join(dir, "shell"), AGENT_BUS_ADDR: address, AB_TEST_BUS: address, AGENT_BUS_TOKEN: "caller" } });
+    const timer = setTimeout(() => proc.kill("SIGKILL"), 40_000), text = await new Response(proc.stderr).text();
+    clearTimeout(timer);
+    expect(await proc.exited, text).toBe(0);
+    const said = readFileSync(typed, "utf8");
+    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "agent-bus status"].map(x => `${x} ${REFUSED}`));
+    expect(said.split("would reach").length).toBe(6);
+    // With the session's file it is the test's bus; the version needs none.
+    expect(readFileSync(kept, "utf8")).not.toBe("none\n");
+    expect(readFileSync(done, "utf8")).toBe("kept\n--version\n");
+    expect([reached(), existsSync(ran)]).toEqual([0, false]);
+  } finally { bus.stop(true); }
+}), 60_000);

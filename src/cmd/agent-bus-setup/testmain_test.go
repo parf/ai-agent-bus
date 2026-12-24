@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/api"
 )
 
 // realToolDirs are the host's system directories. No test may resolve a
@@ -22,6 +24,7 @@ var realToolDirs = []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}
 var testToolDirs []string
 
 func TestMain(m *testing.M) {
+	api.BlockHostSocketsForTests() // setup asks the node's daemon; a test's own one never listens there
 	empty, err := os.MkdirTemp("", "setup-tools-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

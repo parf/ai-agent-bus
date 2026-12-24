@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Bus, BusError, defaultName } from "../mcp/bus.ts";
+import { guardedBuild, refusal } from "./bus-guard.ts";
 import { hash } from "./sessions.ts";
 import { rowsIn } from "./smoke-rows.ts";
 import { startPush } from "../mcp/push.ts";
@@ -10,6 +11,11 @@ const { releaseIdle } = await import(process.env.AB_RENAME_IDENTITY_MODULE || ".
 const root = resolve(import.meta.dir, "../../tmp/rename-smoke");
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, "run-"));
+if (!process.env.AGENT_BUS_ADDR) throw new Error("the rename smoke needs the address of its own scratch bus");
+process.env.AB_TEST_BUS = process.env.AGENT_BUS_ADDR;
+const wrong = refusal(process.env);
+if (wrong) throw new Error(`test guard: ${wrong}`);
+const build = guardedBuild(process.env.LAUNCHER_BUILD || import.meta.dir, join(dir, "guarded"));
 const owner = new Bus();
 const first = await owner.status();
 const me = first.you;
@@ -163,7 +169,7 @@ try {
       TEST_EVENTS: events, TEST_TITLE: `Before ${runtime} ${process.pid}`, TEST_RENAME: title,
       TEST_SESSION_ID: id, TEST_TITLE_FILE: join(dir, runtime + ".title"), XDG_STATE_HOME: state, CODEX_BIN: executable, OPENCODE_BIN: executable,
     };
-    const launcher = resolve(process.env.LAUNCHER_BUILD || import.meta.dir, `ab-${runtime}`);
+    const launcher = join(build, `ab-${runtime}`);
     const proc = Bun.spawn([launcher], { cwd, env, stdout: "pipe", stderr: "pipe", detached: true });
     const err = capture(proc.stderr);
     const output = capture(proc.stdout);
