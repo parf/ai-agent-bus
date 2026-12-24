@@ -33,6 +33,8 @@ export type ReceiverDeps = {
   load: () => Promise<string | undefined>;
   save: (value: string) => Promise<void>;
   log: (line: string) => void;
+  /** For the agent's page on the bus: what a person has to act on, and that it is over. */
+  entry: (level: "alert" | "notice", text: string) => void;
   signal: AbortSignal;
 };
 // tick: between two looks at the list. full: between two whole lists. poll: how long the server holds a
@@ -78,6 +80,7 @@ export class Receiver {
   private savedAt = 0;
   private overCapAt = 0;
   private down?: string;
+  private alerted?: LoginRefused; // the refusal the page's alert is about
   private up: () => void = () => {};
   private isUp: Promise<void> = Promise.resolve();
   private nudge = new AbortController();
@@ -123,12 +126,13 @@ export class Receiver {
         await this.tick();
         wait = this.timing.retryMs;
         if (this.down !== undefined) { this.deps.log("receiving goes on"); this.down = undefined; }
+        if (this.alerted) { this.deps.entry("notice", "the server accepts the login again"); this.alerted = undefined; }
         this.up();
         await this.rest(this.timing.tickMs, true);
       } catch (e) {
         if (e instanceof Stopped || this.deps.signal.aborted) break;
         this.close(e);
-        // A refused login rests in the client, so that a changed Secret is noticed at the next look.
+        // A refused login ends in the client, so that a changed Secret is noticed at the next look.
         if (e instanceof LoginRefused) { await this.rest(this.timing.tickMs); continue; }
         const limited = e instanceof Down ? e.limitedS : undefined;
         await this.rest(Math.max(wait, (limited ?? 0) * 1000));
@@ -143,7 +147,8 @@ export class Receiver {
   // Everything waits for the list loop, the only one that asks a failing server again.
   private close(e: unknown): void {
     const why = e instanceof Error ? e.message.slice(0, 200) : "unknown";
-    if (this.down !== why) this.deps.log(`warning: nothing arrives now: ${why}; asking again`);
+    if (this.down !== why) this.deps.log(`warning: nothing arrives now: ${why}${e instanceof LoginRefused ? "" : "; asking again"}`);
+    if (e instanceof LoginRefused && e.last && this.alerted !== e) { this.alerted = e; this.deps.entry("alert", `stopped: ${why}`); } // the page shows 200 characters
     if (this.down === undefined) this.isUp = new Promise(done => { this.up = done; });
     this.down = why;
   }

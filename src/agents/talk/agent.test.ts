@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawn, type Subprocess } from "bun";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Bus, type Message } from "../../clients/typescript/src/index.js";
 import { identity, startFixture, type Fixture } from "../slack/daemon.ts";
@@ -18,12 +19,12 @@ const logs = async () => (log ? await Bun.file(log).text() : "");
 const secret = (text: string) => fx.call(fx.ownerToken, "POST", "/secret", { name: self, secret: text });
 const configure = (config: object) => fx.call(fx.ownerToken, "POST", "/configure", { name: self, config });
 const good = () => `TALK_USER=agentbus\nTALK_APP_PASSWORD=${password}\n`;
-function launch(env: Record<string, string> = {}): Subprocess {
+function launch(env: Record<string, string> = {}, ...options: string[]): Subprocess {
   log = join(fx.dir, `talk-${++runs}.log`);
-  return spawn(["bun", "talk.ts"], { cwd: import.meta.dir, env: { ...process.env, AGENT_BUS_ADDR: fx.socket, AGENT_BUS_TOKEN: token, AGENT_BUS_NAME: self, ...env } as Record<string, string>, stdout: Bun.file(log), stderr: Bun.file(log) });
+  return spawn(["bun", ...options, "talk.ts"], { cwd: import.meta.dir, env: { ...process.env, AGENT_BUS_ADDR: fx.socket, AGENT_BUS_TOKEN: token, AGENT_BUS_NAME: self, ...env } as Record<string, string>, stdout: Bun.file(log), stderr: Bun.file(log) });
 }
-async function up(): Promise<void> {
-  agent = launch();
+async function up(...options: string[]): Promise<void> {
+  agent = launch({}, ...options);
   await until("the reader", async () => Number((await fx.call(fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(self)}`)).readers) > 0);
   await until("the first list", async () => (await ask("status")) === "ok");
 }
@@ -31,8 +32,8 @@ async function ask(what: string): Promise<string> {
   const r = await owner.call(self, "", { ask: what, timeout: 5000 } as any);
   return r.kind === "answer" ? r.message.body : r.kind;
 }
-async function call(body: string, as: Bus = owner): Promise<string> {
-  const r = await as.call(self, body, { timeout: 8000 });
+async function call(body: string, as: Bus = owner, to = self, timeout = 8000): Promise<string> {
+  const r = await as.call(to, body, { timeout });
   if (r.kind !== "answer") throw Error(`${body}: ${r.kind}\n${await logs()}`);
   everything.push(r.message.body);
   return r.message.body;
@@ -221,11 +222,33 @@ test("a stop is quick, and the next start goes on: links, subscriptions, tags an
   expect(JSON.parse(await call(`sub add #team ${alphaName} later`)).id).toMatch(/^[0-9a-f]{12}$/);
 }, 60_000);
 
-test("a changed login works without a restart, and a wrong one is said, not retried", async () => {
+test("a changed login works without a restart; a wrong one is tried twice, and then the agent's page has one alert", async () => {
+  // The clock of this agent is a minute ahead for as long as there is that file.
+  const clock = join(fx.dir, "clock.ts"), ahead = join(fx.dir, "ahead");
+  await Bun.write(clock, `import { existsSync } from "node:fs"; const now = Date.now; Date.now = () => now() + (existsSync(${JSON.stringify(ahead)}) ? 61_000 : 0);`);
+  agent!.kill("SIGTERM"); await agent!.exited;
+  await up("--preload", clock);
+  // There is no log before its first entry.
+  const page = async (level: string): Promise<string[]> => (JSON.parse(await call(JSON.stringify({ method: "read", log: self }), owner, "#bus")).rings?.[level] ?? []).map((e: any) => e.text);
+  const alerts = async () => (await page("alert")).filter(text => text.startsWith("stopped: "));
+  const refused = () => fake.requests.filter(r => r.path.endsWith("/user")).length;
   await secret(`TALK_USER=agentbus\nTALK_APP_PASSWORD=wrong-${password}\n`);
   fake.requests.length = 0;
-  for (const body of ["whoami", "read", "post hi"]) expect(await call(body)).toStartWith("error: the server refused the login (401); check TALK_USER and TALK_APP_PASSWORD in the Secret.");
-  expect(fake.requests.filter(r => r.path.endsWith("/user") || r.method === "POST").length).toBe(1);
+  const all = () => Promise.all(["whoami", "read", "post hi", "channels", "users"].map(body => call(body, owner, self, 120_000)));
+  for (const answer of await all()) expect(answer).toMatch(/^error: the server refused the login \(401\) at [\d-]+ [\d:]+ UTC; check TALK_USER and TALK_APP_PASSWORD in the Secret\. It is tried once more after a minute$/);
+  expect([refused(), fake.asked(/./, "POST").length]).toEqual([1, 0]);
+  await Bun.write(ahead, "");
+  const said = await all();
+  await rm(ahead);
+  for (const answer of said) expect(answer).toMatch(/^error: the server refused the login \(401\) at [\d-]+ [\d:]+ UTC; check TALK_USER and create a new app password\. It is not tried again until the Secret or server changes, or the agent restarts$/);
+  // The receiving side leaves the old login too, though the server would still take it. A new subscription
+  // makes it look at once.
+  expect(JSON.parse(await call(`sub add #team ${alphaName} zebra`)).id).toBeString();
+  await until("the alert", async () => (await alerts()).length > 0);
+  fake.requests.length = 0;
+  await all();
+  expect(fake.requests.length).toBe(0);
+  expect(await alerts()).toEqual([said[0]!.replace("error: ", "stopped: ")]);
   await secret(good());
   expect(await call("whoami")).toStartWith("agentbus (AgentBus) on ");
 }, 60_000);

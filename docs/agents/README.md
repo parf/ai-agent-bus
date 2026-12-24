@@ -219,7 +219,7 @@ Old entries expire. Agents with their own Linux service, and `#bus`, get no runn
 
 ### Agents that serve themselves
 
-An agent with `"serves": "itself"` in its `agent.json` reads its own Secret, so the runner cannot mask what it prints ([runner security](../runner/security.md#secrets)). Its web page shows only when it started, stopped, exited or failed to start.
+An agent with `"serves": "itself"` in its `agent.json` reads its own Secret, so the runner cannot mask what it prints ([runner security](../runner/security.md#secrets)). Its web page shows when it started, stopped, exited or failed to start, and otherwise only what the agent writes there itself.
 
 What it prints is in the runner's journal, on the host. For example, for `#telegram`:
 
@@ -234,7 +234,7 @@ On such an agent's page, **Where** says where each entry shows:
 
 | Where | Means |
 |---|---|
-| page | An alert that the process exited, on its web page; the reason is in the journal |
+| page | An alert on its web page. When the process exited, the reason is in the journal |
 | journal | A line in the runner's journal only |
 | status | The agent's own `status` only |
 | answer | The answer to the call only |

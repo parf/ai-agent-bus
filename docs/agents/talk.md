@@ -221,7 +221,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 ### Limits and errors
 
 - A post is sent once. When the server's answer is lost, the caller is told that the message may have been posted.
-- After a refused login the agent waits a minute, then longer each time, up to half an hour: Nextcloud slows down an address that keeps failing. A changed Secret is tried at once.
+- **A refused login is tried twice, a minute apart, and then not again** until you change the Secret or `server`, or restart the agent. Nextcloud counts refused logins for your whole address, so more tries could shut out everybody behind it. Until then every call that needs the server says at once when the login was refused.
 - The login goes only to `server`: a redirect is refused, and the server's certificate must be one that the runner's host trusts.
 - The server limits the length of a text, usually to 32,000 characters. A session's long answer is split into at most eight messages.
 - A message that cannot be delivered is tried three times, then logged and skipped. One the bus may have delivered is not sent again.
@@ -242,11 +242,12 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 ## Warnings and alerts
 
-`#talk` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits. **Where** says where to find each of these.
+`#talk` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits, and one alert that it writes there itself. **Where** says where to find each of these.
 
 | Where | When | What to do |
 |---|---|---|
 | page | A Secret key or `server` is missing, or the Configuration is malformed at start, so it does not run | Fix what the journal names, then reload the runner |
+| page | “stopped: the server refused the login (401)”: it was refused twice, so nothing arrives and nothing can be read or posted. A notice says when the server accepts the login again | Check `TALK_USER`, create a new app password and store both; the agent takes them within ten seconds |
 | journal | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
 | journal | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
 | journal | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
@@ -259,7 +260,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 | If you see this | Do this |
 |---|---|
-| “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both |
+| “the server refused the login (401)” | Check `TALK_USER`, create a new app password and store both. To try the same login again, restart the agent: `agent-bus call '#runner@node.example' 'restart talk/office'` |
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
 | “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
 | “the account is not in #team” | Add the account to that conversation |

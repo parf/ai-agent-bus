@@ -1,6 +1,6 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { FakeTalk, ocs } from "./fake-talk.ts";
-import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, Stopped, Talk, talkCall, whyNoList, whyNot, type Login } from "./talkapi.ts";
+import { chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, Stopped, Talk, talkCall, whyNoList, whyNot, type Answer, type Login } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
 setDefaultTimeout(30_000);
 
@@ -54,33 +54,116 @@ test("a 429 is tried again once, only when it says how long and the deadline all
   limit("5"); expect((await talkCall(login, me, Date.now() + 2000)).status).toBe(429); expect(fake.requests.length).toBe(1);
 });
 
-test("a refused login rests, for everybody's calls, until it changes or the rest is over", async () => {
+// The fake refuses a wrong password with a 401, as Nextcloud does; `minutes` moves this process's clock.
+const now = Date.now;
+let minutes = 0;
+beforeEach(() => { minutes = 0; Date.now = () => now() + minutes * 60_000; });
+afterEach(() => { Date.now = now; });
+const refusal = async (f: Promise<unknown>): Promise<LoginRefused> => { const e = await thrown(f); expect(e).toBeInstanceOf(LoginRefused); return e; };
+const paths = () => fake.requests.map(r => `${r.method} ${r.path}`);
+/** The status a call ends with, or the name of what it throws. */
+const ends = (f: Promise<Answer>) => f.then(a => a.status, e => e.name);
+
+test("a refused login is tried twice in a day whoever calls, and a changed one as often", async () => {
   start();
-  const talk = new Talk(), wrong = { ...login, password: "wrong" }, now = Date.now;
-  let minutes = 0;
-  Date.now = () => now() + minutes * 60_000;
-  const good = () => talk.call(login, me).then(a => a.status, e => e.name);
-  // How many requests a call with the wrong login makes: 1 when it is tried, 0 while it rests.
-  const tries = async (r: Parameters<Talk["call"]>[1] = me) => { fake.requests.length = 0; expect(await thrown(talk.call(wrong, r))).toBeInstanceOf(LoginRefused); return fake.requests.length; };
+  const talk = new Talk();
+  // The list is looked at every ten seconds, and now and then five callers come at once.
+  const day = async (login: Login) => {
+    const tried: number[] = [], from = minutes;
+    fake.requests.length = 0;
+    for (let look = 0; look < 6 * 60 * 24; look++, minutes = from + look / 6) {
+      const calls = [me, ...(look % 30 === 0 ? [post, me, post, me, post] : [])].map(r => refusal(talk.call(login, r))), before = tried.length;
+      await Promise.all(calls);
+      while (tried.length < fake.requests.length) tried.push(look * 10);
+      expect(tried.length - before).toBeLessThanOrEqual(1);
+    }
+    return tried;
+  };
+  expect(await day({ ...login, password: "wrong" })).toEqual([0, 60]);
+  expect(await day({ ...login, password: "wrong as well" })).toEqual([0, 60]);
+  expect(paths()).toEqual([`GET ${mePath}`, `GET ${mePath}`]);
+  expect(await ends(talk.call(login, post))).toBe(201); // the right one works at once
+});
+
+test("a refusal says when it was, and whether the login is tried again", async () => {
+  start();
+  const talk = new Talk(), wrong = { ...login, password: "wrong" }, at = () => new Date(Date.now()).toISOString().slice(0, 16).replace("T", " ");
+  const first = at(), once = await refusal(talk.call(wrong, post));
+  expect(once.message).toBe(`the server refused the login (401) at ${first} UTC; check TALK_USER and TALK_APP_PASSWORD in the Secret. It is tried once more after a minute`);
+  minutes = 5;
+  const second = at(), twice = await refusal(talk.call(wrong, post));
+  minutes = 700;
+  expect((await refusal(talk.call(wrong, me))).message).toBe(twice.message);
+  expect(twice.message).toBe(`the server refused the login (401) at ${second} UTC; check TALK_USER and create a new app password. It is not tried again until the Secret or server changes, or the agent restarts`);
+});
+
+test("one request alone tries a new login, and what the server says to it holds for all who wait", async () => {
+  start();
+  const talk = new Talk(), five = (login: Login) => Promise.allSettled(Array.from({ length: 5 }, () => talk.call(login, post)));
+  const first = (answer: () => Response) => { fake.requests.length = 0; fake.rules = [{ path: /user$/, times: 1, answer: async () => { await Bun.sleep(30); return answer(); } }]; };
+  first(() => ocs(401, []));
+  for (const r of await five({ ...login })) expect((r as PromiseRejectedResult).reason).toBeInstanceOf(LoginRefused);
+  expect(paths()).toEqual([`GET ${mePath}`]);
+  // A server that fails says nothing of the login: nobody's request is sent, and the next call tries again.
+  const same = { ...login };
+  first(() => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }));
+  for (const r of await five(same)) expect((r as PromiseFulfilledResult<any>).value).toMatchObject({ status: 503, maintenance: true });
+  expect(paths()).toEqual([`GET ${mePath}`]);
+  first(() => new Response("<html>login</html>"));
+  for (const r of await five(same)) expect(whyNot((r as PromiseFulfilledResult<any>).value)).toContain("not Nextcloud Talk's");
+  expect(paths()).toEqual([`GET ${mePath}`]);
+  first(() => ocs(200, { id: "agentbus" }));
+  for (const r of await five(same)) expect((r as PromiseFulfilledResult<any>).value.status).toBe(201);
+  expect(paths()).toEqual([`GET ${mePath}`, ...Array(5).fill(`POST ${post.path}`)]);
+  // Once accepted, a login is not asked about again.
+  first(() => ocs(401, []));
+  expect(await ends(talk.call(same, post))).toBe(201);
+  // Who the account is takes that one request and no other.
+  fake.rules = []; fake.requests.length = 0;
+  expect((await talk.call({ ...login }, me)).data.id).toBe("agentbus");
+  expect(fake.requests.length).toBe(1);
+  // The connection is cut under that request: nothing of the others' was sent.
+  const cutter = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: s => { s.end(); } } });
+  try {
+    const none = await thrown(talk.call({ ...login, server: `http://127.0.0.1:${cutter.port}` }, post));
+    expect(none).toBeInstanceOf(NoAnswer); expect(none.reached).toBe(false);
+  } finally { cutter.stop(true); }
+  const cut = new AbortController(), stopping = new Talk(cut.signal);
+  fake.rules = [{ path: /user$/, answer: async () => { await Bun.sleep(5000); return ocs(200, null); } }];
+  const waiting = thrown(stopping.call(login, post));
+  setTimeout(() => cut.abort(), 30);
+  expect(await waiting).toBeInstanceOf(Stopped);
+});
+
+test("a login that ends in use is tried once more after a minute; a hiccup of the server costs that minute", async () => {
+  start();
+  const talk = new Talk(), works = async () => expect(await ends(talk.call(login, post))).toBe(201);
+  const asks = async (n: number, r: Parameters<Talk["call"]>[1] = post) => { fake.requests.length = 0; const e = await refusal(talk.call(login, r)); expect(fake.requests.length).toBe(n); return e.last; };
   let release = () => {};
   const slow = new Promise<void>(done => { release = done; });
-  try {
-    // A long request begun before the first refusal: its own refusal comes late.
-    fake.rules = [{ path: /user/, times: 1, answer: async () => { await slow; return ocs(401, []); } }];
-    const late = thrown(talk.call(wrong, me));
-    while (fake.requests.length === 0) await Bun.sleep(1);
-    expect(await tries()).toBe(1);
-    expect([await tries(), await tries(post)]).toEqual([0, 0]); // Nextcloud counts every failure against the whole address
-    expect(await good()).toBe(200); // a changed Secret works at once
-    expect(await tries()).toBe(0);
-    minutes = 1.1; expect(await tries()).toBe(1);
-    release(); expect(await late).toBeInstanceOf(LoginRefused);
-    minutes = 2.9; expect(await tries()).toBe(0); // the second rest is twice as long, and the late one did not shorten it
-    minutes = 3.3; expect(await tries()).toBe(1);
-    for (let i = 0; i < 8; i++) { minutes += 31; await tries(); } // … and none is longer than half an hour
-    minutes += 31; expect(await tries()).toBe(1);
-    expect(await good()).toBe(200);
-  } finally { Date.now = now; release(); }
+  await works();
+  // A long request under way is refused late: it neither counts as the second try nor moves the minute.
+  fake.rules = [{ path: /room$/, times: 1, answer: async () => { await slow; return ocs(401, []); } }];
+  const late = refusal(talk.call(login, { method: "GET", path: "/ocs/v2.php/apps/spreed/api/v4/room" }));
+  while (fake.requests.length < 3) await Bun.sleep(1);
+  const password = fake.accounts.get("agentbus")!.password;
+  fake.accounts.get("agentbus")!.password = "changed";
+  expect(await asks(1)).toBe(false);
+  minutes = 0.9;
+  release(); expect((await late).last).toBe(false);
+  expect(await asks(0)).toBe(false); expect(await asks(0, me)).toBe(false);
+  minutes = 1.1;
+  // The server fails at that moment: that is no refusal, so the try is still to come.
+  fake.rules = [{ path: /user$/, times: 1, answer: () => ocs(429, null) }];
+  expect(await ends(talk.call(login, post))).toBe(429);
+  fake.accounts.get("agentbus")!.password = password;
+  await works();
+  // Accepted again, so the next refusal is a first one.
+  fake.accounts.get("agentbus")!.password = "changed";
+  expect(await asks(1)).toBe(false);
+  minutes = 2.2; expect(await asks(1)).toBe(true);
+  fake.accounts.get("agentbus")!.password = password;
+  for (minutes of [3.3, 60, 1500, 100_000]) expect(await asks(0)).toBe(true);
 });
 
 test("no answer is told apart from a refusal, with whether the request may have arrived", async () => {

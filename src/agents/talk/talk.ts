@@ -19,7 +19,7 @@ import { parseCall, type Call } from "./parse.ts";
 import { readable, Receiver, type Me, type Room } from "./receive.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { TalkRouter } from "./routing.ts";
-import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
+import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, signedIn, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
 
 const log = (line: string): void => console.error(`talk: ${line}`);
 const name = (process.env.AGENT_BUS_NAME ?? "").trim().toLowerCase();
@@ -28,8 +28,8 @@ if (!name) {
   process.exit(1);
 }
 const bus = Bus.connect({ expectName: name });
-const talk = new Talk();
 const stop = new AbortController();
+const talk = new Talk(stop.signal);
 
 /** What the agent needs is not there: `unconfigured` when a person has to set it, else the bus failed. */
 class NotReady extends Error {
@@ -47,8 +47,17 @@ async function configuration(): Promise<Config> {
   return (lastConfig = parsed);
 }
 
-/** Where to ask and as whom. Never from the process environment: that is the runner's. */
-async function login(config?: Config): Promise<Login> {
+let known: Login | undefined, reading: Promise<unknown> = Promise.resolve();
+/** Where to ask and as whom. The same login stays the same object, because what the server said of it is kept
+ *  with that object (./talkapi.ts Talk). So it is read one call after another: of two readings at once, the
+ *  later to end could bring the old login back, and its tries would begin again. */
+function login(config?: Config): Promise<Login> {
+  const mine = reading.then(() => readLogin(config));
+  reading = mine.catch(() => {});
+  return mine;
+}
+/** Never from the process environment: that is the runner's. */
+async function readLogin(config?: Config): Promise<Login> {
   let env: Record<string, string>;
   try { env = parseEnvFile("the bus secret", (await bus.record(name).secret()).reveal()); }
   catch (e) { const f = secretFault(e); throw new NotReady(f.message, f.kind !== "bus"); }
@@ -56,16 +65,17 @@ async function login(config?: Config): Promise<Login> {
   if (!user || !password) throw new NotReady(`${user ? "TALK_APP_PASSWORD" : "TALK_USER"} is not set in the Secret`, true);
   const { server } = config ?? await configuration();
   if (!server) throw new NotReady("server is not set in the Configuration", true);
-  return { server, user, password };
+  const now = { server, user, password };
+  return known && sameLogin(known, now) ? known : (known = now);
 }
 
 // Who the account is, as the server says; asked again after any change of the login or the address.
 let session: { login: Login; me: Me } | undefined;
 async function me(): Promise<Me> {
   const current = await login();
-  if (session && sameLogin(session.login, current)) return session.me;
+  if (session?.login === current) return session.me;
   const a = await talk.call(current, { method: "GET", path: mePath }, Date.now() + 30_000, stop.signal);
-  if (a.status !== 200 || typeof a.data?.id !== "string" || a.data.id === "") throw Error(whyNot(a, "that server"));
+  if (!signedIn(a)) throw Error(whyNot(a, "that server"));
   session = { login: current, me: { server: current.server, user: a.data.id } };
   return session.me;
 }
@@ -198,7 +208,7 @@ async function users(call: Extract<Call, { method: "users" }>, deadline: number)
 async function whoami(deadline: number): Promise<Result> {
   const who = await login();
   const a = await talk.call(who, { method: "GET", path: mePath }, deadline);
-  if (a.status !== 200 || typeof a.data?.id !== "string") return fail(whyNot(a, "that server"));
+  if (!signedIn(a)) return fail(whyNot(a, "that server"));
   const b = await talk.call(who, { method: "GET", path: capabilitiesPath }, deadline);
   if (b.status !== 200 || !b.data) return fail(whyNot(b, "that server"));
   const version = (v: unknown) => (typeof v === "string" && /^[\w.+ -]{1,40}$/.test(v) ? v : "unknown");
@@ -286,8 +296,14 @@ const router = new TalkRouter({
     return posted.id;
   },
 });
+/** An entry in the agent's own log on the bus, which its page shows. The error output of an agent that serves
+ *  itself stays in the journal (docs/agents/talk.md#warnings-and-alerts). */
+async function entry(level: "alert" | "notice", text: string): Promise<void> {
+  const r = await bus.call("#bus", JSON.stringify({ method: "write", log: name, level, text }), { timeout: 10_000 }).catch(() => undefined);
+  if (r?.kind !== "answer" || r.message.body.startsWith("error:")) log(`warning: the bus did not take the ${level}: ${text}`);
+}
 const receiver = new Receiver({
-  me, log, signal: stop.signal,
+  me, log, entry, signal: stop.signal,
   call: r => talk.call(session!.login, r, Date.now() + 90_000, stop.signal),
   handle: async (m, room) => { if (m.reply_to) await Promise.all(posting); await router.event(m, room); },
   needed: async () => [...router.active(), ...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],

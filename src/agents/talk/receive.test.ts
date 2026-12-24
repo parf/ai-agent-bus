@@ -5,7 +5,7 @@ import { FakeTalk, ocs } from "./fake-talk.ts";
 import type { TalkMessage } from "./message.ts";
 import { Receiver, windowS, type Room, type Timing } from "./receive.ts";
 import { TalkRouter } from "./routing.ts";
-import { LoginRefused, mePath, Talk, whyNot, type Login } from "./talkapi.ts";
+import { mePath, Talk, whyNot, type Login } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
 setDefaultTimeout(30_000);
 
@@ -19,6 +19,9 @@ const until = async (what: string, good: () => boolean, ms = 10_000) => {
 class Run {
   heard: { m: TalkMessage; room: Room }[] = [];
   lines: string[] = [];
+  entries: string[] = [];
+  /** Set: who the account is cannot be found out, for this reason. */
+  unknown?: string;
   need = new Set<string>();
   polls = 10;
   hook?: (m: TalkMessage, room: Room) => Promise<void>;
@@ -26,10 +29,11 @@ class Run {
   readonly stop = new AbortController();
   readonly receiver: Receiver;
   private done?: Promise<void>;
-  constructor(readonly fake: FakeTalk, readonly login: Login, public kept?: string, timing: Partial<Timing> = {}) {
-    const talk = new Talk();
+  constructor(readonly fake: FakeTalk, public login: Login, public kept?: string, { againMs, ...timing }: Partial<Timing & { againMs: number }> = {}) {
+    const talk = new Talk(this.stop.signal, againMs);
     this.receiver = new Receiver({
       me: async () => {
+        if (this.unknown) throw Error(this.unknown);
         const a = await talk.call(this.login, { method: "GET", path: mePath }, undefined, this.stop.signal);
         if (a.status !== 200) throw Error(whyNot(a, "that server"));
         return { server: this.login.server, user: a.data.id };
@@ -38,7 +42,7 @@ class Run {
       handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); },
       needed: async () => this.need, maxPolls: () => this.polls,
       load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.kept = v; },
-      log: line => this.lines.push(line), signal: this.stop.signal,
+      log: line => this.lines.push(line), entry: (level, text) => this.entries.push(`${level}: ${text}`), signal: this.stop.signal,
     }, { ...fast, ...timing });
   }
   async start(): Promise<this> { await this.receiver.load(); this.done = this.receiver.run(); await until("the first list", () => this.receiver.status() === "ok"); return this; }
@@ -50,7 +54,7 @@ class Run {
 
 let fake: FakeTalk, me: Login;
 const runs: Run[] = [];
-const agent = (kept?: string, timing: Partial<Timing> = {}) => { const r = new Run(fake, me, kept, timing); runs.push(r); return r; };
+const agent = (kept?: string, timing: ConstructorParameters<typeof Run>[3] = {}) => { const r = new Run(fake, me, kept, timing); runs.push(r); return r; };
 const begin = () => { fake = new FakeTalk(); me = fake.account("agentbus", "AgentBus"); fake.account("ann", "Ann Lee"); };
 afterEach(async () => { for (const r of runs.splice(0)) await r.end(); fake?.stop(); });
 const spots = (r: Run) => JSON.parse(r.kept!).rooms;
@@ -333,16 +337,43 @@ test("a refused login is tried rarely, and a changed one at the next look", asyn
   begin();
   fake.room("team1234", ["agentbus", "ann"]);
   const good = me; me = { ...me, password: "revoked" };
-  const r = agent();
-  await r.receiver.load();
+  const r = agent(undefined, { againMs: 200 });
   const running = r.start().catch(() => {});
   await until("the refusal", () => r.lines.length > 0);
-  await Bun.sleep(150);
-  expect(fake.requests.length).toBe(1);
-  expect(r.lines[0]).toBe(`warning: nothing arrives now: ${new LoginRefused().message}; asking again`);
-  (r as { login: Login }).login = good;
+  expect(r.lines[0]).toMatch(/^warning: nothing arrives now: the server refused the login \(401\) at .* It is tried once more after a minute$/);
+  expect(r.entries).toEqual([]);
+  await until("the second one", () => r.lines.length > 1);
+  await Bun.sleep(400);
+  expect(fake.requests.length).toBe(2);
+  const why = /^warning: nothing arrives now: (.*)$/.exec(r.lines[1]!)![1]!;
+  expect(why).toMatch(/It is not tried again until the Secret or server changes, or the agent restarts$/);
+  expect(r.receiver.status()).toBe(`nothing arrives now: ${why}`);
+  // One alert, also when something else is the matter for a while. The bus keeps 200 characters of it.
+  r.unknown = "the bus did not answer";
+  await until("the other trouble", () => r.lines.length > 2);
+  r.unknown = undefined;
+  await until("the refusal again", () => r.lines.length > 3);
+  expect(r.entries).toEqual([`alert: stopped: ${why}`]);
+  expect(`stopped: ${why}`.length).toBeLessThanOrEqual(200);
+  r.login = good;
   await running;
   expect(r.receiver.status()).toBe("ok");
+  await r.looks();
+  expect(r.lines.slice(4)).toEqual(["receiving goes on"]);
+  expect(r.entries.slice(1)).toEqual(["notice: the server accepts the login again"]);
+});
+
+test("a login that ends while conversations are watched is asked for twice in all", async () => {
+  begin();
+  for (const token of ["team1234", "team5678"]) fake.room(token, ["agentbus", "ann"]);
+  const r = agent(undefined, { againMs: 500, pollS: 1 }); r.need = new Set(["team1234", "team5678"]);
+  await r.start();
+  await until("the polls", () => fake.held === 2);
+  fake.accounts.get("agentbus")!.password = "changed";
+  fake.requests.length = 0;
+  await until("the alert", () => r.entries.length > 0);
+  await Bun.sleep(1200); // the polls held since before have ended by now
+  expect(fake.requests.length).toBe(2);
   expect(r.lines.length).toBe(2);
 });
 

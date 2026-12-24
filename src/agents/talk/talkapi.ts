@@ -28,10 +28,12 @@ export class DeadlinePassed extends Error {
 export class NoAnswer extends Error {
   constructor(readonly code: string, readonly reached: boolean) { super(`the server did not answer${code ? ` (${code})` : ""}`); this.name = "NoAnswer"; }
 }
-/** The server refused this very login a moment ago. */
+/** The server refused this very login. After the `last` time it is not tried again. */
 export class LoginRefused extends Error {
-  constructor() {
-    super("the server refused the login (401); check TALK_USER and TALK_APP_PASSWORD in the Secret. The same login is tried again after a while, a changed one at once");
+  constructor(readonly at: number, readonly last: boolean) {
+    super(`the server refused the login (401) at ${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC; ${last
+      ? "check TALK_USER and create a new app password. It is not tried again until the Secret or server changes, or the agent restarts"
+      : "check TALK_USER and TALK_APP_PASSWORD in the Secret. It is tried once more after a minute"}`);
     this.name = "LoginRefused";
   }
 }
@@ -98,24 +100,48 @@ export async function talkCall(login: Login, r: Request, deadline = Date.now() +
   return first;
 }
 
-const firstRefusalMs = 60_000, longestRefusalMs = 30 * 60_000;
-/** The calls of one agent. After a 401 the same login rests, longer each time: Nextcloud slows down and
- *  then blocks an address that keeps failing, and with it everybody else behind that address. */
+/** The account's own page, which only an accepted login is given. */
+export const signedIn = (a: Answer): boolean => a.status === 200 && typeof a.data?.id === "string" && a.data.id !== "";
+
+const secondTryMs = 60_000;
+/** The calls of one agent. Nextcloud counts every refused login against the whole address, and with it against
+ *  everybody else behind that address. So one request alone tries a new login, for everybody who waits. A
+ *  refused one is tried once more after a minute and then never again; only a changed login is a new one, and
+ *  that is another object (./talk.ts login). */
 export class Talk {
-  private refused?: { login: Login; until: number; restMs: number };
-  constructor(private readonly restMs = firstRefusalMs) {}
+  private readonly accepted = new WeakSet<Login>();
+  private readonly refused = new WeakMap<Login, LoginRefused>();
+  private readonly trying = new WeakMap<Login, Promise<Answer>>();
+  constructor(private readonly stop?: AbortSignal, private readonly againMs = secondTryMs) {}
+
   async call(login: Login, r: Request, deadline?: number, signal?: AbortSignal): Promise<Answer> {
-    const before = this.refused && sameLogin(this.refused.login, login) ? this.refused : undefined;
-    if (before && Date.now() < before.until) throw new LoginRefused();
-    const a = await talkCall(login, r, deadline, signal);
-    if (a.status === 401) {
-      // Only a try after the rest makes the next one longer; a request begun before it, and refused late,
-      // leaves the rest as it is.
-      const restMs = before ? Math.min(before.restMs * 2, longestRefusalMs) : this.restMs;
-      if (!this.refused || Date.now() >= this.refused.until || !sameLogin(this.refused.login, login)) this.refused = { login, until: Date.now() + restMs, restMs };
-      throw new LoginRefused();
+    if (!this.accepted.has(login)) {
+      let trying = this.trying.get(login);
+      if (!trying) this.trying.set(login, trying = this.try(login).finally(() => this.trying.delete(login)));
+      const a = await trying;
+      // A server that fails now would fail this request as well, so it is not sent.
+      if (r.path === mePath || !signedIn(a)) return a;
     }
-    if (before) this.refused = undefined;
+    const a = await talkCall(login, r, deadline, signal);
+    if (a.status !== 401) return a;
+    // Several requests can be under way when the login ends; the first refusal begins the minute.
+    if (this.accepted.delete(login)) this.refused.set(login, new LoginRefused(Date.now(), false));
+    throw this.refused.get(login)!;
+  }
+
+  private async try(login: Login): Promise<Answer> {
+    const before = this.refused.get(login);
+    if (before && (before.last || Date.now() - before.at < this.againMs)) throw before;
+    let a: Answer;
+    try { a = await talkCall(login, { method: "GET", path: mePath }, Date.now() + 30_000, this.stop); }
+    // What those who wait wanted to send was not sent.
+    catch (e) { throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e; }
+    if (a.status === 401) {
+      const refused = new LoginRefused(Date.now(), before !== undefined);
+      this.refused.set(login, refused);
+      throw refused;
+    }
+    if (signedIn(a)) this.accepted.add(login);
     return a;
   }
 }
