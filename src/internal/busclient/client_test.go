@@ -301,7 +301,7 @@ func TestNoMethodTellsTheTokenWhateverTheDaemonAnswers(t *testing.T) {
 						t.Errorf("a daemon that %s: the token is in the body of a refusal: %s", what, body)
 					}
 				}
-				if strings.Contains(what, "identity in") && !failed && m.Name != "AnswerWarning" {
+				if strings.Contains(what, "identity in") && !failed && m.Name != "AnswerWarning" && m.Name != "CanAnswer" {
 					t.Errorf("%s made nothing of a daemon that %s", m.Name, what)
 				}
 				called++

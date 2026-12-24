@@ -94,6 +94,7 @@ the same topic + tag**, and the caller waits for it:
 | receiver | `consume` its inbox, optionally `ack` (got it), do the work, `reply`, or `done` when finished without an answer |
 | deadline | the caller's, and it **travels with the request** so the receiver can give up early — see below. The message's TTL is a different bound, and is what stops a late answer arriving |
 
+- **A request that got no answer may have been carried out.** Check what came of it before you send it again.
 - The bus adds one thing here: a send with a wait that names the sender itself as its `reply-to`, with a topic and a tag, **holds the reply** for the sender's own filtered read until its deadline (the CLI `call` and the MCP `ab_call` send that).
 - A self-ask with a wait can hold its reply on a separate topic and tag in its own inbox. Only a reply to that request is held.
 - The held reply remains subject to inbox capacity, overflow and TTL; an unfiltered reader can take a surviving reply when the hold ends.
@@ -339,8 +340,9 @@ A reply is an ordinary `send`. The client retains the consumed envelope and
 fills in its return destination, topic and tag for `reply <message-id>`.
 The receiver's ACL must admit the answerer, except that every record admits `#bus` ([answers](02-access.md#answers)).
 
-- After a direct agent request is accepted, the CLI and MCP can warn “may not answer” for the selected reply address. Check its Allow before expecting a reply. The CLI writes to stderr. MCP includes the warning in `ab_send` or a late `ab_call` result. Calls keep their original wait. MCP remembers a positive check for 60 seconds.
-- The check skips people, replies, receipts, `#bus`, queues, fan-out, mounts and agents with `deliver_to`. An unavailable check adds no warning.
+- **`call` and `ab_call` refuse at once** when the agent surely may not answer the reply address, and nothing is sent. Either the Allow of the reply address does not admit the agent, so add it there, or the agent or its owner is not active. If you need no answer, use `send`.
+- After a `send` or `ab_send`, the same check adds the warning “may not answer”. The CLI writes it to stderr, MCP into the result.
+- The check skips people, replies, receipts, `#bus`, queues, mounts and agents with `deliver_to`. A slow or failed check (0.2 s at most) sends without a word, so being sent is no promise of an answer. `ab_call` and `ab_send` can remember a yes for 60 seconds, except in the light client.
 
 - Reply context stays in the client: the MCP face keeps it in memory, and the CLI saves it for a later invocation.
 - The daemon separately holds bounded, temporary [reply reservations](#one-reader-per-inbox); it does not retain consumed envelopes for a later reply command.

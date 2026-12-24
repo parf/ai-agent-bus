@@ -4,7 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { answerWarnings } from "./answer-warning.ts";
+import { answerChecks } from "./answer-warning.ts";
 import { startTime } from "./face-mark.ts";
 import { faceCommand, leftBehind, LIGHT, noted, settle } from "./face-under-test.ts";
 import { CATALOGUE, EXAMPLES, lightCatalogue, lightExamples, lightSessionExamples, SESSION_EXAMPLES } from "./light-catalogue.ts";
@@ -909,7 +909,7 @@ both("ab_call stops on the daemon's reader cutoff and preserves the late route",
   expect(got.isError).toBe(false);
   expect(got.text).toContain("no read is waiting on #peer@test now");
   expect(got.text).toContain("The message is still queued");
-  expect(got.text).toContain("do not resend it");
+  expect(got.text).toContain("check before you send it again");
   expect(got.text).toContain(LIGHT ? "arrives on its own (topic question" : "ab_consume, topic question");
 });
 
@@ -955,7 +955,7 @@ both("an ab_call with no answer in time says it was accepted and how to collect 
   const got = await call("ab_call", { to: "#peer@test", text: "q", topic: "t1", wait: "200ms" });
   expect(got.isError).toBe(false);
   expect(got.text).toContain("no answer within 200ms");
-  expect(got.text).toContain("do not resend");
+  expect(got.text).toContain("check before you send it again");
   expect(got.text).toContain(`${LIGHT ? "arrives on its own (" : "ab_consume, "}topic t1, tag ${sends[0].tag}`);
   expect(consumes.length).toBeGreaterThan(0);
 });
@@ -984,29 +984,62 @@ both("ab_send answer warning follows acceptance and clears on a grant", async ()
   expect(paths).toEqual(["/send", "/lookup", "/may-send", "/send", "/lookup", "/may-send", "/send", ...(LIGHT ? ["/lookup", "/may-send"] : [])]); // only today's face remembers a grant
 });
 
-both("ab_call answer warning runs alongside the filtered wait", async () => {
-  let reading!: () => void;
-  const started = new Promise<void>(resolve => { reading = resolve; });
-  let sent = 0;
+both("ab_call sends nothing to an agent that may not answer, and asks as before without a sure no", async () => {
+  let may: unknown, sent = 0;
   const { call } = await face(async (_req, url) => {
     if (url.pathname === "/send") return Response.json({ message_id: String(++sent), from: "#face@test", to: "#peer@test" });
     if (url.pathname === "/lookup") return Response.json({ name: "#peer@test", kind: "agent" });
     if (url.pathname === "/may-send") {
-      await started;
-      return Response.json({ who: "#peer@test", may_send: false });
+      expect(url.searchParams.get("name")).toBe("#face@test");
+      expect(url.searchParams.get("who")).toBe("#peer@test");
+      if (may === "slow") await Bun.sleep(600);
+      return Response.json({ who: "#peer@test", may_send: may === "slow" ? false : may });
     }
-    if (url.pathname === "/consume") {
-      reading();
-      await Bun.sleep(400);
-      return new Response(null, { status: 204 });
-    }
+    if (url.pathname === "/consume") { await Bun.sleep(100); return new Response(null, { status: 204 }); }
     return new Response(null, { status: 404 });
   });
-  const result = await call("ab_call", { to: "#peer@test", text: "check", wait: "300ms" });
-  expect(sent).toBe(1);
-  expect(result.isError).toBe(false);
-  expect(result.text).toContain("the bus accepted 1");
-  expect(result.text).toContain("#peer@test may not answer #face@test");
+  const ask = (more = {}) => call("ab_call", { to: "#peer", text: "check", wait: "150ms", ...more });
+  may = false;
+  for (const got of [await ask(), await ask({ text: undefined, ask: "help" })]) {
+    expect(got.isError).toBe(true);
+    expect(got.text).toBe("Error: #peer@test may not answer #face@test, so nothing was sent: " +
+      "the Allow of #face@test does not admit #peer@test, or #peer@test is not active. Use ab_send instead if you need no answer.");
+  }
+  expect(sent).toBe(0);
+  let times = 0;
+  for (may of ["slow", null, true]) {
+    const got = await ask();
+    expect(got.isError).toBe(false);
+    expect(got.text).toContain(`the bus accepted ${++times} for #peer@test. The work may have been done; check before you send it again.`);
+    expect(sent).toBe(times);
+  }
+  // The price of remembering a yes: once the Allow is gone, today's face still sends for up to 60 s, and the text says
+  // what may have come of it. The light client remembers nothing.
+  may = false;
+  const stale = await ask();
+  expect(stale.isError).toBe(LIGHT);
+  expect(stale.text).toContain(LIGHT ? "nothing was sent" : "The work may have been done; check before you send it again.");
+  expect(sent).toBe(LIGHT ? times : times + 1);
+});
+
+both("ab_call counts its answer check against the wait", async () => {
+  let sent = 0;
+  const read = new Set<string | null>();
+  const { call } = await face(async (_req, url) => {
+    if (url.pathname === "/send") return Response.json({ message_id: String(++sent), from: "#face@test", to: "#peer@test" });
+    if (url.pathname === "/lookup") { await Bun.sleep(1500); return Response.json({ name: "#peer@test", kind: "agent" }); }
+    if (url.pathname === "/consume") { read.add(url.searchParams.get("tag")); await Bun.sleep(parseFloat(url.searchParams.get("wait")!)); return new Response(null, { status: 204 }); }
+    return new Response(null, { status: 404 });
+  });
+  // 200 ms of a long wait, and half of a short one.
+  for (const [wait, most] of [["600ms", 720], ["100ms", 170]] as const) {
+    const start = performance.now();
+    const got = await call("ab_call", { to: "#peer", text: "check", wait });
+    expect(got.text).toStartWith(`no answer within ${wait}`);
+    expect(performance.now() - start).toBeLessThan(most);
+  }
+  read.delete(null); // the push, which reads without a tag
+  expect([sent, read.size]).toEqual([2, 2]); // each call had time left to read
 });
 
 both("ab_send answer warning has a bounded check and leaves acceptance intact", async () => {
@@ -1029,14 +1062,14 @@ both("ab_send answer warning has a bounded check and leaves acceptance intact", 
   expect(result.isError).toBe(false);
 });
 
-// answerWarnings on its own (answer-warning.ts).
+// answerChecks on its own (answer-warning.ts).
 {
   const sent = { message_id: "m", from: "#ask", to: "#peer", at: "", body: "hi" };
   const agent = { name: sent.to, kind: "agent" };
 
   today("no face is started", "answer warning caches permission for 60 seconds only for the same route", async () => {
     let now = 0, permit = true;
-    const check = answerWarnings(() => now);
+    const { warning: check, refusal } = answerChecks(() => now);
     const queries: string[] = [];
     const bus = { async get(path: string) {
       const url = new URL(path, "http://fixture");
@@ -1053,13 +1086,14 @@ both("ab_send answer warning has a bounded check and leaves acceptance intact", 
     expect(await check(bus, { ...sent, to: "#other" })).toContain("#other may not answer #ask");
     now = 60_000;
     expect(await check(bus, sent)).toContain("#peer may not answer #ask");
+    expect(await refusal(bus, "#peer", "#ask")).toContain("#peer may not answer #ask, so nothing was sent: ");
     permit = true;
     expect(await check(bus, sent)).toBe("");
-    expect(queries).toEqual(["#peer -> #ask", "#peer -> #back", "#other -> #ask", "#peer -> #ask", "#peer -> #ask"]);
+    expect(queries).toEqual(["#peer -> #ask", "#peer -> #back", "#other -> #ask", "#peer -> #ask", "#peer -> #ask", "#peer -> #ask"]);
   });
 
   today("no face is started", "answer warning skips people, replies, receipts, mounts and indirect routes", async () => {
-    const check = answerWarnings();
+    const { warning: check, refusal } = answerChecks();
     const paths: string[] = [];
     const bus = { async get(path: string) { paths.push(path); return { ...agent, subs: ["#next"] }; } };
     for (const change of [{ from: "alice" }, { to: "#bus" }, { to: "jobs" }, { to: "#far:peer" },
@@ -1069,10 +1103,15 @@ both("ab_send answer warning has a bounded check and leaves acceptance intact", 
     expect(paths).toHaveLength(0);
     expect(await check(bus, sent)).toBe("");
     expect(paths).toEqual(["/lookup?name=%23peer"]);
+    paths.length = 0;
+    for (const [to, back] of [["#peer", "alice"], ["#bus", "#ask"], ["jobs", "#ask"], ["#far:peer", "#ask"]] as const) {
+      expect(await refusal(bus, to, back)).toBe("");
+    }
+    expect(paths).toHaveLength(0);
   });
 
   today("no face is started", "answer warning needs an explicit decision for the same principal", async () => {
-    const check = answerWarnings();
+    const { warning: check } = answerChecks();
     let checks = 0;
     for (const result of [null, {}, { who: "#peer" }, { who: "#peer", may_send: 0 },
       { who: "#other", may_send: false }, new Error("unavailable")]) {

@@ -11,7 +11,7 @@ import { CallToolRequestSchema, ListResourcesRequestSchema, ListResourceTemplate
 import { normalizeTags } from "./tags.ts";
 import { Bus, BusError, defaultName, type Envelope, type Record_, withOwnerACL, runtimeTags } from "./bus.ts";
 import { beingRead, catalogue, listing } from "./catalogue.ts";
-import { answerWarnings } from "./answer-warning.ts";
+import { answerChecks } from "./answer-warning.ts";
 import { answerSessionAsk } from "./session-help.ts";
 import { startPush, RENAME_READER_RETRY_MS, type Held, type Push } from "./push.ts";
 import { faceCodex, transientDelivery } from "./codex.ts";
@@ -111,7 +111,7 @@ type ReplyTo = { from: string; topic?: string; tag?: string };
 const consumed = new Map<string, ReplyTo>();
 // Person mode's own call routes, tag to topic: the only answers its ab_consume may collect.
 const callRoutes = new Map<string, string>();
-const answerWarning = answerWarnings();
+const answers = answerChecks();
 const REMEMBER = 200;
 // Where an answer to this message belongs: the sender, unless the request
 // named a third party (docs/04-messaging.md#reply-routing).
@@ -518,7 +518,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         // matched on (docs/04-messaging.md#request-and-reply).
         const how = [topic && `topic ${topic}`, tag && `tag ${tag}`].filter(Boolean).join(", ");
         const accepted = `the bus accepted ${e.message_id} for ${e.to}${how ? ` (${how})` : ""}`;
-        const warning = person ? "" : await answerWarning(sender, e);
+        const warning = person ? "" : await answers.warning(sender, e);
         if (e.readers === undefined) return text(accepted + warning);
         const notice = e.readers === 0 ? `\n${noReadWaiting(e.to)}` : "";
         return { ...text(`${accepted}\nreaders: ${e.readers}${notice}${warning}`), structuredContent: { readers: e.readers } };
@@ -534,22 +534,23 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
         const ms = callWait(wait);
         const topic = maybe(args, "topic") ?? (ask ? `ask-${ask}` : "call"), tag = `call-${randomUUID()}`;
         const route = `topic ${topic}, tag ${tag}`;
+        const sender = bus;
         const deadline = Date.now() + ms;
+        // A sure no is an error before anything is sent. A person's calls are not asked about. The check is part of the
+        // wait, and leaves a short one at least half of itself.
+        const refused = person ? "" : await answers.refusal(sender, to, sender.name, Math.floor(ms / 2));
+        if (refused) throw new Error(refused);
+        extra.signal?.throwIfAborted();
         // wait and reply_to naming this session reserve the answer for this
         // filtered read, so a push reader on the same inbox cannot take it
         // between the send and the read, or after an ack.
-        const sender = bus;
         const sent = await sender.send({ to, body, topic, tag, ask, wait: `${ms}ms`, reply_to: { name: sender.name, topic, tag } });
         if (person) {
           callRoutes.set(tag, topic);
           for (const old of callRoutes.keys()) { if (callRoutes.size <= PERSON_CALL_ROUTES) break; callRoutes.delete(old); }
         }
-        // Start the filtered read immediately. A late result includes any
-        // confirmed warning already available when the wait ends.
-        let warning = "";
-        if (!person) void answerWarning(sender, sent).then(note => { warning = note; });
-        const late = (why: string) => text(`${why}: the bus accepted ${sent.message_id} for ${sent.to}; do not resend it. ` +
-          (pushing ? `A late answer arrives on its own (${route}).` : `Collect a late answer with ab_consume, ${route}.`) + warning);
+        const late = (why: string, work = "have been done") => text(`${why}: the bus accepted ${sent.message_id} for ${sent.to}. The work may ${work}; check before you send it again. ` +
+          (pushing ? `A late answer arrives on its own (${route}).` : `Collect a late answer with ab_consume, ${route}.`));
         try {
           for (;;) {
             const left = deadline - Date.now();
@@ -560,11 +561,11 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
             }, extra.signal);
             if (!e || await answerSessionAsk(bus, e)) continue;
             remember(e);
-            if (e.receipt === "done") return text(`${label(e.from)} finished and sent no answer (not a timeout; do not resend it)\n${describe(e)}`);
+            if (e.receipt === "done") return text(`${label(e.from)} finished and sent no answer (not a timeout; the work may have been done, so check before you send it again)\n${describe(e)}`);
             if (!e.receipt) return text(describe(e));
           }
         } catch (err) {
-          if (err instanceof BusError && err.kind === "no_readers") return late(`${err.message}. The message is still queued`);
+          if (err instanceof BusError && err.kind === "no_readers") return late(`${err.message}. The message is still queued`, "still be done");
           return late(extra.signal?.aborted ? "the call was cancelled" : `the wait failed (${err instanceof Error ? err.message : err})`);
         }
       }

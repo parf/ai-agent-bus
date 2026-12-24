@@ -214,26 +214,46 @@ type Unanswered struct{ Err error }
 func (u Unanswered) Error() string { return u.Err.Error() }
 func (u Unanswered) Unwrap() error { return u.Err }
 
-// Hear is told what happens while a call waits. Either may be nil.
+// CannotAnswer is a call that was not sent, since its receiver may not answer.
+type CannotAnswer struct {
+	Who, Back string // the receiver, and the agent it may not answer
+}
+
+func (e CannotAnswer) Error() string { return e.Text("send") }
+
+// Text names the way to send without an answer, as the face spells it.
+func (e CannotAnswer) Text(send string) string {
+	return fmt.Sprintf("%s may not answer %s, so nothing was sent: the Allow of %s does not admit %s, or %s is not active. Use %s instead if you need no answer.", e.Who, e.Back, e.Back, e.Who, e.Who, send)
+}
+
+// Hear is told what happens while a call waits. It may be nil.
 type Hear struct {
 	Receipt func(protocol.Envelope)
-	// Warning comes from another goroutine, and never after Call returned.
-	Warning func(string)
 }
 
 // Call sends one message and waits, until ctx's deadline, for its answer.
 // Nothing is sent twice. wait is how the caller said that deadline, for the
 // text. The answer comes to e.ReplyTo, which the caller sets to its own inbox:
 // that keeps it from another reader there
-// (docs/04-messaging.md#request-and-reply).
+// (docs/04-messaging.md#request-and-reply). A receiver that may not answer
+// there makes it CannotAnswer, with nothing sent.
 func (c *Client) Call(ctx context.Context, e protocol.Envelope, wait time.Duration, hear Hear) (*Message, error) {
 	until, ok := ctx.Deadline()
 	if !ok {
 		return nil, errors.New("a call needs a deadline")
 	}
-	tooLate := fmt.Errorf("no answer within %s (the message may have been accepted; do not resend it)", wait)
+	tooLate := fmt.Errorf("no answer within %s (the work may have been done; check before you send it again)", wait)
 	if ctx.Err() != nil {
 		return nil, tooLate
+	}
+	if e.ReplyTo != nil {
+		// A short wait keeps at least half of itself for the call.
+		check, cancel := context.WithDeadline(ctx, time.Now().Add(time.Until(until)/2))
+		err := c.CanAnswer(check, e.To, e.ReplyTo.Name)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
 	}
 	e.Wait = time.Until(until).String()
 	raw, err := c.Post(ctx, "/send", nil, e)
@@ -245,18 +265,7 @@ func (c *Client) Call(ctx context.Context, e protocol.Envelope, wait time.Durati
 	}
 	var accepted protocol.SendResult
 	if err := json.Unmarshal(raw, &accepted); err != nil || accepted.ID == "" {
-		return nil, fmt.Errorf("could not read the send acceptance (the message may have been accepted; do not resend it)")
-	}
-	if hear.Warning != nil && AnswerRoute(accepted) != "" {
-		check, cancel := context.WithCancel(ctx)
-		done := make(chan struct{})
-		defer func() { cancel(); <-done }()
-		go func() {
-			defer close(done)
-			if text := c.AnswerWarning(check, accepted); text != "" {
-				hear.Warning(text)
-			}
-		}()
+		return nil, fmt.Errorf("could not read the send acceptance (the work may have been done; check before you send it again)")
 	}
 	read := Read{Topic: e.Topic, Tag: e.Tag}
 	if accepted.Readers != nil {
@@ -270,7 +279,7 @@ func (c *Client) Call(ctx context.Context, e protocol.Envelope, wait time.Durati
 		if err != nil {
 			var refused *Refusal
 			if errors.As(err, &refused) && refused.Status == http.StatusConflict && refused.Kind == "no_readers" {
-				return nil, fmt.Errorf("%w. The bus accepted %s and the message is still queued. Do not resend it", NoReaders{refused.Text}, c.clean(accepted.ID))
+				return nil, fmt.Errorf("%w. The bus accepted %s and the message is still queued, so the work may still be done; check before you send it again", NoReaders{refused.Text}, c.clean(accepted.ID))
 			}
 			if ctx.Err() != nil {
 				return nil, tooLate
@@ -285,7 +294,7 @@ func (c *Client) Call(ctx context.Context, e protocol.Envelope, wait time.Durati
 				hear.Receipt(m.Envelope)
 			}
 			if m.Receipt == protocol.ReceiptDone {
-				return nil, fmt.Errorf("the agent finished and sent no answer (not a timeout; do not resend it)")
+				return nil, fmt.Errorf("the agent finished and sent no answer (not a timeout; the work may have been done, so check before you send it again)")
 			}
 			continue
 		}
@@ -304,36 +313,55 @@ func AnswerRoute(sent protocol.SendResult) string {
 	if sent.ReplyTo != nil {
 		back = sent.ReplyTo.Name
 	}
-	for _, name := range []string{sent.From, sent.To, back} {
-		if !protocol.IsAgentName(name) || name == "#bus" || strings.Contains(name, ":") {
-			return ""
-		}
+	if !directAgent(sent.From) || !directAgent(sent.To) || !directAgent(back) {
+		return ""
 	}
 	return back
 }
 
+func directAgent(name string) bool {
+	return protocol.IsAgentName(name) && name != "#bus" && !strings.Contains(name, ":")
+}
+
 const warnWait = 200 * time.Millisecond
 
-// AnswerWarning says that the agent sent to may not answer, or nothing. Only a
-// confirmed refusal for this direct agent and reply address counts. It takes
-// a moment at most.
+// AnswerWarning says that the agent sent to may not answer, or nothing.
 func (c *Client) AnswerWarning(ctx context.Context, sent protocol.SendResult) string {
-	who, back := sent.To, AnswerRoute(sent)
-	if back == "" {
+	back := AnswerRoute(sent)
+	if back == "" || !c.refused(ctx, &sent.To, back) {
 		return ""
 	}
+	return c.clean(fmt.Sprintf("warning: %s may not answer %s. Check the reply address's Allow. Do not resend.", sent.To, back))
+}
+
+// CanAnswer is CannotAnswer when the agent to, a name as the caller wrote it,
+// surely may not answer back. nil is no yes: a check that is slow, fails or does
+// not apply, as for a person, is nil too, and asks the daemon nothing for a
+// person.
+func (c *Client) CanAnswer(ctx context.Context, to, back string) error {
+	if !directAgent(to) || !directAgent(back) || !c.refused(ctx, &to, back) {
+		return nil
+	}
+	return CannotAnswer{Who: c.clean(to), Back: c.clean(back)}
+}
+
+// refused is whether the daemon says no to an answer from who to back. Only a
+// confirmed refusal for a direct agent counts. It takes a moment at most, and
+// puts the daemon's own name for who in its place.
+func (c *Client) refused(ctx context.Context, who *string, back string) bool {
 	ctx, cancel := context.WithTimeout(ctx, warnWait)
 	defer cancel()
-	agent, err := into[protocol.Record](c.Get(ctx, "/lookup", url.Values{"name": {who}}))
-	if err != nil || agent.Name != who || agent.Kind != protocol.KindAgent || len(agent.Subs) != 0 || agent.RouteAllowed != nil {
-		return ""
+	agent, err := into[protocol.Record](c.Get(ctx, "/lookup", url.Values{"name": {*who}}))
+	if err != nil || !directAgent(agent.Name) || agent.Kind != protocol.KindAgent || len(agent.Subs) != 0 || agent.RouteAllowed != nil {
+		return false
 	}
 	answer, err := into[struct {
 		Who     string `json:"who"`
 		MaySend *bool  `json:"may_send"`
-	}](c.Get(ctx, "/may-send", url.Values{"name": {back}, "who": {who}}))
-	if err != nil || ctx.Err() != nil || answer.Who != who || answer.MaySend == nil || *answer.MaySend {
-		return ""
+	}](c.Get(ctx, "/may-send", url.Values{"name": {back}, "who": {agent.Name}}))
+	if err != nil || ctx.Err() != nil || answer.Who != agent.Name || answer.MaySend == nil || *answer.MaySend {
+		return false
 	}
-	return c.clean(fmt.Sprintf("warning: %s may not answer %s. Check the reply address's Allow. Do not resend.", who, back))
+	*who = agent.Name
+	return true
 }

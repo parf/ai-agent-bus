@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -491,24 +492,63 @@ func TestAMessageForACancelledCallIsStillShown(t *testing.T) {
 	}
 }
 
-func TestALateAnswerSaysWhoMayNotAnswer(t *testing.T) {
+func TestACallThatCannotBeAnsweredIsNotSent(t *testing.T) {
+	const no = "!Error: #o@h may not answer #a@h, so nothing was sent: the Allow of #a@h does not admit #o@h, or #o@h is not active. Use ab_send instead if you need no answer."
+	const late = "no answer within 150ms: the bus accepted 5e4d for #o@h. The work may have been done; check before you send it again."
+	for may, want := range map[string]string{`{"who":"#o@h","may_send":false}`: no, `{"who":"#o@h","may_send":true}`: late, `{}`: late} {
+		sent := make(chan struct{}, 9)
+		s := open(t, "#a@h", serve(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/send":
+				sent <- struct{}{}
+				io.WriteString(w, strings.Replace(sentTo, "o@h", "#o@h", 1))
+			case "/lookup":
+				io.WriteString(w, `{"name":"#o@h","kind":"agent"}`)
+			case "/may-send":
+				io.WriteString(w, may)
+			case "/consume":
+				time.Sleep(200 * time.Millisecond)
+				w.WriteHeader(204)
+			}
+		}), nil)
+		said := s.text(t, "ab_call", map[string]string{"to": "#o", "text": "x", "wait": "150ms"})
+		if !strings.HasPrefix(said, want) || (len(sent) == 0) != (want == no) {
+			t.Errorf("%s: sent %d: %s", may, len(sent), said)
+		}
+	}
+}
+
+func TestTheAnswerCheckIsPartOfTheWait(t *testing.T) {
+	var sent, read atomic.Int32
 	s := open(t, "#a@h", serve(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/send":
+			sent.Add(1)
 			io.WriteString(w, strings.Replace(sentTo, "o@h", "#o@h", 1))
 		case "/lookup":
-			io.WriteString(w, `{"name":"#o@h","kind":"agent"}`)
-		case "/may-send":
-			io.WriteString(w, `{"who":"#o@h","may_send":false}`)
+			<-r.Context().Done()
 		case "/consume":
-			time.Sleep(200 * time.Millisecond)
+			wait, _ := time.ParseDuration(r.URL.Query().Get("wait"))
+			if r.URL.Query().Has("tag") && read.Load() < sent.Load() {
+				read.Add(1) // the call's first read: there was time left for it
+			}
+			select {
+			case <-time.After(wait):
+			case <-r.Context().Done():
+			}
 			w.WriteHeader(204)
 		}
 	}), nil)
-	said := s.text(t, "ab_call", map[string]string{"to": "#o", "text": "x", "wait": "150ms"})
-	if !strings.HasPrefix(said, "no answer within 150ms: the bus accepted 5e4d for #o@h; do not resend it.") ||
-		!strings.Contains(said, "\nwarning: #o@h may not answer #a@h.") {
-		t.Error(said)
+	// The check takes 200 ms of a long wait, and half of a short one.
+	for wait, most := range map[string]time.Duration{"600ms": 720 * time.Millisecond, "100ms": 170 * time.Millisecond} {
+		start := time.Now()
+		said := s.text(t, "ab_call", map[string]string{"to": "#o", "text": "x", "wait": wait})
+		if took := time.Since(start); took > most || !strings.HasPrefix(said, "no answer within "+wait) {
+			t.Errorf("%s took %v: %s", wait, took, said)
+		}
+	}
+	if sent.Load() != 2 || read.Load() != 2 {
+		t.Errorf("sent %d, read for %d", sent.Load(), read.Load())
 	}
 }
 

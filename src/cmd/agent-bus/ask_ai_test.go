@@ -127,7 +127,7 @@ func TestAskAICLIRunnerContactRefusals(t *testing.T) {
 	cancel()
 	_, err = askAICall(ctx, "alice", runner, askai.Open, time.Second)
 	if err == nil || !strings.HasPrefix(err.Error(), "Your user-account runner did not answer.") ||
-		!strings.Contains(err.Error(), "the message may have been accepted; do not resend it") ||
+		!strings.Contains(err.Error(), "the work may have been done; check before you send it again") ||
 		!strings.HasSuffix(err.Error(), "\nCheck that your user-account runner is running on its host, then check Ask AI in the panel.\n"+askai.RunnerSetupURL) {
 		t.Fatalf("unanswered runner refusal = %v", err)
 	}

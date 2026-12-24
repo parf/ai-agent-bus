@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
@@ -196,31 +195,28 @@ func (t *tools) call(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 			e.Topic = "ask-" + ask
 		}
 	}
-	until := time.Now().Add(time.Duration(ms * float64(time.Millisecond)))
+	bus, most := t.d.Bus(), time.Duration(ms*float64(time.Millisecond))
+	until := time.Now().Add(most)
+	// The check is part of the wait, and leaves a short one at least half of itself.
+	check, cancel := context.WithTimeout(ctx, most/2)
+	err = bus.CanAnswer(check, e.To, t.d.Name())
+	cancel()
+	if no := (busclient.CannotAnswer{}); errors.As(err, &no) {
+		return mcp.Result{}, errors.New(no.Text("ab_send"))
+	}
+	if ctx.Err() != nil {
+		return mcp.Result{}, ctx.Err()
+	}
 	e.Tag, e.Wait = "call-"+rand.Text(), strconv.FormatFloat(ms, 'f', -1, 64)+"ms"
 	// With a wait and this address the daemon keeps the answer for the read
 	// below: the inbox loop, reading the same inbox, cannot take it.
 	e.ReplyTo = &protocol.ReplyTo{Name: t.d.Name(), Topic: e.Topic, Tag: e.Tag}
-	bus := t.d.Bus()
 	sent, err := bus.Send(ctx, e)
 	if err != nil {
 		return mcp.Result{}, err
 	}
-	var warning atomic.Pointer[string]
-	warned, stop := context.WithCancel(ctx)
-	defer stop()
-	go func() {
-		if text := bus.AnswerWarning(warned, sent.SendResult); text != "" {
-			text = "\n" + text
-			warning.Store(&text)
-		}
-	}()
-	late := func(why string) (mcp.Result, error) {
-		said := fmt.Sprintf("%s: the bus accepted %s for %s; do not resend it. A late answer arrives on its own (topic %s, tag %s).", why, sent.ID, sent.To, e.Topic, e.Tag)
-		if w := warning.Load(); w != nil {
-			said += *w
-		}
-		return mcp.Say(said), nil
+	late := func(why, work string) (mcp.Result, error) {
+		return mcp.Say(fmt.Sprintf("%s: the bus accepted %s for %s. The work may %s; check before you send it again. A late answer arrives on its own (topic %s, tag %s).", why, sent.ID, sent.To, work, e.Topic, e.Tag)), nil
 	}
 	read := busclient.Read{Topic: e.Topic, Tag: e.Tag}
 	if sent.Readers != nil {
@@ -229,18 +225,18 @@ func (t *tools) call(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 	for {
 		var more bool
 		if read.Said, more = left(until); !more {
-			return late("no answer within " + wait)
+			return late("no answer within "+wait, "have been done")
 		}
 		m, _, err := t.take(ctx, read)
 		var no *busclient.Refusal
 		switch {
 		case errors.As(err, &no) && no.Kind == "no_readers":
-			return late(no.Text + ". The message is still queued")
+			return late(no.Text+". The message is still queued", "still be done")
 		case err != nil:
-			return late("the wait failed (" + err.Error() + ")")
+			return late("the wait failed ("+err.Error()+")", "have been done")
 		case m == nil || m.Receipt == protocol.ReceiptAck:
 		case m.Receipt == protocol.ReceiptDone:
-			return mcp.Say(fmt.Sprintf("%s finished and sent no answer (not a timeout; do not resend it)\n%s", delivery.Label(m.From), delivery.Describe(m.Envelope))), nil
+			return mcp.Say(fmt.Sprintf("%s finished and sent no answer (not a timeout; the work may have been done, so check before you send it again)\n%s", delivery.Label(m.From), delivery.Describe(m.Envelope))), nil
 		default:
 			return mcp.Say(delivery.Describe(m.Envelope)), nil
 		}

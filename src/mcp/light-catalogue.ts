@@ -225,6 +225,7 @@ const session: [string, Record<string, unknown>, Replies?, { message_id: string 
   ["ab_call", { to: "o", text: "q?" }, { "/send": to("o@h", { readers: 0 }), "/consume": no(409, "nobody reads o@h", "no_readers") }],
   ["ab_call", { to: "o", text: "q?", wait: "60ms" }, { "/send": to("o@h"), "/consume": [{ ...none, wait: 80 }] }],
   ["ab_call", { to: "o", text: "q?" }, { "/send": to("o@h"), "/consume": [note("a5", { ask: "status", body: "", from: "o" }), note("a6")] }],
+  ["ab_call", { to: "#a", text: "q?" }, { "/lookup": ok('{"name":"#a@h","kind":"agent"}'), "/may-send": ok('{"who":"#a@h","may_send":false}') }],
   ["ab_call", { to: "o", text: "q?" }, { "/send": no(403, "not admitted", "acl") }],
   ...["0", "0s", "2m30s", "5.1m", "10", "1h", "-1s", "soon"].map((wait): [string, Record<string, unknown>] => ["ab_call", { to: "o", text: "x", wait }]),
   ["ab_call", { to: "o" }], ["ab_call", { text: "x" }], ["ab_call", { to: "o", text: "x", wait: 5 }], ["ab_call", { to: "o", text: "x", topic: 5 }], ["ab_call", { to: "o", ask: "nope" }],

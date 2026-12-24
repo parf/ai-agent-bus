@@ -266,7 +266,7 @@ agent-bus call --tagged systemd --wait 10s failed
 - ✅ Answers come back under name-sorted headings; `No answer:` and `Refused:` lists follow, one line per agent.
 - ✅ Exit 0 means every selected agent answered.
 - ⚠️ **One shared deadline:** `--wait` (30 seconds by default) covers all targets together.
-- ⚠️ **Never retried:** a missing answer does not prove nothing happened; do not blindly resend.
+- ⚠️ **Never retried:** a call without an answer may have been carried out; check before you send it again.
 - 🚫 Only agents you can see are called; other kinds, untagged and hidden agents never are.
 - Quote a multi-word body: the tagged form takes exactly one.
 - More rules: [technical details](#technical-details).
@@ -333,6 +333,7 @@ For a record you may manage: stored values and named locks. All options and limi
 | `set AGENT_BUS_TOKEN` | you are on the shared socket, not your own; see [above](#-how-it-finds-the-bus-and-how-it-knows-you) |
 | `no inbox for …: register it first` | you asked to `consume` from a name nobody registered; a User's own inbox always exists |
 | `no answer within 30s` | no answer arrived by the deadline; the operation may have taken effect, so inspect the outcome before any retry |
+| `… may not answer …, so nothing was sent` | your Allow does not admit the agent, or the agent is not active; add it, or use `send` if you need no answer ([reply routing](../04-messaging.md#reply-routing)) |
 | a name that "does not exist" | sending to an unregistered name is refused on purpose, so you learn now |
 | `ls --kind=agent` shows `READERS 0` and `QUEUED` climbing | work is not being drained fast enough; check the worker's logs and connection |
 
@@ -376,7 +377,8 @@ Host administration uses the daemon account through the admin tool. Record expor
 - It is `--tagged` because `--tag` on a single call is the correlation value; `call <target> --topic t --tag g <body>` keeps that meaning.
 - Each target gets a fresh topic and correlation tag; calls run concurrently.
 - The [one-reader rule](../04-messaging.md#one-reader-per-inbox) applies: call as an identity whose inbox nobody else is draining.
-- A no-answer line reads `no answer within 10s (the message may have been accepted; do not resend it)`.
+- A no-answer line reads `no answer within 10s (the work may have been done; check before you send it again)`.
+- An agent that surely may not answer you is listed under `Refused`, and nothing is sent to it ([reply routing](../04-messaging.md#reply-routing)).
 - Nonzero exit: a no-answer, a refusal, a lookup failure, invalid arguments, or no matching agents.
 - A `done` receipt lands in the no-answer list with its reason, without waiting out the deadline.
 - Transport or read failures also land under no-answer: the outcome may be unknown.

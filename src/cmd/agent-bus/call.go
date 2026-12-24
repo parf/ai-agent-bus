@@ -113,10 +113,12 @@ func callTarget(ctx context.Context, e protocol.Envelope, wait time.Duration, re
 	}
 	m, err := c.Call(ctx, e, wait, busclient.Hear{
 		Receipt: func(r protocol.Envelope) { fmt.Fprintf(receipts, "%s from %s\n", r.Receipt, r.From) },
-		Warning: func(text string) { fmt.Fprintln(os.Stderr, text) },
 	})
 	if err == nil {
 		return m.Raw, nil
+	}
+	if no := (busclient.CannotAnswer{}); errors.As(err, &no) {
+		return nil, callRefusal{no.Error()}
 	}
 	var refused *busclient.Refusal
 	if !errors.As(err, &refused) {

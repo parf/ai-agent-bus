@@ -3045,7 +3045,7 @@ if [ "$rc" -eq 124 ]; then
 else
   echo "  ok   a stalled consume ends at --wait"; pass=$((pass+1))
 fi
-has "and says the message was accepted" "$out" 'do not resend'
+has "and says that the work may have been done" "$out" 'the work may have been done'
 
 sec "the caller's deadline travels to the receiver"
 users asker2@srv1
