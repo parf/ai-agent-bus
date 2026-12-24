@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.14
+
+No change; number only.
+
 ## 1.0.13
 
 Restarts after losing the bus at startup; a configuration error still stops it.

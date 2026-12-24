@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.34 — 2026-12-23
+
+New agent `#talk` for Nextcloud Talk.
+It stops logging in after the server refuses its login, until its Secret or server changes or it restarts.
+
 ## 1.0.33 — 2026-12-23
 
 Telegram says what reaches the bot in a group and tells a session when a reply to its post is refused. IMAP's bigfile refusal says whom to admit.

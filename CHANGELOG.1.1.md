@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.28 — 2026-12-23
+
+New bundled agent `#talk` connects a Nextcloud Talk account: sessions post, read and subscribe to conversations, and replies to a session's post reach that session. `agent-bus consume` and `status` refuse an extra argument instead of ignoring it, and on/off options such as `--force`, `--share` and `--follow` refuse a value: `--force=false` used to force. `schedule --disabled` works as its help says.
+`ab-claude --take-over` takes the name from a session that is still running: that one keeps its conversation, says that it lost the name and never takes it back by itself. Sessions started with `ab-*` never use a web proxy for addresses on their own machine.
+
 ## 1.1.27 — 2026-12-23
 
 Ask AI waits for an answer as long as the AI works, keeps the conversation meanwhile, and has a Stop this question button. Tell the AI in your terminal to say something in Ask AI, and it posts a message in your panel. AGENT_BUS_LIGHT=1 ab-claude starts one session with the new light client; every other start is unchanged.
