@@ -112,6 +112,7 @@ const rooms: Room[] = [
     plain(["--resume", A]), plain(["-r", "one", "x"]), plain(["--resume=one"]), plain(["--resume", "twin"]), plain(["--resume", "nobody"]), plain(["--resume", A.toUpperCase()]),
     plain(["-r"]), plain(["--resume", "--verbose"]), plain(["--resume="]), plain(["-c", "--resume", A]), plain(["--session-id", D]), plain(["--session-id", A]),
     plain(["--", "-c"]), plain(["--resume", "one", "--", "--resume", "twin"]), plain(["-c", "--", "--continue"]),
+    plain(["-r=one"]), plain(["-c", "--resume", "one"]), plain(["--model", "one", "-r", "one", "one"]), plain(["-r", "one", "--verbose", "--resume=twin", "-r"]), plain(["--resume=one", "-r", "--verbose"]), plain(["--session-id", D, "--resume", "one"]),
   ] },
   { what: "bound sessions", transcripts: [{ id: A, at: 1000, bound: bound("#claude/a") }, { id: B, at: 4000, bound: bound("#claude/b.2", "#claude/b") }, { id: C, at: 3000 }, { id: D, at: 2000, bound: bound("#claude/a") }], starts: [
     plain([], "#claude/a"), plain([], "#claude/b"), plain([], "#claude/b.2"), plain([], "#claude/new"), plain(["-c"], "#claude/a"), plain(["--fresh"], "#claude/a"),

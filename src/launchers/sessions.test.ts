@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { Bindings, claudeSessions, claudeStart } from "./sessions.ts";
+import { Bindings, claudeSessions, claudeStart, resumeByID } from "./sessions.ts";
 import { launcherCommand } from "./launcher-under-test.ts";
 import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
 import { ASK_AI_LABEL, askAISession } from "../mcp/session-marks.ts";
@@ -101,7 +101,7 @@ test("a session mark says whether Ask AI opened the session, and a corrupt one r
 test("ab-claude passes over the sessions Ask AI opened, and refuses one that is asked for", async () => {
   const root = resolve(import.meta.dir, "../../tmp");
   mkdirSync(root, { recursive: true });
-  const [ask, mine, broken] = ["a", "b", "c"].map(x => [8, 4, 4, 4, 12].map(n => x.repeat(n)).join("-")) as [string, string, string];
+  const [ask, mine, broken, twin] = ["a", "b", "c", "d"].map(x => [8, 4, 4, 4, 12].map(n => x.repeat(n)).join("-")) as [string, string, string, string]; // twin: mine, with the title of ask
   const ASK = "#bus/ask-ai-owner@test", theirs = "that session was opened by Ask AI";
   const run = async (transcripts: string[], args: string[], name?: string) => {
     const dir = mkdtempSync(join(root, "launcher-ask-")), cwd = join(dir, "work"), home = join(dir, "claude"), state = join(dir, "state"), calls = join(dir, "calls"), fake = join(dir, "claude-fake");
@@ -124,7 +124,7 @@ test("ab-claude passes over the sessions Ask AI opened, and refuses one that is 
       mkdirSync(cwd);
       mkdirSync(projects, { recursive: true });
       transcripts.forEach((id, i) => {
-        writeFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "custom-title", customTitle: id === ask ? "asked" : "mine" }) + "\n");
+        writeFileSync(join(projects, `${id}.jsonl`), JSON.stringify({ type: "custom-title", customTitle: id === ask || id === twin ? "asked" : "mine" }) + "\n");
         utimesSync(join(projects, `${id}.jsonl`), 9000 - i, 9000 - i); // the newest first
       });
       marks.save(ask, ASK, ASK);
@@ -141,13 +141,15 @@ test("ab-claude passes over the sessions Ask AI opened, and refuses one that is 
       const said = await new Response(proc.stderr).text(), code = await proc.exited;
       clearTimeout(timer);
       const claude = existsSync(calls) ? readFileSync(calls, "utf8") : "";
-      return { took: code ? said.includes(theirs) ? theirs : said : /--(resume|session-id) (\S+)/.exec(claude)?.slice(1).join(" ").replace(/^session-id .*/, "new") ?? claude, asked };
+      return { took: code ? said.includes(theirs) ? theirs : said : /.*--(resume|session-id) (\S+)/.exec(claude)?.slice(1).join(" ").replace(/^session-id .*/, "new") ?? claude, asked };
     } finally { bus.stop(true); rmSync(dir, { recursive: true, force: true }); }
   };
   const cases: [string[], string[], string, string?][] = [
     [[ask, mine], [], `resume ${mine}`], [[ask, mine], ["-c"], `resume ${mine}`], [[ask, mine], [], `resume ${mine}`, "#claude/new"],
     [[ask], [], "new"], [[ask], ["-c"], "new"], [[ask], [], "new", "#claude/new"],
-    [[ask, mine], ["--resume", "asked"], theirs], [[mine, ask], ["-r", ask], theirs], [[ask, mine], ["--resume", "mine"], `resume mine`],
+    [[ask, mine], ["--resume", "asked"], theirs], [[mine, ask], ["-r", ask], theirs], [[ask, mine], ["--resume", "mine"], `resume ${mine}`],
+    // Two sessions with one title: Claude gets the ID of the one that was checked and locked (J268).
+    [[ask, twin], ["--resume", "asked"], `resume ${twin}`], [[twin, ask], ["--resume", "asked"], `resume ${twin}`], [[ask, twin], ["-c", "--resume", "asked"], `resume ${twin}`],
     [[ask], ["--session-id", ask], theirs], [[], [`--session-id=${ask}`], theirs], [[ask], ["--session-id", mine], "new"],
     // Another session's broken mark is not this start's trouble.
     [[ask, mine, broken], [], `resume ${mine}`],
@@ -156,6 +158,16 @@ test("ab-claude passes over the sessions Ask AI opened, and refuses one that is 
   expect(got).toEqual(cases.map(([, , took]) => ({ took, asked: [] })));
   for (const args of [[], ["--session-id", broken]]) expect((await run([broken, mine], args)).took).toContain("invalid session binding");
 }, 60_000);
+
+test("a session chosen by title goes to Claude as its ID, and the other arguments stay as they are", () => {
+  for (const [given, want] of [
+    [["--resume", "a title"], ["--resume", "ID"]], [["-r", "a title"], ["-r", "ID"]], [["--resume=a title"], ["--resume=ID"]], [["-r=a title"], ["-r=ID"]],
+    [["--model", "a title", "--resume", "a title", "a title"], ["--model", "a title", "--resume", "ID", "a title"]],
+    [["-r", "one", "--verbose", "--resume=two", "-r"], ["-r", "ID", "--verbose", "--resume=ID", "-r", "ID"]],
+    [["--resume=one", "-r", "--verbose"], ["--resume=ID", "-r", "ID", "--verbose"]],
+    [["--resumed=x", "--settings", "{}"], ["--resumed=x", "--settings", "{}"]],
+  ] as [string[], string[]][]) expect(resumeByID(given, "ID")).toEqual(want);
+});
 
 // A start the launcher cannot bind to one session is refused in words, before Claude runs or a name is taken.
 test("ab-claude refuses a start it cannot bind to one session, and leaves nothing behind", async () => {

@@ -1501,7 +1501,7 @@
      ],
      "claude": [
       "-r",
-      "one",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       "x",
       "--settings",
       "<settings>",
@@ -1516,7 +1516,7 @@
       "--resume=one"
      ],
      "claude": [
-      "--resume=one",
+      "--resume=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       "--settings",
       "<settings>",
       "--permission-mode",
@@ -1650,7 +1650,7 @@
      ],
      "claude": [
       "--resume",
-      "one",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       "--settings",
       "<settings>",
       "--permission-mode",
@@ -1677,6 +1677,123 @@
       "auto",
       "--",
       "--continue"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-r=one",
+     "args": [
+      "-r=one"
+     ],
+     "claude": [
+      "-r=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c --resume one",
+     "args": [
+      "-c",
+      "--resume",
+      "one"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--model one -r one one",
+     "args": [
+      "--model",
+      "one",
+      "-r",
+      "one",
+      "one"
+     ],
+     "claude": [
+      "--model",
+      "one",
+      "-r",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "one",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-r one --verbose --resume=twin -r",
+     "args": [
+      "-r",
+      "one",
+      "--verbose",
+      "--resume=twin",
+      "-r"
+     ],
+     "claude": [
+      "-r",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--verbose",
+      "--resume=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "-r",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume=one -r --verbose",
+     "args": [
+      "--resume=one",
+      "-r",
+      "--verbose"
+     ],
+     "claude": [
+      "--resume=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "-r",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--verbose",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id dddddddd-dddd-dddd-dddd-dddddddddddd --resume one",
+     "args": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--resume",
+      "one"
+     ],
+     "claude": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--resume",
+      "one",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
      ],
      "home": ""
     }
@@ -2305,7 +2422,7 @@
      ],
      "claude": [
       "--resume",
-      "mine",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
       "--settings",
       "<settings>",
       "--permission-mode",
@@ -2321,7 +2438,7 @@
      ],
      "claude": [
       "--resume",
-      "both",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
       "--settings",
       "<settings>",
       "--permission-mode",

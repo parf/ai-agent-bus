@@ -31,7 +31,7 @@ import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts
 import { loopbackDirect } from "../mcp/loopback.ts";
 import { lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
-import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
+import { Bindings, claudeSessions, claudeStart, resumeByID, claudeTitle, sameBase, type Session } from "./sessions.ts";
 import { localAddress, runtimeBinary } from "./local.ts";
 import { accountOf, cleanLabel, Terminal } from "./terminal.ts";
 import { skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
@@ -489,9 +489,10 @@ ${COPYRIGHT}`);
       session = { id: newID };
     } else {
       session = bindings.select(requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
+      if (requested) runtimeArgs = resumeByID(args, session.id);
       if (!has("-r", "--resume", "-c", "--continue")) runtimeArgs = [...claudeStart(session), ...args];
       // Resolve continue ourselves so a simultaneous launch cannot select the same session.
-      else if (has("-c", "--continue")) runtimeArgs = [...claudeStart(session), ...args.filter(a => a !== "-c" && a !== "--continue")];
+      else if (has("-c", "--continue")) runtimeArgs = [...claudeStart(session), ...runtimeArgs.filter(a => a !== "-c" && a !== "--continue")];
     }
     runtimeArgs = [...claudeArgs(runtimeArgs), ...CLAUDE_AUTO];
     session.name = option(["-n", "--name"]) || session.name;

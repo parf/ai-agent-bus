@@ -57,6 +57,18 @@ export function claudeStart(session: Session): string[] {
   return session.file && existsSync(session.file) ? ["--resume", session.id] : ["--session-id", session.id];
 }
 
+// The arguments of a start that asked for a session by ID or title, with the ID of the one the launcher chose in
+// every place: a title may have two sessions, and Claude would look for itself (J268).
+export function resumeByID(args: string[], id: string): string[] {
+  const flags = ["-r", "--resume"];
+  return args.flatMap((a, i) => {
+    if (flags.includes(a)) return [a, id];
+    if (flags.includes(args[i - 1]!) && !a.startsWith("-")) return [];
+    const flag = flags.find(f => a.startsWith(f + "="));
+    return [flag ? `${flag}=${id}` : a];
+  });
+}
+
 export class Bindings {
   // Each held lock's folder, and this launcher's own owner file in it: nothing else in a lock is ever removed on release.
   #locks = new Map<string, string>();
