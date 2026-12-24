@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 )
@@ -102,6 +103,25 @@ func (b *Bus) serveLoop(s *serving) {
 		}
 	}
 }
+
+// told logs one of Serve's own responses that did not get through.
+func (b *Bus) told(what string, m *Envelope, err error) {
+	why := strings.TrimPrefix(fmt.Sprintf("%T", err), "*")
+	var refused *BusError
+	if errors.As(err, &refused) && refused.Status == 403 && refused.Kind == "acl" {
+		to := m.From
+		if m.ReplyTo != nil {
+			to = m.ReplyTo.Name
+		}
+		why = fmt.Sprintf("refused; to allow it, add %s to the Allow of %s", b.you, to)
+	}
+	// Names and the type only: a message may carry the request or a private value.
+	log.Printf("agent-bus: could not send the %s for message %s: %s", what, m.ID, why)
+}
+
+// Serve hands each request to handler once and answers it, until ctx ends. The ack goes first; one that does not get
+// through is logged only, and the handler runs all the same, since the message is already taken. A request counts as
+// failed when its handler, answer or done fails.
 func (b *Bus) Serve(ctx context.Context, handler func(context.Context, Envelope) (*string, error), opts ...Option) error {
 	if e := b.ensure(ctx); e != nil {
 		return e
@@ -184,30 +204,32 @@ func (b *Bus) Serve(ctx context.Context, handler func(context.Context, Envelope)
 				completed <- err
 			}()
 			handlerCtx := messageCtx
-			ack, err := b.Ack(handlerCtx, m)
-			if err != nil {
-				return
+			ack, ackErr := b.Ack(handlerCtx, m)
+			if err = handlerCtx.Err(); err != nil {
+				return // Serve has ended: the message is reported as unfinished
 			}
-			if w.selfCall != nil {
+			if ackErr != nil {
+				// The message is already taken, so the handler runs all the same.
+				b.told("ack", m, ackErr)
+			} else if w.selfCall != nil {
 				// The daemon accepted this receipt before the handler can
 				// send its terminal reply on a different HTTP connection.
 				w.selfCall.selfAck.Store(ack)
-			}
-			if err = handlerCtx.Err(); err != nil {
-				return
-			}
-			if !deadline.IsZero() && !time.Now().Before(deadline) {
-				return
 			}
 			var body *string
 			body, err = handler(handlerCtx, *m)
 			if err != nil {
 				return
 			}
+			what := "answer"
 			if body == nil {
+				what = "done"
 				_, err = b.Done(handlerCtx, m)
 			} else {
 				_, err = b.Reply(handlerCtx, m, *body)
+			}
+			if err != nil {
+				b.told(what, m, err)
 			}
 		}()
 	}

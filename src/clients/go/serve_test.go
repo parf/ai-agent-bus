@@ -1,10 +1,12 @@
 package bus
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -356,5 +358,139 @@ func TestCallRefusesAWaitOption(t *testing.T) {
 	defer q.mu.Unlock()
 	if len(q.sent) != 0 {
 		t.Fatalf("nothing is sent: %v", q.sent)
+	}
+}
+
+// servedWithLog serves until count requests were handled; it answers their bodies, the lines logged and Serve's error.
+func servedWithLog(t *testing.T, b *Bus, count int, answer *string) ([]string, []string, error) {
+	t.Helper()
+	var out bytes.Buffer
+	flags, writer := log.Flags(), log.Writer()
+	log.SetFlags(0)
+	log.SetOutput(&out)
+	defer func() { log.SetFlags(flags); log.SetOutput(writer) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var mu sync.Mutex
+	var handled []string
+	err := b.Serve(ctx, func(_ context.Context, m Envelope) (*string, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if handled = append(handled, m.Body); len(handled) >= count {
+			cancel()
+		}
+		return answer, nil
+	})
+	return handled, strings.Split(strings.TrimSpace(out.String()), "\n"), err
+}
+
+func TestRealDaemonARefusedResponseIsLoggedAndTheHandlerRunsOnce(t *testing.T) {
+	addr, tokens := realFixture(t)
+	bus := func(name string) *Bus { return fixtureBus(t, addr, tokens[name], name) }
+	owner, outsider, caller, worker := bus("owner@fixture"), bus("#outsider@fixture"), bus("#caller@fixture"), bus("#worker@fixture")
+	ctx := context.Background()
+	if _, e := owner.Record("#outsider@fixture").Manage(ctx, map[string]any{"allow": []string{"#caller@fixture"}}); e != nil {
+		t.Fatal(e)
+	}
+	text := "text"
+	for _, c := range []struct {
+		name, what string
+		answer     *string
+		from       *Bus
+		opts       []Option
+	}{
+		{"answer", "answer", &text, outsider, nil},
+		{"done", "done", Done, outsider, nil},
+		// The answer goes to the reply-to when there is one: that agent's Allow counts.
+		{"reply-to", "answer", &text, caller, []Option{WithReplyTo(ReplyTo{Name: "#outsider@fixture"})}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			quiet, e := c.from.Send(ctx, "#worker@fixture", "quiet", c.opts...)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = caller.Send(ctx, "#worker@fixture", "next", WithTag(c.name)); e != nil {
+				t.Fatal(e)
+			}
+			handled, lines, err := servedWithLog(t, worker, 2, c.answer)
+			if strings.Join(handled, ",") != "quiet,next" {
+				t.Errorf("handled %q", handled)
+			}
+			line := func(what string) string {
+				return "agent-bus: could not send the " + what + " for message " + quiet.ID +
+					": refused; to allow it, add #worker@fixture to the Allow of #outsider@fixture"
+			}
+			if want := []string{line("ack"), line(c.what)}; strings.Join(lines, "\n") != strings.Join(want, "\n") {
+				t.Errorf("logged %q, want %q", lines, want)
+			}
+			var serve *ServeError
+			if !errors.As(err, &serve) || serve.Failed != 1 {
+				t.Errorf("one failed request expected: %v", err)
+			}
+			for _, want := range []string{"ack", map[bool]string{true: "done"}[c.answer == nil]} {
+				if m, e := caller.Consume(ctx, WithTag(c.name), WithWait(time.Second)); e != nil || m == nil || m.Receipt != want {
+					t.Errorf("the next sender wants receipt %q: %+v %v", want, m, e)
+				}
+			}
+		})
+	}
+}
+
+func TestAnAckThatBreaksIsLoggedByItsTypeAndTheHandlerRunsOnce(t *testing.T) {
+	refuse := func(status int, kind string) func(http.ResponseWriter) {
+		return func(w http.ResponseWriter) {
+			w.WriteHeader(status)
+			io.WriteString(w, `{"error":"private words","kind":"`+kind+`"}`)
+		}
+	}
+	for name, c := range map[string]struct {
+		ack    func(http.ResponseWriter)
+		logged string
+	}{
+		"hangup": {func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, "bus.UncertainOutcome"},
+		"503":    {refuse(503, "unavailable"), "bus.BusError"},
+		"403":    {refuse(403, "other"), "bus.BusError"},
+		"late": {func(w http.ResponseWriter) {
+			time.Sleep(400 * time.Millisecond)
+			io.WriteString(w, `{"message_id":"sent"}`)
+		}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			q := &queueFixture{unfiltered: make(chan struct{}, 100)}
+			b := fakeBus(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/send" {
+					body, _ := io.ReadAll(r.Body)
+					if r.Body = io.NopCloser(bytes.NewReader(body)); bytes.Contains(body, []byte(`"receipt":"ack"`)) {
+						c.ack(w)
+						return
+					}
+				}
+				q.handler(w, r)
+			})
+			// The "late" ack ends after this deadline, which no longer matters: the message is taken.
+			q.push(map[string]any{"message_id": "m1", "from": "#caller", "to": "#me", "body": "work",
+				"deadline": time.Now().Add(300 * time.Millisecond).Format(time.RFC3339Nano)})
+			answer := "ok"
+			handled, lines, err := servedWithLog(t, b, 1, &answer)
+			if len(handled) != 1 || handled[0] != "work" {
+				t.Errorf("handled %q", handled)
+			}
+			want := ""
+			if c.logged != "" {
+				want = "agent-bus: could not send the ack for message m1: " + c.logged
+			}
+			var serve *ServeError
+			if errors.As(err, &serve) {
+				t.Errorf("a failed ack alone counts as a failed request: %v", err)
+			}
+			if got := strings.Join(lines, "\n"); got != want {
+				t.Errorf("logged %q, want %q", got, want)
+			}
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if len(q.sent) != 1 || q.sent[0]["body"] != "ok" {
+				t.Errorf("the answer is still sent: %v", q.sent)
+			}
+		})
 	}
 }
