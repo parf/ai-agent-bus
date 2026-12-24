@@ -354,7 +354,8 @@ test("a refused login is tried rarely, and a changed one at the next look", asyn
   begin();
   fake.room("team1234", ["agentbus", "ann"]);
   const good = me; me = changed(me, "revoked");
-  const r = agent(undefined, { againMs: 200 });
+  // The next look comes after a tick, which is 10 seconds, and not after the longest wait.
+  const r = agent(undefined, { againMs: 200, quietMs: 100_000 });
   const running = r.start().catch(() => {});
   await until("the refusal", () => r.lines.length > 0);
   expect(r.lines[0]).toMatch(/^warning: nothing arrives now: the server refused the login \(401\) at .* It is tried once more after a minute$/);
@@ -521,6 +522,15 @@ test("a login that never worked is stored without positions, and that is no faul
   fake.rules = [];
   const last = await agent("{}").start();
   expect([last.lines, last.entries]).toEqual([[], []]);
+});
+
+test("a refusal is stored once the bus takes it, however often it did not", async () => {
+  begin();
+  me = changed(me, "wrong");
+  // Nothing else is stored for a minute, so nothing else would bring it along.
+  const r = agent(); r.saveFails = 3; void r.start().catch(() => {});
+  await until("the save", () => r.kept !== undefined);
+  expect(JSON.parse(r.kept!)).toMatchObject({ refused: { secret_sha: me.secret_sha, last: false } });
 });
 
 test("an agent that ends during the second try does not ask a third time after its restart", async () => {

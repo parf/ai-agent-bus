@@ -199,6 +199,7 @@ m('notice-too-early', 'receive.ts', 'if (s.alert) this.refusal = this.shown = ne
 m('no-positions-is-a-fault', 'receive.ts', 's.constructor === Object && Object.keys(s).every(', 'false && Object.keys(s).every(', V, ALONE_THERE)
 m('no-positions-stored', 'receive.ts', 'this.me && this.stamp ? {', 'true ? {', V, ALONE_THERE)
 m('first-failure-forgets', 'talkapi.ts', 'else if (before) void this.stands(login, before);', 'else void this.stands(login, before);', V, AGAIN_UP)
+m('save-gives-up', 'receive.ts', 'if (this.deps.signal.aborted && attempt >= 3) break;', 'if (attempt >= 3) break;', V, 'a refusal is stored once the bus takes it')
 # … and the second try counts as refused before it is sent, until the server says something else
 SECOND, ENDED = 'a second try counts as the last one', 'an agent that ends during the second try'
 LAST = 'if (before) try { await within(this.stands(login, { at: before.at, last: true }), answerMs / 2); } catch { throw before; }'
@@ -232,6 +233,7 @@ m('failure-is-a-refusal', 'talkapi.ts', 'if (a.status === 401) throw this.refuse
 m('alert-to-nobody', 'receive.ts', 'JSON.stringify({ method: "write", log: name, level, text })', 'JSON.stringify({ method: "write", log: "#talk/other", level, text })', X, 'a changed login works')
 RARE, AGAIN = 'a refused login is tried rarely', 'an alert that the bus did not take'
 ORDER, PERHAPS, TOOK = 'the notice comes after the alert', 'the notice follows an alert that the bus perhaps took', 'the bus took an entry when'
+m('refusal-rests-longest', 'receive.ts', 'if (e instanceof LoginRefused) { await this.rest(this.timing.tickMs); continue; }', 'if (e instanceof LoginRefused) { await this.rest(this.timing.quietMs); continue; }', V, RARE)
 m('alert-at-first', 'receive.ts', 'if (e instanceof LoginRefused && e.last) this.refusal = e;', 'if (e instanceof LoginRefused) this.refusal = e;', V, RARE)
 m('alert-each-look', 'receive.ts', 'if (this.telling || this.shown === now) return;', 'if (this.telling || !now) return;', V, RARE)
 m('alert-never', 'receive.ts', 'if (e instanceof LoginRefused && e.last) this.refusal = e;', '', V, RARE + '|a login that ends while')
