@@ -240,7 +240,8 @@ m('unconfigured-as-crash', 'talk.ts', 'e instanceof NotReady && e.unconfigured ?
 m('reply-not-waiting', 'talk.ts', 'if (m.reply_to) await Promise.all(posting);', '', X, 'quicker than the server')
 m('answers-not-waited-for', 'talk.ts', 'onReply: message => recorded(router.answer(message))', 'onReply: message => router.answer(message)', X, 'quicker than the server')
 # --- which kinds of events a subscription carries (../shared/subscription-port.ts)
-TAKES, FORM, REFUSED, DAMAGED, LIST = 'takes the kinds it names', 'one choice of kinds', 'an unknown kind', 'stored kinds are damaged', 'the list names the kinds'
+TAKES, FORM, REFUSED, DAMAGED = 'takes the kinds it names', 'one choice of kinds', 'an unknown kind', 'stored kinds are damaged'
+BY_NAME, LIST = 'offers no kinds refuses them by name', 'the list names the kinds'
 m('kinds-unchecked', PORT, 'if (!(Array.isArray(selector.kinds) ? selector.kinds : ["messages"]).includes(event.kind)) return false;', '', S, TAKES)
 m('kinds-none-is-all', PORT, 'selector.kinds : ["messages"]', 'selector.kinds : KINDS as readonly unknown[]', S, TAKES)
 m('kinds-of-delivery-lost', PORT, 'kind: facts.kind ?? "messages"', 'kind: "messages"', S, TAKES)
@@ -252,6 +253,14 @@ m('kinds-unknown-left-out', PORT, '[...new Set(kinds)].sort(', '[...new Set(kind
 m('kinds-empty-is-none', PORT, 'only && String(only)', 'only?.length && String(only)', S, REFUSED)
 m('kinds-not-offered-taken', PORT, 'caps.kinds!.includes(k)', 'KINDS.includes(k)', S, REFUSED)
 m('kinds-offered-by-all', PORT, 'this.validate = makeValidateSelector(options.selectors);', 'this.validate = makeValidateSelector({ ...options.selectors, kinds: KINDS });', S, DAMAGED)
+m('kinds-as-filter', PORT, 'if (!this.options.selectors?.kinds && filter.trimStart().startsWith("kinds=")) throw noKinds();', '', S, BY_NAME)
+m('kinds-word-anywhere', PORT, 'filter.trimStart().startsWith("kinds=")', 'filter.includes("kinds=")', S, BY_NAME)
+m('kinds-after-a-space', PORT, 'filter.trimStart().startsWith("kinds=")', 'filter.startsWith("kinds=")', S, BY_NAME)
+m('kinds-refused-everywhere', PORT, 'if (!this.options.selectors?.kinds && filter', 'if (filter', S, 'left for it to judge')
+m('kinds-no-code', PORT, 'const noKinds = () => new SubscriptionError("kinds= is not supported by this agent");', 'const noKinds = () => Error("kinds= is not supported by this agent");', S, BY_NAME)
+m('kinds-code-of-the-list', PORT, 'const noKinds = () => new SubscriptionError("kinds= is not supported by this agent");', 'const noKinds = () => new SubscriptionError("invalid_filter", "kinds= is not supported by this agent");', S, BY_NAME)
+m('kinds-key-unnamed', PORT, 'if (Object.hasOwn(selector, "kinds") && !caps.kinds) throw noKinds();', '', S, BY_NAME)
+m('kinds-damaged-by-filter', PORT, 'rows.set(name, value);', 'rows.set(name, String(value.filter).startsWith("kinds=") ? "damaged" : value);', S, 'from before stays')
 m('kinds-unlisted', PORT, '${named(r.selector, "kinds", "kinds")}', '', S, LIST)
 m('kinds-listed-last', PORT, '${named(r.selector, "kinds", "kinds")} filter=${JSON.stringify(r.filter)}', ' filter=${JSON.stringify(r.filter)}${named(r.selector, "kinds", "kinds")}', S, LIST)
 

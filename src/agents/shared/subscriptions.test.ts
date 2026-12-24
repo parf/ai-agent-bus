@@ -378,6 +378,39 @@ test("stored kinds are damaged at an agent that offers none; the others go on, a
   again.subs.close();
 });
 
+const noKinds = "kinds= is not supported by this agent";
+
+test("an agent that offers no kinds refuses them by name, and the code says it all", async () => {
+  const { subs, add, sent, writes } = chat(undefined);
+  const why = (kinds?: string[], filter?: string) => add(kinds, filter).then(() => "stored", e => (e instanceof SubscriptionError ? e.code : `not a SubscriptionError: ${e}`));
+  // A JSON call can have white space in front.
+  for (const filter of ["kinds=edits", "kinds=messages,edits /x/", "kinds=", " kinds=edits", "\n\tkinds=edits"]) expect({ filter, why: await why(undefined, filter) }).toEqual({ filter, why: noKinds });
+  expect(await why(["edits"])).toBe(noKinds);
+  expect(writes()).toBe(0);
+  // Whoever looks for the words themselves still can.
+  for (const filter of ["/kinds=/", "we use kinds="]) expect({ filter, why: await why(undefined, filter) }).toEqual({ filter, why: "stored" });
+  await subs.deliver("C1", "U1", "we use kinds=edits", "x", "chat");
+  expect(sent).toHaveLength(2);
+  subs.close();
+});
+
+test("where an agent offers kinds, a filter that starts with kinds= is left for it to judge", async () => {
+  const { subs, add, values } = chat({ kinds: KINDS });
+  const stored = await add(undefined, "kinds=edits").then(({ id }) => values.get(`json:sub.${id}`), e => ({ refused: e.code }));
+  expect(stored).toMatchObject({ selector: { channel: "C1" }, filter: "kinds=edits" });
+  subs.close();
+});
+
+test("a filter kinds=… from before stays what it is, and its creator can delete it", async () => {
+  const old = row("000000000001", { filter: "kinds=edits" });
+  const { subs, values } = chat(undefined, [old]);
+  expect(await subs.list(caller)).toEqual([old]);
+  expect(await subs.deliver("C1", "U1", "kinds=edits", "x", "chat")).toEqual({ matched: 1, sent: 1, dropped: 0 });
+  expect(await subs.delete(caller, old.id)).toBe(true);
+  expect(values.size).toBe(0);
+  subs.close();
+});
+
 test("the list names the kinds of a subscription that has some, and is the same as ever for the rest", () => {
   const rows = [
     row("000000000001"),

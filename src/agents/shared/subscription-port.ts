@@ -20,6 +20,8 @@ export type Kind = (typeof KINDS)[number];
  *  silently ignored: only the agent that delivers the facts may store it. */
 export type SelectorCaps = { mentions?: boolean; thread_reply?: boolean; kinds?: readonly Kind[] };
 const AUDIENCE_LABEL = { mentions: "mentions", thread_reply: "thread-reply" } as const;
+// #telegram and #slack answer with the code of a subscription error and nothing else.
+const noKinds = () => new SubscriptionError("kinds= is not supported by this agent");
 
 /** The chat selector validator for an agent with these capabilities. `channel`
  *  is always required; `from_users` always optional; `mentions`/`thread_reply`
@@ -31,7 +33,7 @@ export function makeValidateSelector(caps: SelectorCaps = {}): (selector: Record
     for (const key of ["mentions", "thread_reply"] as const) {
       if (Object.hasOwn(selector, key) && !caps[key]) throw Error(`${AUDIENCE_LABEL[key]}= is not supported by this agent`);
     }
-    if (Object.hasOwn(selector, "kinds") && !caps.kinds) throw Error("kinds= is not supported by this agent");
+    if (Object.hasOwn(selector, "kinds") && !caps.kinds) throw noKinds();
     const allowed = new Set(["channel", "from_users", ...(caps.mentions ? ["mentions"] : []), ...(caps.thread_reply ? ["thread_reply"] : []), ...(caps.kinds ? ["kinds"] : [])]);
     for (const key of Object.keys(selector)) if (!allowed.has(key)) throw Error("invalid selector");
     if (typeof selector.channel !== "string" || !selector.channel || selector.channel.length > 256 || /[\x00-\x20\x7f]/.test(selector.channel)) throw Error("invalid channel");
@@ -173,7 +175,12 @@ export class ChatSubscriptions {
     // Validate here too: the engine masks a validator message as invalid_selector,
     // so a by-name refusal (an unsupported audience selector) must surface first,
     // as a rejection so callers handle it like any other add failure.
-    try { this.validate(selector); } catch (e) { return Promise.reject(e); }
+    try {
+      this.validate(selector);
+      // Taken for a filter, it would wait for those very words and never say so. Only a new subscription is
+      // refused: a stored one would turn damaged, and its creator could neither see nor delete it.
+      if (!this.options.selectors?.kinds && filter.trimStart().startsWith("kinds=")) throw noKinds();
+    } catch (e) { return Promise.reject(e); }
     return this.run(() => this.engine.add(caller, target, selector, filter));
   }
   list(caller: Caller) { return this.run(() => this.engine.list(caller)); }

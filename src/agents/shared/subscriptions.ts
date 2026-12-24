@@ -15,7 +15,9 @@ export type Row = {
 export type Damaged = { id: string; reason: "invalid_state" };
 
 export type ErrorCode = "invalid_target" | "invalid_selector" | "invalid_filter" | "invalid_text" | "invalid_id" | "limit" | "not_found"
-  | "not_author" | "admission_refused" | "admission_unavailable" | "store_unknown";
+  | "not_author" | "admission_refused" | "admission_unavailable" | "store_unknown"
+  // A chat agent answers with the code alone, so this one is a whole sentence (subscription-port.ts).
+  | "kinds= is not supported by this agent";
 
 export type WarningCode = "admission_refused" | "admission_unavailable" | "filter_invalid" | "filter_timeout" | "invalid_text"
   | "send_refused" | "send_unknown" | "deadline" | "store_unknown";
