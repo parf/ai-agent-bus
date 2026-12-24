@@ -17,9 +17,33 @@ COMPLETE = 'gate cases complete'
 AGENT_ANSWER = "grep -qx '  agent pack only: checks that own no changed path are skipped'"
 MUTANTS = (
     (
-        'J29 docs route skips the marker check',
-        ' && python3 -B src/check-markers.py)',
-        ')',
+        'the docs route checks links only',
+        'python3 -B src/smoke-fast.py go_checks --docs)',
+        'python3 -B src/check-links.py)',
+        'docs-probe-red',
+    ),
+    (
+        'the docs route checks links and markers only',
+        'python3 -B src/smoke-fast.py go_checks --docs)',
+        'python3 -B src/check-links.py && python3 -B src/check-markers.py)',
+        'docs-probe-red',
+    ),
+    (
+        'the docs route runs the whole go_checks list',
+        'src/smoke-fast.py go_checks --docs)',
+        'src/smoke-fast.py go_checks)',
+        'docs',
+    ),
+    (
+        "the docs commands see the gate's bus variables",
+        'unset "${!AGENT_BUS_@}" && ',
+        '',
+        'docs-env',
+    ),
+    (
+        'a red docs check lands',
+        '((rc == 0)) || receipt red "docs-only check',
+        'true || receipt red "docs-only check',
         'marker',
     ),
     (

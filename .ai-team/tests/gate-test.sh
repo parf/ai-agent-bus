@@ -30,9 +30,15 @@ case_repo() { # label, then path=content pairs; SELECTOR replaces the selector; 
   echo a >"$R/docs/a.md"; echo 'package x' >"$R/src/x.go"; mkdir -p "$R/Plans" "$R/src/agents"
   echo 'value = 1' >"$R/src/x.py"
   local s
-  for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-quarantine.py src/check-links.py src/check-markers.py; do
+  for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-fast.py src/smoke-quarantine.py src/check-links.py src/check-markers.py; do
     cp "$tree/$s" "$R/$s"
   done
+  # The shared list, cut to what this repository holds: the two checks above, a docs probe
+  # that fails a page saying TOO LONG or a bus variable of the gate, and a command that is not for a docs landing.
+  jq "${LIST:-.}"' | .fast.go_checks |= map(select(.argv[-1] | IN("check-links.py", "check-markers.py", "probe.sh", "code.sh")))' <<<"$(
+    jq '.fast.go_checks += [{argv: ["bash", "code.sh"], docs: false}, {argv: ["bash", "probe.sh"], docs: true}]' "$tree/src/smoke-map.json")" >"$R/src/smoke-map.json"
+  echo '! { grep -rn "TOO LONG" ../docs || env | grep "^AGENT_BUS_"; }' >"$R/src/probe.sh"
+  echo 'echo "code check" >>"$CALLS"' >"$R/src/code.sh"
   cat >"$R/src/smoke.sh" <<'STUB'
 #!/usr/bin/env bash
 printf 'smoke %s\n' "$*" >>"$CALLS"
@@ -62,9 +68,10 @@ gate() {
 landed() { [[ $(git -C "$R" log -1 --format=%s main) == change ]]; }
 
 smoke_route='smoke (src/smoke.sh --normal)'
-expect_docs() { # label: a Markdown-only diff checks links only, takes no lock, and lands
+expect_docs() { # label: a Markdown-only diff runs the docs commands only, takes no lock, and lands
   [[ $receipt == "gate landed:"*", no bump, docs check "* ]] || bad "$1: $receipt"
   [[ ! -s $CALLS ]] || bad "$1: smoke, Go or the lock ran: $(tr '\n' ' ' <"$CALLS")"
+  grep -rqs 'FAST go_checks: bash probe.sh' "$R/tmp/gate-logs" || bad "$1: the docs probe did not run"
   landed || bad "$1: main did not move"
 }
 expect_smoke() { # label: any other diff runs smoke under the lock, releases it, and lands
@@ -75,9 +82,11 @@ expect_smoke() { # label: any other diff runs smoke under the lock, releases it,
   landed || bad "$1: main did not move"
 }
 
-# T-88: any diff of regular Markdown files, wherever they sit, is the docs route: check-links only.
+# T-88: any diff of regular Markdown files, wherever they sit, is the docs route: the docs commands only.
 case_repo docs Plans/p.md=p Plans/x/new.md=n CLAUDE.md=c
 gate; expect_docs docs
+case_repo docs-env Plans/p.md=p
+AGENT_BUS_NAME='#gate' AGENT_BUS_FACE=x gate; expect_docs docs-env
 n=0
 for path in docs/a.md .claude/docs/x.md .claude/skills/example/SKILL.md README.md LICENSE.md x/notes.md \
   src/agents/README.md Plans/subsystems.md; do
@@ -91,6 +100,19 @@ gate
 grep -rqs '1 broken link(s)' "$R/tmp/gate-logs" || bad "docs-link-red: check-links did not report the broken link"
 landed && bad "docs-link-red: a broken link landed"
 [[ ! -s $CALLS ]] || bad "docs-link-red: smoke or the lock ran"
+
+# A page that a marked command refuses does not land, and the receipt says which command and why.
+case_repo docs-probe-red 'docs/a.md=TOO LONG'
+gate
+[[ $receipt == "gate red:"*"docs-only check rc=1"*"docs/a.md:1:TOO LONG"*"FAIL fast command go_checks"* ]] || bad "docs-probe-red: $receipt"
+landed && bad "docs-probe-red: a page that a docs command refuses landed"
+[[ ! -s $CALLS ]] || bad "docs-probe-red: smoke, the lock or a code check ran"
+
+# A list that marks nothing is no green.
+LIST='.fast.go_checks |= map(.docs = false)' case_repo docs-unmarked docs/a.md=p
+gate
+[[ $receipt == "gate red:"*"no docs command"* ]] || bad "docs-unmarked: $receipt"
+landed && bad "docs-unmarked: a branch landed without a check"
 
 # J29: a conflict marker renders as prose, so the docs route also runs check-markers.
 case_repo marker CLAUDE.md=c 'Plans/p.md=||||||| parent of 1234567 (x)'

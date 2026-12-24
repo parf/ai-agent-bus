@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Run the static essential-operation allowlist for one fast shard."""
+"""Run the static essential-operation allowlist for one fast shard.
+
+  smoke-fast.py <shard>          every command of its list
+  smoke-fast.py <shard> --docs   only the commands marked "docs": true, one after another
+"""
 import io
 import json
 import os
@@ -117,11 +121,17 @@ def stopped(check, argv, held):
     if held:  # a process in a session of its own is out of the kill's reach
         print('a process it started still runs and holds its output', flush=True)
 
-def run(check):
+def run(check, docs=False):
     commands = json.loads((ROOT/'smoke-map.json').read_text())['fast'].get(check)
     if not commands:
         print('FAIL no fast allowlist for '+check)
         return 1
+    if docs:
+        # In turn, so that a red run ends with the command that failed.
+        commands = [{**command, 'beside': False} for command in commands if command.get('docs') is True]
+        if not commands:
+            print('FAIL no docs command in the fast allowlist for '+check)
+            return 1
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE='1')
     tests, marked = [], []
     for command in commands:
@@ -189,4 +199,6 @@ def run(check):
 if __name__ == '__main__':
     for number in STOPS:
         signal.signal(number, stop)
-    sys.exit(run(sys.argv[1]))
+    if sys.argv[2:] not in ([], ['--docs']):
+        sys.exit('usage: smoke-fast.py <shard> [--docs]')
+    sys.exit(run(sys.argv[1], docs=bool(sys.argv[2:])))

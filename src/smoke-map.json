@@ -665,21 +665,24 @@
           "-B",
           "smoke_select_test.py"
         ],
-        "beside": true
+        "beside": true,
+        "docs": true
       },
       {
         "argv": [
           "python3",
           "-B",
           "smoke_quarantine_test.py"
-        ]
+        ],
+        "docs": true
       },
       {
         "argv": [
           "bash",
           "smoke-options.test.sh"
         ],
-        "beside": true
+        "beside": true,
+        "docs": false
       },
       {
         "argv": [
@@ -690,7 +693,8 @@
           "-run",
           "^TestSmokeInterrupt"
         ],
-        "beside": true
+        "beside": true,
+        "docs": false
       },
       {
         "argv": [
@@ -699,28 +703,32 @@
           "-m",
           "unittest",
           "check_markers_test"
-        ]
+        ],
+        "docs": false
       },
       {
         "argv": [
           "python3",
           "-B",
           "check-markers.py"
-        ]
+        ],
+        "docs": true
       },
       {
         "argv": [
           "python3",
           "-B",
           "check-test-lists.py"
-        ]
+        ],
+        "docs": false
       },
       {
         "argv": [
           "bash",
           "pipefail-shape.test.sh"
         ],
-        "beside": true
+        "beside": true,
+        "docs": false
       },
       {
         "argv": [
@@ -729,27 +737,31 @@
           "-m",
           "unittest",
           "check_links_test"
-        ]
+        ],
+        "docs": false
       },
       {
         "argv": [
           "python3",
           "-B",
           "check-links.py"
-        ]
+        ],
+        "docs": true
       },
       {
         "argv": [
           "bash",
           "smoke-gofail.test.sh"
-        ]
+        ],
+        "docs": false
       },
       {
         "argv": [
           "bash",
           "smoke-port.test.sh"
         ],
-        "beside": true
+        "beside": true,
+        "docs": false
       },
       {
         "argv": [
@@ -757,7 +769,8 @@
           "-B",
           "smoke_fast_test.py"
         ],
-        "beside": true
+        "beside": true,
+        "docs": false
       },
       {
         "argv": [
@@ -771,7 +784,8 @@
           "-p",
           "smoke_privacy_test.py",
           "-v"
-        ]
+        ],
+        "docs": true
       },
       {
         "argv": [
@@ -785,7 +799,8 @@
           "-p",
           "agent_docs_test.py",
           "-v"
-        ]
+        ],
+        "docs": true
       },
       {
         "argv": [
@@ -799,7 +814,8 @@
           "-p",
           "docs_order_test.py",
           "-v"
-        ]
+        ],
+        "docs": true
       }
     ],
     "agent_pack": [

@@ -675,6 +675,19 @@ class Selection(unittest.TestCase):
         self.assertEqual(stale, [], 'NAMES_ONLY entries no longer in src/: remove them')
         self.assertTrue(all(reason.strip() for reason in self.NAMES_ONLY.values()))
 
+    def test_every_go_checks_command_says_whether_a_docs_landing_runs_it(self):
+        # The gate runs the commands marked "docs" for a Markdown-only branch. What reads a page is marked.
+        import json
+        listed = json.loads((ROOT/'src/smoke-map.json').read_text())['fast']['go_checks']
+        unsaid = [' '.join(c['argv']) for c in listed if not isinstance(c.get('docs'), bool)]
+        self.assertEqual(unsaid, [], 'mark it "docs": true when it reads the pages of this tree, else false')
+        marked = {next((word for word in c['argv'] if word.endswith(('.py', '.sh'))), ' '.join(c['argv'])) for c in listed if c['docs']}
+        self.assertEqual(marked, {Path(reader).name for reader in self.DOCS_CHECK_READERS} | {
+            'smoke_privacy_test.py',     # every tracked file
+            'smoke_quarantine_test.py',  # the open items under Plans/issues
+            'smoke_select_test.py',      # which pages exist, and Plans/subsystems.md
+        })
+
     def test_an_agent_file_no_check_owns_runs_every_agent_check(self):
         # Fail closed: a pack file outside every check's paths is a shared
         # helper, so every agent check runs, and still nothing outside the pack.

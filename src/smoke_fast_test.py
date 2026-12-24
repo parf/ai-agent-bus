@@ -119,6 +119,25 @@ printf 'test result: ok. %s passed; 0 failed\n' "$PASSED"
                 self.assertEqual(fast.run('probe'),0)
             self.assertEqual([call.kwargs['timeout'] for call in process.communicate.call_args_list],[15,1])
 
+    def test_docs_runs_the_marked_commands_alone_and_in_turn(self):
+        root = self.commands({name: 'echo '+name for name in ('code', 'page', 'other', 'last')}, beside=('page',))
+        def mark(**marks):
+            listed = json.loads((root/'smoke-map.json').read_text())
+            for command in listed['fast']['probe']:
+                command.pop('docs', None)
+                if command['argv'][1] in marks: command['docs'] = marks[command['argv'][1]]
+            (root/'smoke-map.json').write_text(json.dumps(listed))
+        def probe():
+            with patch.object(fast, 'ROOT', root), contextlib.redirect_stdout(io.StringIO()) as output:
+                rc = fast.run('probe', docs=True)
+            return rc, [line for line in output.getvalue().splitlines() if not line.startswith('FAST')]
+        mark(code=False, page=True, last=True)
+        self.assertEqual(probe(), (0, ['page', 'last', 'passed 1, failed 0']))
+        (root/'page').write_text('echo too long; exit 1')
+        self.assertEqual(probe(), (1, ['too long', 'FAIL fast command probe (nonzero exit or empty test selection)']))
+        mark(code=False)
+        self.assertEqual(probe(), (1, ['FAIL no docs command in the fast allowlist for probe']))
+
     # The commands marked "beside": every script is one command, and the names in `beside` are marked.
 
     def commands(self, scripts, beside):
