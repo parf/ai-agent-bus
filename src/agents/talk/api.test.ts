@@ -180,7 +180,7 @@ test("a stored refusal holds for the same Secret on the same server, over a rest
   const wrong = changed(login, "wrong");
   let stored: string | undefined, changes = 0;
   // Each is the agent after another restart, with what the one before it stored.
-  const restarted = () => { const talk = new Talk(undefined, () => { changes++; stored = JSON.stringify(talk.refusal); }); talk.refusal = readRefusal(JSON.parse(stored ?? "null")); fake.requests.length = 0; return talk; };
+  const restarted = () => { const talk = new Talk(undefined, async () => { changes++; stored = JSON.stringify(talk.refusal); }); talk.refusal = readRefusal(JSON.parse(stored ?? "null")); fake.requests.length = 0; return talk; };
   const at = Date.now(), first = (await refusal(restarted().call(wrong, post))).message;
   expect(JSON.parse(stored ?? "null")).toEqual({ secret_sha: wrong.secret_sha, server: fake.url, at: expect.any(Number), last: false });
   expect(Math.abs(JSON.parse(stored!).at - at)).toBeLessThan(5000);
@@ -192,7 +192,7 @@ test("a stored refusal holds for the same Secret on the same server, over a rest
   expect(paths()).toEqual([`GET ${mePath}`]);
   expect(last).toContain("It is not tried again until the Secret or server changes");
   for (minutes of [1.2, 60, 100_000]) for (const r of [post, me]) { expect((await refusal(restarted().call({ ...wrong }, r))).message).toBe(last); expect(fake.requests.length).toBe(0); }
-  expect(changes).toBe(2);
+  expect(changes).toBe(3); // the first one, and the second before it is sent and when it is heard
   // Another Secret, even with the same login in it, or another server is another login; the right one ends it.
   const before = stored;
   expect((await refusal(restarted().call(changed(wrong), post))).last).toBe(false);
@@ -272,6 +272,30 @@ test("a refusal that comes later than an answer is waited for is heard all the s
   while (fake.requests.length < 2) expect(await ends(talk.call(silent, post))).toBe("NoAnswer");
   expect(now() - from).toBeGreaterThanOrEqual(slow.answerMs + slow.delayMs - 5);
   expect(talk.refusal).toBeUndefined();
+});
+
+test("a second try counts as the last one before it is sent, and only a refusal leaves it at that", async () => {
+  start();
+  const wrong = changed(login, "wrong"), sent: (Refusal | undefined)[] = [];
+  let taken = true;
+  const talk = new Talk(undefined, async () => { if (!taken) await new Promise(() => {}); }, slow), first = await refusal(talk.call(wrong, post));
+  const stands = (last: boolean) => ({ secret_sha: wrong.secret_sha, server: fake.url, at: first.at, last });
+  minutes = 1.1; fake.requests.length = 0;
+  // The bus does not take it: nothing is sent, and the first refusal is what everybody hears.
+  taken = false;
+  for (let i = 0; i < 2; i++) expect(await refusal(talk.call(wrong, post))).toBe(first);
+  expect(fake.requests).toEqual([]);
+  taken = true;
+  // What is stored when the server gets it, and after an answer that is no refusal: then the try is still to come.
+  for (const [answer, end] of [[() => ocs(503, null, { "X-Nextcloud-Maintenance-Mode": "1" }), 503], [() => ocs(429, null), 429], [() => new Promise<Response>(() => {}), "NoAnswer"]] as const) {
+    fake.rules = [{ path: /user$/, times: 1, answer: () => { sent.push(talk.refusal); return answer(); } }];
+    expect(await ends(talk.call(wrong, post))).toBe(end);
+    await until(`the end of ${end}`, () => talk.refusal?.last === false);
+    expect(talk.refusal).toEqual(stands(false));
+  }
+  expect(sent).toEqual([stands(true), stands(true), stands(true)]);
+  expect((await refusal(talk.call(wrong, post))).last).toBe(true);
+  expect(paths()).toEqual(Array(4).fill(`GET ${mePath}`));
 });
 
 test("a login that worked is asked about again after a request that got no answer, and then its refusal is heard", async () => {

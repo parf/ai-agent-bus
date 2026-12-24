@@ -34,7 +34,7 @@ if (!name) {
 }
 const bus = Bus.connect({ expectName: name });
 const stop = new AbortController();
-const talk = new Talk(stop.signal, () => receiver.save());
+const talk: Talk = new Talk(stop.signal, () => receiver.save());
 
 /** What the agent needs is not there: `unconfigured` when a person has to set it, else the bus failed. */
 class NotReady extends Error {

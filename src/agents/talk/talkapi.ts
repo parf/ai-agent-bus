@@ -128,8 +128,9 @@ export type LoginTiming = { againMs: number; answerMs: number; delayMs: number }
 const usualLogin: LoginTiming = { againMs: 60_000, answerMs: usual.answerMs, delayMs: 25_000 };
 /** The calls of one agent. Nextcloud counts every refused login against the whole address, and with it against
  *  everybody else behind that address. So one request alone tries a new login, for everybody who waits. A
- *  refused one is tried once more after a minute and then never again, over a restart as well (`refusal`); only
- *  a changed Secret or server makes a new login, and that is another object (./talk.ts login). */
+ *  refused one is tried once more after a minute, and then, over a restart as well (`refusal`), no more until the
+ *  Secret or the server changes. That makes a new login, which is another object (./talk.ts login). Only the last
+ *  refusal is kept, so a Secret from before is a new one too. */
 export class Talk {
   /** The refusal that stands for the login tried last. The receiver stores it, and gives it back at the start. */
   refusal?: Refusal;
@@ -138,8 +139,9 @@ export class Talk {
   private readonly trying = new WeakMap<Login, Promise<Answer>>();
   private tried?: Login;
   private readonly timing: LoginTiming;
-  /** `changed` is called when there is another `refusal` to store, or none any more. */
-  constructor(private readonly stop?: AbortSignal, private readonly changed: () => void = () => {}, timing: Partial<LoginTiming> = {}) { this.timing = { ...usualLogin, ...timing }; }
+  /** `store` is called when there is another `refusal`, or none any more; it ends when that is stored, and never
+   *  fails. */
+  constructor(private readonly stop?: AbortSignal, private readonly store: () => Promise<void> = async () => {}, timing: Partial<LoginTiming> = {}) { this.timing = { ...usualLogin, ...timing }; }
 
   async call(login: Login, r: Request, deadline?: number, signal?: AbortSignal): Promise<Answer> {
     if (!this.accepted.has(login)) {
@@ -169,26 +171,34 @@ export class Talk {
     // The clock can have been set back since a stored refusal.
     if (before && (before.last || Math.abs(Date.now() - before.at) < againMs)) throw before;
     this.tried = login;
+    // An agent that ends during the second try does not hear a refusal. So it counts as the last one before it is
+    // sent, and nothing is sent until the bus has stored that.
+    if (before) try { await within(this.stands(login, { at: before.at, last: true }), answerMs / 2); } catch { throw before; }
     let a: Answer;
     // It may be asked twice, and after a 429 only when those who wait are still there then.
     try { a = await talkCall(login, { method: "GET", path: mePath, waitS: delayMs / 1000 }, Date.now() + 2 * answerMs + delayMs, this.stop, { answerMs, pauseMs: answerMs / 2 }); }
-    // What those who wait wanted to send was not sent.
-    catch (e) { throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e; }
+    catch (e) {
+      if (before && !(e instanceof Stopped)) void this.stands(login, before);
+      // What those who wait wanted to send was not sent.
+      throw e instanceof NoAnswer ? new NoAnswer(e.code, false) : e;
+    }
     if (a.status === 401) throw this.refuse(login, before !== undefined);
-    if (signedIn(a)) { this.accepted.add(login); this.refused.delete(login); this.stands(login); }
+    if (signedIn(a)) { this.accepted.add(login); this.refused.delete(login); void this.stands(login); }
+    else if (before) void this.stands(login, before);
     return a;
   }
 
   private refuse(login: Login, last: boolean): LoginRefused {
     const refused = new LoginRefused(Date.now(), last);
-    this.refused.set(login, refused); this.stands(login, refused);
+    this.refused.set(login, refused); void this.stands(login, refused);
     return refused;
   }
-  /** What stands for a login now. An older one can still be answered after a changed one was tried. */
-  private stands(login: Login, refused?: LoginRefused): void {
+  /** What stands for a login now; ends when it is stored. An older login can still be answered after a changed one
+   *  was tried. */
+  private async stands(login: Login, refused?: Pick<LoginRefused, "at" | "last">): Promise<void> {
     if (login !== this.tried || (!refused && !this.refusal)) return;
     this.refusal = refused && { secret_sha: login.secret_sha, server: login.server, at: refused.at, last: refused.last };
-    this.changed();
+    await this.store();
   }
 }
 

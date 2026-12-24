@@ -101,11 +101,15 @@ test("a login that never worked is refused twice in all, however often the agent
   await end("SIGKILL"); await begin("--preload", clock);
   expect(await says(again)).toBe(once);
   expect(refused()).toBe(1);
-  await end("SIGKILL"); await Bun.write(ahead, ""); await begin("--preload", clock);
-  // A minute ahead it sees every call as too late, so what it stores tells when the second refusal is there.
-  await until("the alert is stored", async () => JSON.parse(await kept("offset")).alert === true);
-  await rm(ahead);
+  // A minute later it is killed once more, while the server holds back what it says to the second try.
+  await end("SIGKILL"); await Bun.write(ahead, "");
+  fake.rules = [{ path: /user$/, answer: () => new Promise<Response>(() => {}) }];
+  await begin("--preload", clock);
+  await until("the second try", () => refused() === 2);
+  await end("SIGKILL"); await rm(ahead); fake.rules = [];
+  await begin("--preload", clock);
   const twice = await says(never);
+  await until("the alert is stored", async () => JSON.parse(await kept("offset")).alert === true);
   for (const how of ["SIGTERM", "SIGKILL", "SIGTERM", "SIGKILL", "SIGTERM"] as const) {
     await end(how); await begin("--preload", clock);
     expect(await says(never)).toBe(twice);

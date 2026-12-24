@@ -255,7 +255,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 ### Limits and errors
 
 - A post is sent once. When the server's answer is lost, the caller is told that the message may have been posted.
-- **A refused login is tried twice, a minute apart, and then not again** until you change the Secret or `server`, however often the agent restarts. Nextcloud counts refused logins for your whole address, so more tries could shut out everybody behind it. Until then every call that needs the server says at once when the login was refused. When you revoke a login that worked, the requests already under way are refused as well: those of the conversations watched live (at most `max_polls`), a look at the list, and the calls of that moment.
+- **A refused login is tried twice, a minute apart, and then not again** until you change the Secret or `server`, however often the agent restarts. Going back to an earlier Secret is a change too. Nextcloud counts refused logins for your whole address, so more tries could shut out everybody behind it. Until then every call that needs the server says at once when the login was refused. When you revoke a login that worked, the requests already under way are refused on top of these two: those of the conversations watched live (at most `max_polls`), a look at the list, and the calls of that moment.
 - The login goes only to `server`: a redirect is refused, and the server's certificate must be one that the runner's host trusts.
 - The server limits the length of a text, usually to 32,000 characters. A session's long answer is split into at most eight messages.
 - A message that cannot be delivered is tried three times, then logged and skipped. One the bus may have delivered is not sent again.

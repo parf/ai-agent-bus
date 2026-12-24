@@ -500,10 +500,11 @@ export class Receiver {
     return rows.slice(0, this.keepAtMost).map(r => r.spot);
   }
 
-  /** One write at a time; what changed meanwhile goes into the next one. */
-  save(): void {
+  /** One write at a time; what changed meanwhile goes into the next one. Ends when all of it is stored, or when the
+   *  agent stops and the bus does not take it. */
+  save(): Promise<void> {
     this.dirty = true;
-    this.saving ??= (async () => {
+    return this.saving ??= (async () => {
       for (let attempt = 1; this.dirty; attempt++) {
         this.dirty = false;
         const { refusal: refused } = this.deps.login, positions = this.me && this.stamp ? { ...this.me, stamp: this.stamp, rooms: Object.fromEntries(this.kept()) } : {};

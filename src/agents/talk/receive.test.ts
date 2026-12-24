@@ -32,6 +32,8 @@ class Run {
   /** Set: so long it takes from an answer of the server to what is done with it. */
   slow = 0;
   saveFails = 0;
+  /** Set: so long the bus takes to store something. */
+  saveTakes = 0;
   /** So many entries the bus does not take: it refuses them, or does not say. */
   entryFails = 0;
   /** Set: only those of this level. */
@@ -56,7 +58,7 @@ class Run {
       handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); this.got.push(m.text); },
       happened: (e, room) => tell(e, `#${room.token}`, async line => { await this.eventHook?.(line); this.got.push(line); }),
       needed: async () => this.need, maxPolls: () => this.polls,
-      login: talk, load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
+      login: talk, load: async () => this.kept, save: async v => { if (this.saveTakes) await Bun.sleep(this.saveTakes); if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
       log: line => this.lines.push(line), entry: async (level, text) => { await this.entryWaits; if ((this.entryFailsAt ?? level) === level && this.entryFails-- > 0) return this.entryFailure; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
     }, { ...fast, ...timing }, keepAtMost);
   }
@@ -483,6 +485,8 @@ test("a restart neither forgets a refused login nor loses the positions, and the
     await Bun.sleep(150);
     expect(changedOne.entries).toEqual([]);
     kept = await changedOne.end();
+    // Of a Secret that has no answer yet nothing is known, so the refusal of the one before stays.
+    if (answer) expect(JSON.parse(kept)).toMatchObject({ refused });
   }
   expect(JSON.parse(kept)).toMatchObject({ refused: { secret_sha: me.secret_sha, last: false }, alert: true });
   // Right at last: what was written meanwhile arrives, the notice follows the alert of long ago, and all is forgotten.
@@ -517,6 +521,26 @@ test("a login that never worked is stored without positions, and that is no faul
   fake.rules = [];
   const last = await agent("{}").start();
   expect([last.lines, last.entries]).toEqual([[], []]);
+});
+
+test("an agent that ends during the second try does not ask a third time after its restart", async () => {
+  begin();
+  me = changed(me, "wrong");
+  const r = agent(undefined, { againMs: 100 }); r.saveTakes = 50; void r.start().catch(() => {});
+  await until("the first refusal", () => r.lines.length > 0);
+  // Nobody hears what the server says to the second one. It is stored as the last by the time the server gets it, so
+  // not even an agent that is killed asks again.
+  let stored: string | undefined;
+  fake.rules = [{ path: /user$/, answer: () => { stored = r.kept; return new Promise<Response>(() => {}); } }];
+  await until("the second try", () => fake.requests.length === 2);
+  expect(JSON.parse(stored!)).toMatchObject({ refused: { secret_sha: me.secret_sha, last: true } });
+  expect(JSON.parse(await r.end())).toEqual(JSON.parse(stored!));
+  fake.rules = [];
+  const again = agent(stored, { againMs: 100 }); void again.start().catch(() => {});
+  await until("the alert", () => again.entries.length > 0);
+  await Bun.sleep(300); // many looks
+  expect(again.entries).toEqual([expect.stringMatching(/^alert: stopped: the server refused the login .* It is not tried again until the Secret or server changes$/)]);
+  expect(fake.requests.length).toBe(2);
 });
 
 test("a login that is revoked on a server that answers late is refused twice besides what was under way, and then never asked for", async () => {
