@@ -333,7 +333,10 @@ The internal control listener binds loopback and requires a random credential.
 
 ### The session's shell after a rename
 
-`agent-bus` in the session's shell acts as the session's current name.
+In a session of `ab-claude` or `ab-agy`, `agent-bus` in the session's shell acts as the session's current name.
+In a session of `ab-codex` or `ab-opencode` it does not: the shell gets no bus settings from the launcher, so `agent-bus` there connects as in any other shell of your account and acts as your User. Only the session's bus tools use its name.
+
+For `ab-claude` and `ab-agy`:
 
 - The runtime carries `AGENT_BUS_SESSION_FILE`, the private file the launcher rewrites on a rename.
 - When it is set, the CLI takes its token, name, address and TLS pin from that file, never from the environment the runtime started with.
