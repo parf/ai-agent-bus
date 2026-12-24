@@ -403,6 +403,10 @@ impl BusBuilder {
         let mut builder = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never());
+        // This machine's own addresses are asked directly, whatever proxy the environment names.
+        if loopback(&base) {
+            builder = builder.no_proxy();
+        }
         for root in self.roots {
             builder = builder.add_root_certificate(root);
         }
@@ -1191,6 +1195,17 @@ fn default_socket(token: bool) -> String {
 
 fn mutating(method: &Method, path: &str) -> bool {
     *method != Method::GET || path == "/consume"
+}
+fn loopback(base: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(base) else {
+        return false;
+    };
+    let host = url.host_str().unwrap_or_default();
+    host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 fn transport_failure(error: reqwest::Error, uncertain: bool, operation: &str) -> BusError {
     if error.is_connect() || error.is_builder() {

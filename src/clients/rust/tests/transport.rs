@@ -255,3 +255,66 @@ async fn leases_retire_after_uncertain_release_or_extend() {
     );
     bus.close().await.unwrap();
 }
+
+// The environment is a process's own, so the calls run in a child: this same test, told where to call.
+#[tokio::test]
+async fn loopback_is_direct_whatever_proxy_the_environment_names() {
+    const TO: &str = "AB_TEST_PROXY_TO";
+    if let Ok(to) = std::env::var(TO) {
+        for address in to.split(' ') {
+            if let Ok(bus) = Bus::builder("#worker")
+                .transport(address)
+                .credential("token-secret")
+                .timeout(Duration::from_millis(500))
+                .connect()
+                .await
+            {
+                let _ = bus.status().await;
+            }
+        }
+        return;
+    }
+    let serve = |listener: tokio::net::TcpListener| {
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        tokio::spawn(async move {
+            while let Ok((socket, _)) = listener.accept().await {
+                tokio::spawn(status(socket, seen.clone()));
+            }
+        });
+        count
+    };
+    let bus = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = bus.local_addr().unwrap().port();
+    let named = format!("http://{}", proxy.local_addr().unwrap());
+    let (direct, through) = (serve(bus), serve(proxy));
+    let run = async |to: String| {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "loopback_is_direct_whatever_proxy_the_environment_names",
+            ])
+            .env(TO, to);
+        for name in ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
+            child.env(name, &named);
+        }
+        for name in ["NO_PROXY", "no_proxy"] {
+            child.env_remove(name);
+        }
+        let ran = tokio::task::spawn_blocking(move || child.output().unwrap()).await;
+        assert!(ran.unwrap().status.success());
+    };
+    run(format!(
+        "http://127.0.0.1:{port} http://localhost:{port} http://[::1]:9 http://127.0.0.2:9"
+    ))
+    .await;
+    assert_eq!(through.load(Ordering::SeqCst), 0, "a proxy was asked");
+    assert!(direct.load(Ordering::SeqCst) >= 2, "the bus was not asked");
+    run("http://bus.example.invalid".into()).await;
+    assert!(
+        through.load(Ordering::SeqCst) > 0,
+        "another host was not asked through the proxy"
+    );
+}

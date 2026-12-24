@@ -11,12 +11,14 @@ final class Http
     private \CurlHandle $curl;
     private string $base;
     private ?string $socket = null;
+    private bool $loopback = false;
     private bool $closed = false;
 
     public function __construct(private string $addr, private string $token, private float $timeout)
     {
         if (str_starts_with($addr, 'http://') || str_starts_with($addr, 'https://')) {
             $this->base = rtrim($addr, '/');
+            $this->loopback = preg_match('/^(localhost|127(\.\d+){1,3}|\[::1\])$/i', (string) parse_url($addr, PHP_URL_HOST)) === 1;
         } else {
             $this->base = 'http://localhost';
             $this->socket = $addr;
@@ -58,6 +60,8 @@ final class Http
             CURLOPT_HTTPGET => $method === 'GET',
         ];
         if ($this->socket !== null) { $opts[CURLOPT_UNIX_SOCKET_PATH] = $this->socket; }
+        // Empty means none, whatever the environment names: this machine's own addresses are asked directly.
+        if ($this->loopback) { $opts[CURLOPT_PROXY] = ''; }
         // A long poll never goes over HTTP/2: one curl gives up on is a stream
         // reset the daemon reads late, on a connection that stays open, and a
         // message handed to the poll meanwhile is lost. Over HTTP/1.1 giving up

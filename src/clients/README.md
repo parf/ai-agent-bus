@@ -16,6 +16,7 @@
 - ✅ **Send and call:** an ack confirms pickup; an answer, done and timeout are distinct outcomes.
 - ✅ **Serve:** a bounded pool of handlers answers the messages sent to your name.
 - ✅ **Per-record key-value, locks, schedules and read-only settings:** records expose KV, locks and [schedules](../../docs/09-daemon-api.md#schedules); supported kinds also expose Configuration and Secret.
+- ✅ **Local stays local:** a bus on this machine's own loopback address is asked directly, whatever proxy the environment names.
 - ✅ **Safe by default:** an uncertain write is never repeated automatically; consumption is at most once.
 
 | Language | Code | Execution |

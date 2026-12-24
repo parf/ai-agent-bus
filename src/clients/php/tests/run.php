@@ -188,6 +188,30 @@ section('identity', function () use ($addr, $ownerToken, $owner) {
     check('a bad token is Unauthenticated', $e instanceof Unauthenticated, $e ? get_class($e) . ' ' . $e->getMessage() : 'none');
 });
 
+section('a proxy in the environment', function () use ($ownerToken, $owner) {
+    $proxy = stream_socket_server('tcp://127.0.0.1:0');
+    $asked = function () use ($proxy): bool { $r = [$proxy]; $w = $e = null; return stream_select($r, $w, $e, 0) > 0; };
+    $names = ['http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'];
+    $before = array_map('getenv', array_combine($names, $names));
+    foreach ($names as $n) { putenv("$n=http://" . stream_socket_get_name($proxy, false)); }
+    try {
+        $tcp = (string) getenv('AB_TEST_TCP');
+        foreach ([$tcp, str_replace('127.0.0.1', 'localhost', $tcp)] as $a) {
+            $e = thrown(fn() => check("$a is the bus", Bus::connect($a, $ownerToken, null, 3.0)->status()['you'] === $owner));
+            check("a call to $a is direct", $e === null && !$asked(), $e ? $e->getMessage() : 'the proxy was asked');
+        }
+        foreach (['http://[::1]:9', 'http://127.0.0.2:9'] as $a) {
+            thrown(fn() => Bus::connect($a, 'stand-in', null, 0.3)->status());
+            check("a call to $a is direct", !$asked());
+        }
+        thrown(fn() => Bus::connect('http://bus.example.invalid', 'stand-in', null, 0.3)->status());
+        check('a bus on another host is asked through the proxy', $asked());
+    } finally {
+        foreach ($before as $n => $v) { putenv($v === false ? $n : "$n=$v"); }
+        fclose($proxy);
+    }
+});
+
 section('send and consume', function () use ($me) {
     $svc = client('#php-svc@localhost');
     $id = $me->send('#php-svc@localhost', 'hello', new SendOptions('greet', 't1', 60));
