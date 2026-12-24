@@ -189,7 +189,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 - With `"anyone": true` on a conversation, people who are not listed reach that conversation's `route`, or the session whose message there they replied to. A bot never does.
 - Only a user of your server has a plain id. All others carry their kind, such as `guests/1a2b3c` or `bots/bot-4d5e`, so none of them can pass for a listed person.
-- A moderator can change other people's messages in Talk. A changed message counts as written by whoever changed it last, so nobody can put words into a listed person's mouth. A Reply to a session's message that somebody else changed is not passed on, and the chat says so.
+- A moderator can change other people's messages in Talk. A changed message counts as written by whoever changed it last, so nobody can put words into a listed person's mouth. A Reply to a session's message that somebody else changed is not passed on, and the chat says so: to a listed person every time, to anybody else at most once an hour in that conversation. That limit is not per person, because a guest gets a new id on every visit.
 - A session sees who wrote: `[ann (Talk)] text`, or `[Talk user guests/1a2b3c (Talk)] text` for somebody who is not listed. The further lines of such a text are indented, so none of them can look like another person's message.
 - A refused Reply to a session's message sends that session a notice with the conversation, the message, the sender's id and name and the reason, never the text; at most once an hour per conversation and session.
 

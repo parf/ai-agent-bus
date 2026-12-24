@@ -27,6 +27,7 @@ User instructions live in the [Talk guide](../../../docs/agents/talk.md).
 - A placeholder is filled once, from the message's own parameters.
 - The server shows a post to people before it answers the agent, so a Reply waits for the posts under way before it is routed.
 - Messages the server hides count in a page and are not in it: only a 304 says that nothing more is there.
+- A stranger's notice is limited per conversation, never per person: a guest has a new id on every visit.
 - The login, an address and a stack are in no answer and no log line. The login goes to `server` alone; a redirect is an answer.
 - `GET room/<token>` is never called: a wrong token there counts as an attack on the server ([brute-force protection](https://docs.nextcloud.com/server/latest/admin_manual/configuration_server/bruteforce_configuration.html)).
 

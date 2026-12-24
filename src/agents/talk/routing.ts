@@ -15,6 +15,8 @@ export function refusedNotice(r: RefusedReply<string>): string {
   return `Refused a reply to your post, nothing was routed: conversation ${r.chat}, message ${r.message.message_id}, sender ${r.message.from_id ?? "unknown"}, name "${plainName(r.message.name)}" (chosen by the sender), reason: ${r.reason}.${left}`;
 }
 
+const hourMs = 60 * 60_000;
+
 /** The router's stored posts, "<conversation>:<message>", as far as `active` needs them. */
 type Posts = Record<string, { until: number }>;
 type Deps = Omit<RouterDeps<string>, "fallback" | "platform" | "refusedNotice" | "refusedAnswer"> & {
@@ -26,6 +28,9 @@ export class TalkRouter extends Router<string> {
   // The router's fallback gets back the very object `event` gave it.
   private readonly origin: WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>;
   private readonly stored: { posts: Posts };
+  /** When strangers in a conversation may next be told of a changed post. Only one that is open to everybody
+   *  gets in here, so the Configuration bounds it. */
+  private readonly tellAgain = new Map<string, number>();
   constructor(private readonly talk: Deps) {
     const origin = new WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>(), stored: { posts: Posts } = { posts: {} };
     super({
@@ -68,6 +73,11 @@ export class TalkRouter extends Router<string> {
     }
     // A session's post can be changed by a moderator as well, and then the answer is not to what it asked.
     if (replied && m.reply_changed && (listed || open)) {
+      if (!listed) {
+        // Once an hour in that conversation, not per person: a guest has a new id on every visit.
+        if (Date.now() < (this.tellAgain.get(room.token) ?? 0)) return;
+        this.tellAgain.set(room.token, Date.now() + hourMs);
+      }
       this.talk.log(`warning: a reply by ${m.person} in #${room.token} was not passed on: somebody else changed message ${m.reply_to}`);
       await this.talk.tell(room.token, m.id, `somebody else changed the message you replied to, so your reply was not passed on${listed ? "; use #tag" : ""}`);
       return;

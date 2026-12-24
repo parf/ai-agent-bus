@@ -161,6 +161,29 @@ test("a Reply to a session's post that somebody else changed is not passed on, a
   expect(w.said.at(-1)!.text).toBe("we do not know you");
 });
 
+test("strangers are told of a changed post once an hour in a conversation, whatever id they come with", async () => {
+  const w = await world({ ...listed, chats: { open1234: { anyone: true }, open5678: { anyone: true } } }), now = Date.now;
+  for (const token of ["open1234", "open5678"]) await w.router.posted(token, "60", { to: "#a", topic: "t2", tag: "x2", re: "r2" });
+  const reply = (person: string, kind = "guests", token = "open1234") => w.hear({ text: "yes", kind, person, reply_to: "60", reply_changed: true, room: { token } });
+  const counts = () => [w.said.length, w.lines.length];
+  let ahead = 0;
+  try {
+    Date.now = () => now() + ahead;
+    // A guest gets a new id on every visit.
+    for (let visit = 0; visit < 20; visit++) await reply(`guests/${visit}`);
+    await reply("bob", "users");
+    expect(counts()).toEqual([1, 1]);
+    await reply("guests/1", "guests", "open5678");
+    expect(counts()).toEqual([2, 2]);
+    // To a listed person silence would mean that the reply went through.
+    for (let i = 0; i < 3; i++) await reply("ann", "users");
+    expect(counts()).toEqual([5, 5]);
+    ahead = 59 * 60_000; await reply("guests/2"); expect(counts()).toEqual([5, 5]);
+    ahead = 61 * 60_000; await reply("guests/3"); await reply("guests/4"); expect(counts()).toEqual([6, 6]);
+    expect(w.sent).toEqual([]);
+  } finally { Date.now = now; }
+});
+
 test("a Reply to a post whose link has expired is answered, never routed as something new", async () => {
   const w = await world(listed), now = Date.now;
   try {
