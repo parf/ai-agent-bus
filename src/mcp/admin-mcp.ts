@@ -21,6 +21,7 @@ import { tlsDir } from "../web/config.ts";
 import { X509Certificate } from "node:crypto";
 import { isIP } from "node:net";
 import { addAdminPrompts } from "./admin-skills.ts";
+import { loopbackDirect } from "./loopback.ts";
 import { version } from "./version.ts";
 import { runningFromUserInstall, userStateSocketDir } from "./bus.ts";
 import { statSync } from "node:fs";
@@ -368,6 +369,7 @@ export function serveOptions(bound: Bound & { tls?: { cert: string; key: string 
 }
 
 export async function main(): Promise<void> {
+  loopbackDirect();
   let cfg: ReturnType<typeof adminConfig>;
   try { cfg = adminConfig(); } catch (e) {
     console.error(`agent-bus-admin-mcp: ${(e as Error).message}`);

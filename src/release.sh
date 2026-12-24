@@ -122,8 +122,8 @@ switch() { # release-dir
     if [ -f /etc/systemd/system/agent-bus-web.service ]; then
         systemctl restart agent-bus-web.service
         addr=$(systemctl show agent-bus-web.service -p Environment --value | tr ' ' '\n' | sed -n 's/^AGENT_BUS_WEB_ADDR=//p')
-        for _ in $(seq 1 50); do curl -sf -o /dev/null "http://${addr:-127.0.0.1:6780}/healthz" && break; sleep 0.2; done
-        curl -sf -o /dev/null "http://${addr:-127.0.0.1:6780}/healthz" && echo "web: agent-bus-web answers on http://${addr:-127.0.0.1:6780}/" \
+        for _ in $(seq 1 50); do curl -sf --noproxy '*' -o /dev/null "http://${addr:-127.0.0.1:6780}/healthz" && break; sleep 0.2; done
+        curl -sf --noproxy '*' -o /dev/null "http://${addr:-127.0.0.1:6780}/healthz" && echo "web: agent-bus-web answers on http://${addr:-127.0.0.1:6780}/" \
             || echo "web: agent-bus-web did not answer; journalctl -u agent-bus-web" >&2
     fi
     # The admin MCP runs the same release; up is its refusal of a request with no token.

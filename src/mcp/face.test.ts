@@ -1413,7 +1413,7 @@ both("a face calls a bus and a launcher on this machine directly, whatever proxy
   const strays: string[] = [];
   const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { strays.push(new URL(req.url).pathname); return new Response("elsewhere", { status: 502 }); } });
   cleanup.push(() => elsewhere.stop(true));
-  for (const name of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
+  for (const name of ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]) {
     const ctl = control(() => new Response("named"));
     const got = await face(() => new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "off", AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl", [name]: `http://127.0.0.1:${elsewhere.port}` });
     expect((await got.call("ab_ls", {})).isError).toBe(false);

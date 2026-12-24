@@ -253,6 +253,18 @@ test("a changed login works without a restart; a wrong one is tried twice, and t
   expect(await call("whoami")).toStartWith("agentbus (AgentBus) on ");
 }, 60_000);
 
+test("a server on this machine is asked directly, whatever proxy the environment names", async () => {
+  const strays: string[] = [];
+  const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: r => { strays.push(new URL(r.url).pathname); return new Response("", { status: 502 }); } });
+  try {
+    agent!.kill("SIGTERM"); await agent!.exited;
+    agent = launch(Object.fromEntries(["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].map(k => [k, `http://127.0.0.1:${proxy.port}`])));
+    await until("the reader", async () => Number((await fx.call(fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(self)}`)).readers) > 0);
+    expect(await call("whoami")).toStartWith("agentbus (AgentBus) on ");
+    expect(strays).toEqual([]);
+  } finally { proxy.stop(true); }
+}, 30_000);
+
 test("the login is in no answer, no message and no log line", async () => {
   const told = [...everything, ...[...fake.rooms.values()].flatMap(r => r.messages.map(m => String(m.message)))].join("\n");
   let all = told;

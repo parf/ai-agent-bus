@@ -96,7 +96,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
    unset APP_PASSWORD
    ```
 
-2. Say where your Nextcloud is. Plain `http://` is accepted only for a server on the runner's own host.
+2. Say where your Nextcloud is. Plain `http://` is accepted only for a server on the runner's own host. Its loopback address is asked directly, whatever proxy the environment names.
 
    ```sh
    agent-bus config '#talk/office@node.example' '{"server":"https://cloud.example"}'

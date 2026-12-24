@@ -59,7 +59,7 @@ install_admin_mcp() {
   local at
   at=$(sed -n 's/^Environment=AGENT_BUS_ADMIN_MCP_ADDR=//p' "$admin")
   for _ in $(seq 1 50); do
-    if [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST "http://$at/mcp")" = 401 ]; then
+    if [ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' -X POST "http://$at/mcp")" = 401 ]; then
       echo "agent-bus-admin-mcp answers on http://$at/mcp"
       return 0
     fi
@@ -74,7 +74,7 @@ systemctl enable agent-bus-web.service >/dev/null
 systemctl restart agent-bus-web.service
 addr=$(sed -n 's/^Environment=AGENT_BUS_WEB_ADDR=//p' "$unit")
 for _ in $(seq 1 50); do
-  if curl -sf -o /dev/null "http://$addr/healthz"; then
+  if curl -sf --noproxy '*' -o /dev/null "http://$addr/healthz"; then
     [ ! -L "$link" ] || rm -f "$link"
     echo "agent-bus-web answers on http://$addr/"
     install_admin_mcp

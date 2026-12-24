@@ -4,6 +4,7 @@
 import { isLoopbackBind, load, type Config } from "./config.ts";
 import { accountSocketRefusal, Daemon } from "./daemon.ts";
 import { InvalidTag } from "../mcp/tags.ts";
+import { loopbackDirect } from "../mcp/loopback.ts";
 import { canonicalInput } from "./canonical.ts";
 import { Ctx, LocalProblem, SignInRequired } from "./ctx.ts";
 import { VERSION, versionOutput } from "./version.ts";
@@ -101,6 +102,7 @@ export async function main(): Promise<void> {
     console.log(versionOutput());
     process.exit(0);
   }
+  loopbackDirect();
   const cfg = load();
   const refusal = await accountSocketRefusal(new Daemon(cfg.daemon));
   if (refusal) {

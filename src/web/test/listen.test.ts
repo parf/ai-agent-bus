@@ -138,3 +138,22 @@ describe("the real app behind the front", () => {
     } finally { front.close(); app.stop(true); daemon.stop(true); }
   });
 });
+
+test("the web face and the admin MCP ask a daemon on this machine directly, whatever proxy their environment names", async () => {
+  const strays: string[] = [], asked: string[] = [];
+  const proxy = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: r => { strays.push(new URL(r.url).pathname); return new Response("", { status: 502 }); } });
+  const daemon = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: r => { asked.push(new URL(r.url).pathname); return Response.json({ error: "bad token" }, { status: 401 }); } });
+  const named = Object.fromEntries(["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"].map(k => [k, `http://127.0.0.1:${proxy.port}`]));
+  try {
+    // Each asks the daemon once before it listens.
+    for (const program of ["web", "admin-mcp"]) {
+      asked.length = 0;
+      const child = Bun.spawn([process.execPath, "../ts-main.ts", program], { cwd: resolve(import.meta.dir, ".."), stdout: "ignore", stderr: "ignore",
+        env: { PATH: process.env.PATH, HOME: dir, XDG_RUNTIME_DIR: dir, AGENT_BUS_ADDR: `http://127.0.0.1:${daemon.port}`, AGENT_BUS_WEB_ADDR: "127.0.0.1:0", AGENT_BUS_ADMIN_MCP_ADDR: "127.0.0.1:0", ...named } });
+      try {
+        for (let i = 0; i < 500 && !asked.length && !strays.length && child.exitCode === null; i++) await Bun.sleep(20);
+        expect([program, asked[0], strays]).toEqual([program, "/status", []]);
+      } finally { child.kill(); await child.exited; }
+    }
+  } finally { proxy.stop(true); daemon.stop(true); }
+}, 30_000);
