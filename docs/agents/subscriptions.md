@@ -18,7 +18,7 @@ Each helper decides only what a subscription watches:
 | [Logwatch](logwatch.md#what-it-does) | new lines from its log sources |
 | [Slack](slack.md#what-it-does) | messages in one channel, optionally from chosen authors, that @mention or reply under chosen people |
 | [Telegram](telegram.md#reply-routing) | messages in one chat |
-| [Nextcloud Talk](talk.md#reply-routing) | messages in one conversation, those of bots and guests too |
+| [Nextcloud Talk](talk.md#reply-routing) | messages in one conversation, those of bots and guests too, and optionally its [edits, deletions, reactions and members](talk.md#edits-reactions-and-members) |
 
 ## How to use it
 
@@ -71,7 +71,7 @@ says. Telegram and Nextcloud Talk work like Slack.
 
 | Rule | [IMAP](imap.md#what-it-does) | [Logwatch](logwatch.md#what-it-does) | [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing), [Nextcloud Talk](talk.md#reply-routing) |
 |---|---|---|---|
-| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors, and `mentions=<names>` / `thread-reply=<names>` (ORed, then ANDed with `from=` and the filter), before the filter |
+| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors, and `mentions=<names>` / `thread-reply=<names>` (ORed, then ANDed with `from=` and the filter), and Nextcloud Talk [`kinds=`](talk.md#edits-reactions-and-members), before the filter |
 | Delivery | each copy is tagged with its subscription id; the mail body is fetched once for all of them | every matching arrival is sent, repeated lines included | one copy per match |
 | Start | from the mailbox's next message at `sub add` | from now; history read at start is not sent | from now; Telegram and Nextcloud Talk after a restart still send what arrived while they were down |
 | Listing | shows the first UID in place of a selector, and `from=` with its `rejected` count when set | the shared row | adds the channel, and the reason for an invalid filter |

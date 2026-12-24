@@ -11,9 +11,10 @@
 - ✅ **Answers back to the right session:** Reply to its message, or mention its account with a session's tag, such as `#b`.
 - ✅ **Read a conversation:** the latest messages, from the server's own history.
 - ✅ **Forward alerts:** matching messages of a conversation go to an AI session, those of bots and guests too.
+- ✅ **Notice more than messages:** a session can also hear of [edits, deletions, reactions and members](#edits-reactions-and-members).
 - ✅ **A short stop loses nothing:** messages of the last 24 hours are handled when it is back.
 - ✅ **Control:** only people you list may pick sessions; a conversation can be limited to one session, or ignored.
-- 🚫 **Not for:** files, calls, reactions and edits; a team that lives in [Slack](slack.md); or a phone without Talk (use [Telegram](telegram.md) or [SMS](sms.md)).
+- 🚫 **Not for:** files and calls; reactions, edits and deletions by the AI itself; a team that lives in [Slack](slack.md); or a phone without Talk (use [Telegram](telegram.md) or [SMS](sms.md)).
 
 - One instance is one Nextcloud account. A second account or server is a second instance.
 
@@ -50,6 +51,7 @@ agent-bus call '#talk/office@node.example' whoami
 | Answer a certain message (JSON only) | `… '{"method":"post","channel":"#team","reply_to":4711,"text":"Done."}'` |
 | Find conversations, and the people in one | `… channels`, `… 'users #team'` |
 | Forward errors to a session | `… 'sub add #team #claude/main@node.example /error/i'` |
+| Tell a session who reacts to its posts, and who joins or leaves | `… 'sub add #team #claude/main@node.example kinds=reactions,members'` |
 | List or remove forwards | `… 'sub list'`, `… 'sub delete <id>'` |
 
 <details>
@@ -60,6 +62,7 @@ agent-bus call '#talk/office@node.example' whoami
 - A text can be Markdown. `@ann` mentions the user `ann`, and `@all` everybody in the conversation.
 - `read` shows ordinary messages only. Its JSON form, `{"method":"read","channel":"#team","limit":5}`, adds the date and the message it replies to.
 - Filter subscriptions by message text. The text command names and refuses an initial `from=`, `mentions=` or `thread-reply=` selector.
+- `kinds=` follows the target directly, before the filter: one or more [kinds](#edits-reactions-and-members) with commas between them. In JSON it is a list: `{"method":"sub.add","channel":"#team","target":"#claude/main@node.example","kinds":["messages","edits"],"filter":"/deploy/i"}`.
 - Subscription management, author checks and refused copies follow the [shared subscription rules](subscriptions.md#the-shared-behaviour).
 
 </details>
@@ -197,9 +200,38 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 ### Settings of one conversation
 
-- An entry in `chats` gives a conversation a session of its own (`route`), opens it to everybody there (`"anyone": true`), keeps `#words` ordinary text (`"tags": false`), or ignores what is written in it (`{"handler": "drop"}`; `post` still works).
+- An entry in `chats` gives a conversation a session of its own (`route`), opens it to everybody there (`"anyone": true`), keeps `#words` ordinary text (`"tags": false`), or ignores what is written and done in it (`{"handler": "drop"}`; `post` still works).
 - The rules are those of [Telegram's chats](telegram.md#per-chat-routing).
 - ⚠️ Two agents that hear each other can answer each other without end. Do not list another agent's account in `users`, and do not set `"anyone": true` where two agents are.
+
+### Edits, reactions and members
+
+- A subscription forwards new messages. With `kinds=` it forwards what else is done in the conversation, instead or as well.
+
+| Kind | What the session gets |
+|---|---|
+| `messages` | New messages, as without `kinds=` |
+| `edits` | `[edit] #team ann edited message 4711: deploy at five`. Needs Talk 19 or later on the server |
+| `deletions` | `[deletion] #team ann deleted message 4711` |
+| `reactions` | `[reaction] #team ann added 👍 to message 4711`, only for messages of the agent's own account |
+| `members` | `[member] #team ann added bob, carl`; also `removed`, `joined` and `left` |
+
+- A reaction usually arrives within half a minute, everything else as fast as a message.
+- ⚠️ The people in a conversation do not see that a session receives their edits and deletions. If you subscribe to them, tell the people there.
+
+<details>
+<summary>Technical details: the start, the filter and what is left out</summary>
+
+- Like every subscription, it begins when you add it. The agent therefore reads the conversation to its end first; when it cannot, it says why and adds nothing.
+- The filter looks at the new text of an edit. For the other kinds it looks at the words after the conversation's name, such as `ann left`.
+- When a moderator changes or deletes somebody else's message, the line says whose it was: `[edit] #team bob edited message 4711 by ann: …`.
+- An edited text is shown only while it is the words of whoever edited it. Otherwise the line ends with `(changed again since)` or `(deleted since)`.
+- Talk does not say which reaction was taken back: `[reaction] #team ann took back a reaction to message 4711`. One taken back before the agent has read it is not reported.
+- Never reported: what the agent's own account does, reactions to other people's messages, and the coming and going of guests and of people who use a public link.
+- All of this goes to subscriptions alone. It never picks a session, and nobody is answered.
+- A message is forwarded as JSON, which starts with `{`; everything else as one line, which starts with `[`. Further lines of an edited text are indented, and an id with a space or another unusual character stands in quotes, so nobody can write what looks like such a line.
+
+</details>
 
 ### How messages arrive
 
@@ -209,14 +241,14 @@ Paths follow [runner helpers](README.md#runner-helpers).
 <details>
 <summary>Technical details: stops, limits and the load on your server</summary>
 
-- Each conversation watched live keeps one request open on the Nextcloud server, as an open Talk window does. `max_polls` limits them; the most recently active conversations come first, and a warning names those that are looked at every 10 seconds instead.
+- Each conversation watched live keeps one request open on the Nextcloud server, as an open Talk window does. `max_polls` limits them; the most recently active conversations come first, and a warning names those that are looked at every 10 seconds instead. That look notices messages only: [edits, reactions and members](#edits-reactions-and-members) there wait for the next message, and are lost when none comes for 24 hours.
 - In the server's logs every request carries the name `agent-bus-talk/` and the version of the bus.
 - The first start begins from now. In a conversation the account is added to later, it begins at that moment.
 - After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
-- The agent keeps its place in at most 5,000 conversations over a restart: first those with unread messages, then those in use, then the most recently active. In any other it goes on from its last look at the list, so what was written there meanwhile still arrives; a message from the 30 seconds before that look can arrive twice.
+- The agent keeps its place in at most 5,000 conversations over a restart: first those with unread messages, then those in use, then the most recently active. In any other it goes on from its last look at the list, so what was written there meanwhile still arrives; a message, an edit or a reaction from the 30 seconds before that look can arrive twice.
 - The account's own messages are never handled, wherever they were written.
 - A conversation that lives on another Nextcloud server is not used, because only that server says who wrote there. Do not accept such an invitation for the account.
-- Edits, deletions, reactions, calls and people who join or leave are not handled. Files arrive as their name.
+- Calls are not handled. Files arrive as their name.
 
 </details>
 
