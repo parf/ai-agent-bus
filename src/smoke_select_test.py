@@ -37,8 +37,9 @@ class Selection(unittest.TestCase):
     def test_a_landing_runs_the_whole_suite_of_every_agent_that_loads_a_changed_file(self):
         self.assertEqual(self.whole('src/agents/shared/mail.py'), ({'agent_smtp', 'agent_imap'}, {'agent_pack'}))
         self.assertEqual(self.whole('src/agents/debug/debug.py'), ({'agent_debug'}, {'agent_pack'}))
-        # Discord's tests start Slack's fake daemon, and so do Telegram's.
-        self.assertEqual(self.whole('src/agents/slack/daemon.ts'), ({'agent_slack', 'agent_discord', 'agent_telegram'}, {'agent_pack'}))
+        # Slack's fake daemon also serves the tests of the other chat agents.
+        chat = {'agent_slack', 'agent_discord', 'agent_telegram', 'agent_talk'}
+        self.assertEqual(self.whole('src/agents/slack/daemon.ts'), (chat, {'agent_pack'}))
         # The shared file's own tests stay a fast check beside the agents'.
         self.assertEqual(self.whole('src/agents/shared/change_sync.py'), ({'agent_filescan', 'agent_dbsync'}, {'agent_pack', 'agent_subscriptions'}))
         python, _ = self.whole('src/agents/shared/metadata.py')

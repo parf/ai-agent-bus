@@ -162,7 +162,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
       break
     fi
   done
-  local t0=$SECONDS rc tries=1 check first=""
+  local t0=$SECONDS rc tries=1 check first="" waited=0 wait_note=""
   if ((${#paths[@]} == 0)); then
     check="empty diff"
     local secs=0
@@ -186,12 +186,16 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     rm -f "$log.normal"
     printf '== normal selection\n%s\n' "$asel" >>"$log"
     if ((!lock_held)) && [[ -z ${GATE_NOLOCK:-} ]]; then
+      waited=$SECONDS
       take_gate_lock "$LOCK_REC" "$LOCK" "$log"
       case $? in
         1) receipt failed "smoke-gate lock not granted in ${GATE_LOCK_BOUND}s: held by ${GATE_LOCK_HOLDER:-unknown}$([[ $GATE_LOCK_HOLDER == *' parf '* ]] && echo ' (another parf session)') (log $log)" ;;
         2) receipt failed "smoke-gate lock refused: ${GATE_LOCK_ERROR} (log $log)" ;;
       esac
       lock_held=1
+      # The receipt names the wait apart from the run: another holder's time says nothing about smoke.
+      waited=$((SECONDS - waited))
+      ((waited == 0)) || wait_note=", lock wait ${waited}s"
     elif ((!lock_held)); then
       lock_held=1
     fi
@@ -209,10 +213,10 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
       tries=2; echo "== rerun after rc=$rc" >>"$log"
       (cd "$WT" && $SMOKE) >>"$log" 2>&1; rc=$?
     fi
-    local secs=$((SECONDS - t0))
+    local secs=$((SECONDS - t0 - waited))
     if ((rc != 0)); then
       release
-      receipt red "smoke ($SMOKE) rc=$rc twice (${secs}s, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
+      receipt red "smoke ($SMOKE) rc=$rc twice (${secs}s${wait_note}, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
     fi
     release
     ((tries > 1)) || rm -f "$first"
@@ -251,7 +255,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
   }
   printf 'LANDED range=%s..%s branch=%s topic=%s\n' "$base" "$tip" "$branch" "${ticket:-$(jq -r '.topic // ""' <<<"$env_json")}" >>"$log"
   [[ -z $opened ]] || printf '%s\n' "$opened"
-  receipt landed "main ${tip:0:8}, ${ver}, ${check} ${secs}s; worker removes its worktree and branch"
+  receipt landed "main ${tip:0:8}, ${ver}, ${check} ${secs}s${wait_note}; worker removes its worktree and branch"
 }
 
 echo "== $(date -Is) from $from: $branch ${ticket:-} ${note:+-- $note}" >>"$log"

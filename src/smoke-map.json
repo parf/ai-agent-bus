@@ -280,7 +280,8 @@
         "src/agents/shared/subscriptions.ts",
         "src/agents/shared/subscription-port.ts",
         "src/agents/shared/subscriptions.test.ts",
-        "src/agents/shared/test-network.ts"
+        "src/agents/shared/test-network.ts",
+        "src/agents/shared/image.ts"
       ]
     },
     "agent_server_info": {

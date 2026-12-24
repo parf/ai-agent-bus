@@ -124,6 +124,17 @@ for c in "code-only src/x.go=y" "docs-non-markdown docs/settings.json={}" "mixed
   gate; expect_smoke "${args[0]}"
 done
 
+# The receipt names a wait for the lock apart from the run, green or red, and says nothing when there was none.
+[[ $receipt != *'lock wait'* ]] || bad "no-lock-wait: $receipt"
+for c in "lock-wait landed --normal" "lock-wait-red red --broken"; do
+  read -r label outcome flag <<<"$c"
+  case_repo "$label" src/x.go=y
+  printf 'busy\ngrant\n' >"$PLAN"
+  GATE_LOCK_PAUSE=3 GATE_SMOKE="src/smoke.sh $flag" gate
+  [[ $receipt == "gate $outcome:"* && $receipt =~ [\ \(]([0-9]+)s,\ lock\ wait\ ([0-9]+)s ]] \
+    && ((BASH_REMATCH[2] >= 3 && BASH_REMATCH[1] < 3)) || bad "$label: $receipt"
+done
+
 # Code renamed to a .md path is still code (both sides of the rename count).
 for c in 'docs-rename src/x.go docs/x.md' 'docs-rename-python src/x.py docs/renamed.md'; do
   read -r label from to <<<"$c"

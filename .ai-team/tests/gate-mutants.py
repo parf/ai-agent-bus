@@ -154,6 +154,30 @@ MUTANTS = (
         '((0)) || (cd',
         'agents-one',
     ),
+    (
+        'the smoke time includes the wait for the lock',
+        'secs=$((SECONDS - t0 - waited))',
+        'secs=$((SECONDS - t0))',
+        'lock-wait',
+    ),
+    (
+        'the receipt does not name the wait',
+        '((waited == 0)) || wait_note=',
+        '((1)) || wait_note=',
+        'lock-wait',
+    ),
+    (
+        'the receipt names a wait of 0 s',
+        '((waited == 0)) || wait_note=',
+        'wait_note=',
+        'no-lock-wait',
+    ),
+    (
+        'a red receipt does not name the wait',
+        'twice (${secs}s${wait_note}, log',
+        'twice (${secs}s, log',
+        'lock-wait-red',
+    ),
 )
 
 
