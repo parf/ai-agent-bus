@@ -50,3 +50,8 @@
 ## Single-agent restart
 
 - A runner control could restart one agent without rereading every package. Today `restart <agent>` applies the host's files as `reload` does, so any other agent whose package changed restarts with it, including one linked to a live checkout ([controlling one agent](../../docs/runner/operations.md#controlling-one-agent); #ab-lead2, T-138 deploy).
+
+## Nextcloud Talk
+
+- A write that is answered with a 2xx which is not Talk's own would say that it may have been done, as a write without an answer does: a proxy can pass a request on and answer for itself. Today `post`, `react`, `edit` and `delete` only say to check `server` (T-150, 2026-12-24).
+- Second tries of a refused login that got no answer would be counted, and the third would be the last. Today such a try is [taken back](../../src/agents/talk/README.md#the-rules-that-must-hold), so behind a proxy that gives up before the server answers (Nextcloud 31 and older) each look for messages can cost one more refused login. The smaller choice is a line in the guide: a proxy in front of the server waits at least 25 seconds (T-150, #ab-lead2, 2026-12-24).
