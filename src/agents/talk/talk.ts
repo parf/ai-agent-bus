@@ -16,7 +16,7 @@ import { defaultPolls, noConfiguration, parseConfig, resolvePlace, secretFault, 
 import { describe } from "./help.ts";
 import { indented, oneLine, personId, plainName, readMessage, type TalkMessage } from "./message.ts";
 import { parseCall, type Call } from "./parse.ts";
-import { readable, Receiver, type Me, type Room } from "./receive.ts";
+import { pageEntry, readable, Receiver, type Me, type Room } from "./receive.ts";
 import { fail, ok, render, type Result } from "./render.ts";
 import { TalkRouter } from "./routing.ts";
 import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, NoAnswer, noTalk, roomPath, sameLogin, signedIn, Talk, whyNoList, whyNot, type Login } from "./talkapi.ts";
@@ -296,14 +296,8 @@ const router = new TalkRouter({
     return posted.id;
   },
 });
-/** An entry in the agent's own log on the bus, which its page shows. The error output of an agent that serves
- *  itself stays in the journal (docs/agents/talk.md#warnings-and-alerts). */
-async function entry(level: "alert" | "notice", text: string): Promise<boolean> {
-  const r = await bus.call("#bus", JSON.stringify({ method: "write", log: name, level, text }), { timeout: 10_000 }).catch(() => undefined);
-  return r?.kind === "answer" && !r.message.body.startsWith("error:");
-}
 const receiver = new Receiver({
-  me, log, entry, signal: stop.signal,
+  me, log, entry: pageEntry(bus, name), signal: stop.signal,
   call: r => talk.call(session!.login, r, Date.now() + 90_000, stop.signal),
   handle: async (m, room) => { if (m.reply_to) await Promise.all(posting); await router.event(m, room); },
   needed: async () => [...router.active(), ...(await subscriptions.channels()).keys(), ...Object.entries((await configuration()).chats ?? {}).filter(([, c]) => c.route !== undefined).map(([token]) => token)],

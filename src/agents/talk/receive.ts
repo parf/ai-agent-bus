@@ -9,6 +9,7 @@
 // are one KV value, saved after each batch. It lives under "offset": the subscriptions refuse to work
 // beside a key they do not know (../shared/subscription-port.ts).
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Bus } from "../../clients/typescript/src/index.js";
 import { idOrder, SendUncertain } from "../shared/router.ts";
 import { oneLine, readMessage, type TalkMessage } from "./message.ts";
 import { chatPath, LoginRefused, NoAnswer, roomPath, Stopped, whyNoList, whyNot, type Answer, type Request } from "./talkapi.ts";
@@ -33,10 +34,17 @@ export type ReceiverDeps = {
   load: () => Promise<string | undefined>;
   save: (value: string) => Promise<void>;
   log: (line: string) => void;
-  /** For the agent's page on the bus: what a person has to act on, and that it is over. False when the bus
-   *  did not take it. */
-  entry: (level: "alert" | "notice", text: string) => Promise<boolean>;
+  entry: PageEntry;
   signal: AbortSignal;
+};
+/** For the agent's page on the bus: what a person has to act on, and that it is over. Whether the bus took it;
+ *  undefined when it did not say. */
+export type PageEntry = (level: "alert" | "notice", text: string) => Promise<boolean | undefined>;
+/** An entry in the agent's own log on the bus, which its page shows. The error output of an agent that serves
+ *  itself stays in the journal (docs/agents/talk.md#warnings-and-alerts). */
+export const pageEntry = (bus: Pick<Bus, "call">, name: string): PageEntry => async (level, text) => {
+  const r = await bus.call("#bus", JSON.stringify({ method: "write", log: name, level, text }), { timeout: 10_000 }).catch(() => undefined);
+  return r?.kind === "answer" ? !r.message.body.startsWith("error:") : undefined;
 };
 // tick: between two looks at the list. full: between two whole lists. poll: how long the server holds a
 // poll. retry: the first wait after a failure. quiet: the longest wait, but limited: the longest after a 429.
@@ -86,7 +94,9 @@ export class Receiver {
   private overCapAt = 0;
   private overStoredAt = 0;
   private down?: string;
-  private alerted?: LoginRefused; // the refusal the page's alert is about
+  private refusal?: LoginRefused; // for which the login was given up, and which the page has to show
+  private shown?: LoginRefused | "unsure"; // … and the one it shows; unsure: the bus did not say whether it took the alert
+  private telling = false;
   private untold?: string; // the entry the bus did not take, said once
   private up: () => void = () => {};
   private isUp: Promise<void> = Promise.resolve();
@@ -133,7 +143,7 @@ export class Receiver {
         await this.tick();
         wait = this.timing.retryMs;
         if (this.down !== undefined) { this.deps.log("receiving goes on"); this.down = undefined; }
-        if (this.alerted) { void this.tell("notice", "the server accepts the login again"); this.alerted = undefined; }
+        this.refusal = undefined; this.tellPage();
         this.up();
         await this.rest(this.timing.tickMs, true);
       } catch (e) {
@@ -155,19 +165,24 @@ export class Receiver {
   private close(e: unknown): void {
     const why = e instanceof Error ? e.message.slice(0, 200) : "unknown";
     if (this.down !== why) this.deps.log(`warning: nothing arrives now: ${why}${e instanceof LoginRefused ? "" : "; asking again"}`);
-    if (e instanceof LoginRefused && e.last && this.alerted !== e) {
-      this.alerted = e;
-      // The page shows 200 characters. An alert that the bus did not take is written again at the next look.
-      void this.tell("alert", `stopped: ${why}`).then(taken => { if (!taken) this.alerted = undefined; });
-    }
+    if (e instanceof LoginRefused && e.last) this.refusal = e;
+    this.tellPage();
     if (this.down === undefined) this.isUp = new Promise(done => { this.up = done; });
     this.down = why;
   }
-  private async tell(level: "alert" | "notice", text: string): Promise<boolean> {
-    const taken = await this.deps.entry(level, text);
-    if (!taken && this.untold !== text) this.deps.log(`warning: the bus did not take the ${level}: ${text}`);
-    this.untold = taken ? undefined : text;
-    return taken;
+  /** The agent's page says that the login was given up, and later that it is accepted again. One entry is under way
+   *  at a time, so they stay in this order, and one that the bus did not take is written again at the next look. */
+  private tellPage(): void {
+    const now = this.refusal;
+    if (this.telling || this.shown === now) return;
+    // The page shows 200 characters.
+    const [level, text] = now ? ["alert", `stopped: ${now.message}`] as const : ["notice", "the server accepts the login again"] as const;
+    this.telling = true;
+    void this.deps.entry(level, text).then(taken => {
+      if (!taken && this.untold !== text) this.deps.log(`warning: the bus did not ${taken === false ? "take" : "confirm"} the ${level}: ${text}`);
+      this.untold = taken ? undefined : text;
+      if (taken) this.shown = now; else if (taken === undefined && now) this.shown = "unsure";
+    }).finally(() => { this.telling = false; });
   }
 
   private async rest(ms: number, wakeable = false): Promise<void> {

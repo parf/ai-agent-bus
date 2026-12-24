@@ -3,7 +3,7 @@ import { BusError, UncertainOutcome } from "../../clients/typescript/src/index.j
 import { SendUncertain, type Config } from "../shared/router.ts";
 import { FakeTalk, ocs } from "./fake-talk.ts";
 import type { TalkMessage } from "./message.ts";
-import { Receiver, storedAtMost, windowS, type Room, type Timing } from "./receive.ts";
+import { pageEntry, Receiver, storedAtMost, windowS, type Room, type Timing } from "./receive.ts";
 import { TalkRouter } from "./routing.ts";
 import { mePath, Talk, whyNot, type Login } from "./talkapi.ts";
 process.env.AGENT_TEST_LOOPBACK_ONLY = "1";
@@ -26,7 +26,11 @@ class Run {
   polls = 10;
   hook?: (m: TalkMessage, room: Room) => Promise<void>;
   saveFails = 0;
+  /** So many entries the bus does not take: it refuses them, or does not say. */
   entryFails = 0;
+  entryFailure: false | undefined = false;
+  /** Set: the bus takes its time with an entry until this ends. */
+  entryWaits?: Promise<void>;
   saves: string[] = [];
   readonly stop = new AbortController();
   readonly receiver: Receiver;
@@ -44,7 +48,7 @@ class Run {
       handle: async (m, room) => { await this.hook?.(m, room); this.heard.push({ m, room }); },
       needed: async () => this.need, maxPolls: () => this.polls,
       load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
-      log: line => this.lines.push(line), entry: async (level, text) => { if (this.entryFails-- > 0) return false; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
+      log: line => this.lines.push(line), entry: async (level, text) => { await this.entryWaits; if (this.entryFails-- > 0) return this.entryFailure; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
     }, { ...fast, ...timing }, keepAtMost);
   }
   async start(): Promise<this> { await this.receiver.load(); this.done = this.receiver.run(); await until("the first list", () => this.receiver.status() === "ok"); return this; }
@@ -378,6 +382,58 @@ test("an alert that the bus did not take is written again until it does, and the
   r.login = good;
   await running;
   expect(r.entries.slice(1)).toEqual(["notice: the server accepts the login again"]);
+});
+
+test("the notice comes after the alert, is written again until the bus takes it, and then no more", async () => {
+  begin();
+  const good = me; me = { ...me, password: "revoked" };
+  const r = agent(undefined, { againMs: 200 });
+  let taken = () => {};
+  r.entryWaits = new Promise<void>(done => { taken = done; });
+  const running = r.start().catch(() => {});
+  await until("the second refusal", () => r.lines.length > 1);
+  await Bun.sleep(400); // many more looks, and still one alert
+  // The login is right again while that is on its way.
+  r.login = good;
+  await running;
+  await r.looks(3);
+  expect(r.entries).toEqual([]);
+  taken();
+  await until("the alert", () => r.entries.length > 0);
+  r.entryFails = 2;
+  await until("the notice", () => r.entries.length > 1);
+  await r.looks(5);
+  expect(r.entries).toEqual([expect.stringMatching(/^alert: stopped: the server refused the login/), "notice: the server accepts the login again"]);
+  expect(r.entryFails).toBe(-1);
+  expect(r.lines.slice(2)).toEqual(["receiving goes on", "warning: the bus did not take the notice: the server accepts the login again"]);
+});
+
+test("the notice follows an alert that the bus perhaps took, and not one that it refused", async () => {
+  begin();
+  const good = me, bad = { ...me, password: "revoked" };
+  for (const [failure, said, told] of [[undefined, "confirm", ["notice: the server accepts the login again"]], [false, "take", []]] as const) {
+    me = bad;
+    const r = agent(undefined, { againMs: 200 });
+    r.entryFails = Infinity; r.entryFailure = failure;
+    const running = r.start().catch(() => {});
+    await until("the failure", () => r.lines.length > 2);
+    expect(r.lines[2]).toStartWith(`warning: the bus did not ${said} the alert: stopped: the server refused the login`);
+    r.login = good;
+    await running;
+    await r.looks();
+    r.entryFails = 0;
+    await r.looks(4);
+    expect(r.entries).toEqual([...told]);
+    await r.end();
+  }
+});
+
+test("the bus took an entry when it answers so, refused it when it answers an error, and said nothing otherwise", async () => {
+  const written = (answer: () => unknown) => pageEntry({ call: async () => answer() } as any, "#talk/test@node")("alert", "stopped");
+  expect(await written(() => ({ kind: "answer", message: { body: "ok" } }))).toBe(true);
+  expect(await written(() => ({ kind: "answer", message: { body: "error: the log is not yours" } }))).toBe(false);
+  expect(await written(() => ({ kind: "timeout" }))).toBeUndefined();
+  expect(await written(() => { throw Error("the bus is away"); })).toBeUndefined();
 });
 
 test("a login that ends while conversations are watched is asked for twice in all", async () => {

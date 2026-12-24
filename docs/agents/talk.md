@@ -249,7 +249,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | Where | When | What to do |
 |---|---|---|
 | page | A Secret key or `server` is missing, or the Configuration is malformed at start, so it does not run | Fix what the journal names, then reload the runner |
-| page | “stopped: the server refused the login (401)”: it was refused twice, so nothing arrives and nothing can be read or posted. A notice says when the server accepts the login again | Check `TALK_USER`, create a new app password and store both; the agent takes them within ten seconds |
+| page | “stopped: the server refused the login (401)”: it was refused twice, so nothing arrives and nothing can be read or posted. A notice says when the server accepts the login again, unless the agent was restarted meanwhile | Check `TALK_USER`, create a new app password and store both; the agent takes them within ten seconds |
 | journal | Nothing arrives now: the server refuses the login, fails, limits requests or cannot be reached; a second line says when receiving goes on | Nothing if the second line follows; otherwise fix what the line names |
 | journal | One conversation is not read now, for example because its lobby is closed | Let the account in; a second line says when it is read again |
 | journal | More conversations are in use than `max_polls` | Raise it if your server can take more open requests |
