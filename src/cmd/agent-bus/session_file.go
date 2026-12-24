@@ -10,6 +10,11 @@ import (
 // calling and which bus it reaches.
 var sessionKeys = []string{"AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT"}
 
+// withoutSession is the command a refusal gives to act outside the session: as
+// your User, or on another bus with that bus's own token. The runtime's
+// environment holds the session's token beside the file, so it names both.
+const withoutSession = "env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
+
 // loadSessionFile: a launcher session's runtime carries AGENT_BUS_SESSION_FILE,
 // the private file the launcher rewrites on a rename, while the environment it
 // started with keeps the old identity. When the variable is set, the file alone
@@ -27,7 +32,7 @@ func loadSessionFile() error {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("AGENT_BUS_SESSION_FILE: %v; the launcher session may have ended (unset the variable to use the environment's identity)", err)
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE: %v; the launcher session may have ended. As your User, or on another bus with its own token: %s", err, withoutSession)
 	}
 	var env map[string]any
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -39,7 +44,7 @@ func loadSessionFile() error {
 		named, by = os.Getenv("AGENT_BUS_ADDR"), "AGENT_BUS_ADDR"
 	}
 	if named != bus {
-		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: %s, but %s; nothing was sent. For another bus or identity: env -u AGENT_BUS_SESSION_FILE agent-bus …", path, sessionBus(bus), namedBus(by, named))
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: %s, but %s; nothing was sent. As your User, or on another bus with its own token: %s", path, sessionBus(bus), namedBus(by, named), withoutSession)
 	}
 	for _, key := range sessionKeys {
 		if v, ok := env[key].(string); ok && v != "" {

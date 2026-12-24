@@ -108,6 +108,10 @@ func TestCLITakesItsIdentityFromTheSessionFile(t *testing.T) {
 	}
 }
 
+// actOutside is what both refusals tell a person to type, written out here so
+// that a change of the words is seen.
+const actOutside = "As your User, or on another bus with its own token: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
+
 func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "gone.json")
 	seen, out, err := sessionFileRun(t, missing, nil, map[string]string{"AGENT_BUS_SESSION_FILE": missing, "AGENT_BUS_TOKEN": "token-before-rename"})
@@ -116,6 +120,9 @@ func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 	}
 	if !strings.Contains(out, "AGENT_BUS_SESSION_FILE") || !strings.Contains(out, missing) {
 		t.Fatalf("the refusal does not name the variable and the file:\n%s", out)
+	}
+	if !strings.Contains(out, actOutside) {
+		t.Fatalf("the refusal does not say %q:\n%s", actOutside, out)
 	}
 	seen.Lock()
 	defer seen.Unlock()
@@ -346,7 +353,7 @@ func TestACallNamingAnotherBusThanTheSessionsIsRefused(t *testing.T) {
 			t.Errorf("%s: not refused:\n%s", c.why, out)
 			continue
 		}
-		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent", "env -u AGENT_BUS_SESSION_FILE") {
+		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent", actOutside) {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: the refusal does not say %q:\n%s", c.why, want, out)
 			}

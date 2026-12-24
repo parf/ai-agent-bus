@@ -345,7 +345,7 @@ For `ab-claude` and `ab-agy`:
 - A file that cannot be read refuses the call and names the file; the CLI never falls back to the environment's identity.
 - A call that names another address, by `--addr` or `AGENT_BUS_ADDR`, is refused before anything is sent, so the session's token reaches its own bus alone.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
-- For a one-off call as another identity or on another bus: `env -u AGENT_BUS_SESSION_FILE agent-bus …`.
+- For a one-off call as your User, or on another bus with that bus's own token: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`.
 - A script run by `agent-bus run` never receives the variable, and receives a token only as its agent's own, with [`--pass-token`](06-dedicated-runner.md#calls-the-script-makes).
 
 ## Running the launchers
