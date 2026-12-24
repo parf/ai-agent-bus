@@ -210,7 +210,8 @@ export class Receiver {
     const first = this.stamp === "", before = Number(this.stamp) - overlapS;
     const a = await this.call({ method: "GET", path: roomPath, params: { noStatusUpdate: 1, ...(whole ? {} : { modifiedSince: before }) } });
     if (a.status !== 200 || !Array.isArray(a.data)) throw new Down(whyNoList(a));
-    if (a.stamp === undefined) throw new Down(whyNoStamp(await this.call({ method: "GET", path: capabilitiesPath })));
+    if (a.stamp === undefined) throw await this.call({ method: "GET", path: capabilitiesPath })
+      .then(c => new Down(whyNoStamp(c)), e => (e instanceof Down ? new Down(whyNoStamp(e.message), e.limitedS) : e));
     if (whole) { this.rooms.clear(); this.fullAt = Date.now(); }
     for (const row of a.data) {
       const room = readRoom(row, Number(a.stamp));

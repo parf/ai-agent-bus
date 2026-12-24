@@ -267,6 +267,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 | “the server redirects elsewhere” | Set `server` to the address it redirects to |
 | “the server's Talk 15 is too old” | Update Nextcloud: receiving needs Talk 16 or later |
 | “something in front of the server removes the header” | Let the proxy in front of Nextcloud pass the headers of its answers that begin with `X-` |
+| “Talk's version could not be read” | Fix what the line names at its end; the next line then says whether Talk is too old or a header is removed |
 | “Nextcloud Talk is not there for the account” | Enable the Talk app, or let the account use it in Talk's administration settings |
 | “the account is not in #team” | Add the account to that conversation |
 | “we do not know you” | The owner runs `refused` and adds the user id to `users` |

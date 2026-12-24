@@ -405,7 +405,15 @@ test("the notice comes after the alert, is written again until the bus takes it,
   await r.looks(5);
   expect(r.entries).toEqual([expect.stringMatching(/^alert: stopped: the server refused the login/), "notice: the server accepts the login again"]);
   expect(r.entryFails).toBe(-1);
-  expect(r.lines.slice(2)).toEqual(["receiving goes on", "warning: the bus did not take the notice: the server accepts the login again"]);
+  const untaken = "warning: the bus did not take the notice: the server accepts the login again";
+  expect(r.lines.slice(2)).toEqual(["receiving goes on", untaken]);
+  // The same trouble another time is said again, in the same words.
+  r.login = { ...me };
+  await until("the next alert", () => r.entries.length > 2);
+  r.entryFails = 1;
+  r.login = good;
+  await until("the next notice", () => r.entries.length > 3);
+  expect(r.lines.filter(line => line === untaken).length).toBe(2);
 });
 
 test("the notice follows an alert that the bus perhaps took, and not one that it refused", async () => {
@@ -450,20 +458,25 @@ test("a login that ends while conversations are watched is asked for twice in al
   expect(r.lines.length).toBe(2);
 });
 
-test("a 429 rests for as long as the server says", async () => {
+test("a 429 rests for as long as the server says, also one for the version of Talk", async () => {
   begin();
   fake.room("team1234", ["agentbus", "ann"]);
-  const r = agent(undefined, { pollS: 20 }); r.need.add("team1234");
-  await r.start();
-  await until("the poll", () => fake.held === 1);
-  fake.rules = [{ path: /\/room$/, times: 1, answer: () => ocs(429, null, { "Retry-After": "31" }) }];
-  await until("the trouble", () => r.receiver.trouble().includes("429"));
-  // A poll held since before still brings its message, and no other request follows it.
-  fake.requests.length = 0;
-  fake.say("team1234", "ann", "held before");
-  await until("the message", () => r.texts().includes("held before"));
-  await Bun.sleep(300);
-  expect(fake.requests).toEqual([]);
+  const list = /\/room$/, limited = () => ocs(429, null, { "Retry-After": "31" });
+  for (const rules of [[{ path: list, times: 1, answer: limited }], [{ path: list, times: 1, answer: () => ocs(200, []) }, { path: /capabilities$/, times: 1, answer: limited }]]) {
+    const r = agent(undefined, { pollS: 20 }); r.need.add("team1234");
+    await r.start();
+    await until("the poll", () => fake.held === 1);
+    fake.rules = rules;
+    await until("the trouble", () => r.receiver.trouble().includes("429"));
+    // A poll held since before still brings its message, and no other request follows it.
+    fake.requests.length = 0;
+    fake.say("team1234", "ann", "held before");
+    await until("the message", () => r.texts().includes("held before"));
+    await Bun.sleep(300);
+    expect(fake.requests).toEqual([]);
+    await r.end();
+    await until("no poll", () => fake.held === 0);
+  }
 });
 
 test("one conversation that refuses rests alone and is said once", async () => {
@@ -579,6 +592,7 @@ test("of too many positions the unread ones are stored first, then those in use,
     expect(r.lines.filter(line => line.includes("positions"))).toEqual([`warning: the account is in 7 conversations, and the positions of ${n} are stored${n === 1 ? "; a restart now would skip unread messages in 1 of them" : ""}. Let it leave those it does not need`]);
   }
   fake.say("unread11", "ann", "behind the lobby"); fake.say("quiet111", "ann", "while it was away");
+  fake.ahead += 10; // it comes back a while later: both messages are older than its first list
   lobby(false);
   fake.requests.length = 0;
   const r = await start(kept, 4);
@@ -600,9 +614,16 @@ test("a list without the time it was made is laid to an old Talk or to what stan
   for (const version of ["16.0.0", "25.0.10"]) expect(await says(talk(version))).toBe(`nothing arrives now: something in front of the server removes the header X-Nextcloud-Talk-Modified-Before, which its Talk ${version.slice(0, 2)} sends`);
   // Before 15 the version was not named; and the server may name anything.
   for (const version of [undefined, "", "new\u001b[2J", 25]) expect(await says(talk(version))).toBe(`nothing arrives now: ${old}`);
-  expect(await says(talk("15.0.8", 502))).toBe("nothing arrives now: the server failed (502)");
+  const unread = "nothing arrives now: the list lacks the header X-Nextcloud-Talk-Modified-Before, and Talk's version could not be read: ";
+  for (const [status, why] of [[502, "the server failed (502)"], [404, "the server answered 404"], [301, "the server redirects elsewhere (301); set server in the Configuration to the address it redirects to"]] as const)
+    expect(await says(talk("15.0.8", status))).toBe(unread + why);
   expect(await says([{ path: list, answer: () => ocs(200, { rooms: [] }) }])).toBe("nothing arrives now: the server's answer was not Nextcloud Talk's; check server in the Configuration");
   expect(await says([])).toBe("ok");
+  // A login that ends just then is a refused login and nothing else.
+  fake.rules = talk("15.0.8", 401);
+  const refused = () => r.lines.filter(line => line.includes("the server refused the login"));
+  await until("the refusal", () => refused().length > 0);
+  expect(refused()).toEqual([expect.stringMatching(/^warning: nothing arrives now: the server refused the login \(401\)/)]);
 });
 
 test("the warning about positions left out comes once an hour", async () => {

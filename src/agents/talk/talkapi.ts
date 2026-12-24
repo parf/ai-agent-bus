@@ -153,11 +153,14 @@ export const sameLogin = (a: Login, b: Login): boolean => a.server === b.server 
 export const noTalk = "Nextcloud Talk is not there for the account; install it on the server, or allow the account to use it";
 /** The same for the list of conversations: only a server or an account without Talk has none. */
 export const whyNoList = (a: Answer): string => (a.status === 403 || a.status === 404 ? noTalk : whyNot(a));
-/** Why the list came without the time it was made, from the server's capabilities `a`. Talk says that time in a
- *  header since 16, and its version in the capabilities since 15. */
-export function whyNoStamp(a: Answer): string {
+/** Why the list came without the time it was made: from the server's capabilities, or from why they could not be
+ *  read. Talk says that time in a header since 16, and its version in the capabilities since 15. */
+export function whyNoStamp(a: Answer | string): string {
+  const header = "the header X-Nextcloud-Talk-Modified-Before";
+  if (typeof a === "string" || a.status !== 200)
+    return `the list lacks ${header}, and Talk's version could not be read: ${typeof a === "string" ? a : `the server answered ${a.status}`}`;
   const version = Number(/^\d{1,4}(?=\.)/.exec(String(a.data?.capabilities?.spreed?.version))?.[0]);
-  return version >= 16 ? `something in front of the server removes the header X-Nextcloud-Talk-Modified-Before, which its Talk ${version} sends`
+  return version >= 16 ? `something in front of the server removes ${header}, which its Talk ${version} sends`
     : version > 0 ? `the server's Talk ${version} is too old: 16 or later is needed`
     : "the server's Talk is too old (16 or later is needed), or something in front of the server removes its headers";
 }
