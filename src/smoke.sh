@@ -110,7 +110,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename light_client web_ts runner_web samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename light_client face_tests web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
@@ -125,9 +125,9 @@ fi
 # so do Talk's own daemon and fake server, and Debug starts nothing; the runner's
 # Web Face contract uses its own Unix socket. None needs fixed ports or the common daemon.
 # npm_container's host registry takes an ephemeral port and its buses unix sockets; its container has no network.
-# npm_pack uses only local archive files. light_client has only sockets of its own.
+# npm_pack uses only local archive files. light_client and face_tests have only sockets of their own.
 smoke_shard_uses_ports() {
-  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != agent_talk ] && [ "$1" != agent_debug ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ] && [ "$1" != light_client ]
+  [ "$1" != agent_linear ] && [ "$1" != agent_bedrock ] && [ "$1" != agent_talk ] && [ "$1" != agent_debug ] && [ "$1" != runner_web ] && [ "$1" != npm_container ] && [ "$1" != npm_pack ] && [ "$1" != light_client ] && [ "$1" != face_tests ]
 }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
@@ -177,7 +177,7 @@ if [ -z "$SHARD" ]; then
   # One client fixture for the selected shards that run a real daemon on the Go client side, built from this file's
   # directory (the module root), only when one is selected: at normal or slow, or agent_subscriptions at any level (its
   # daemon-delivery test runs in fast too and would otherwise build a fixture of its own).
-  fixture_shards=" mcp_rpc client_python client_php client_typescript client_java client_go client_examples agent_logwatch agent_git agent_rag agent_webhook agent_imap agent_eventlog agent_subscriptions "
+  fixture_shards=" mcp_rpc face_tests client_python client_php client_typescript client_java client_go client_examples agent_logwatch agent_git agent_rag agent_webhook agent_imap agent_eventlog agent_subscriptions "
   for name in "${SHARDS[@]}"; do
     case "$fixture_shards" in *" $name "*)
       case "${LEVELS[$name]:-normal}:$name" in normal:*|slow:*|fast:agent_subscriptions)
@@ -3992,7 +3992,7 @@ mcp_rpc_body() {
         ask-ai-native-turns.test.ts messages.test.ts catalogue.test.ts ../launchers/local.test.ts \
         ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts \
         adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts \
-        face.test.ts resources.test.ts ../launchers/held.test.ts ../launchers/review-settings.test.ts \
+        resources.test.ts ../launchers/held.test.ts ../launchers/review-settings.test.ts \
         ../launchers/smoke-rows.test.ts ../launchers/claude-trust.test.ts ../launchers/claude-launch.test.ts \
         ../launchers/accounts.test.ts ../launchers/agy.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts \
         inbox.test.ts tags.test.ts tool-access.test.ts version.test.ts session-image.test.ts admin-mcp.test.ts
@@ -4041,6 +4041,9 @@ mcp_rename_body() {
     ok_exit "coordinated launcher rename" $rc
 }
 mcp_rpc() { mcp_face "rpc unit tests" mcp_rpc_body; }
+# Too long for the fast set: a landing that changes src/mcp runs it here, after the fast checks.
+face_tests_body() { mcp_rpc_run "the MCP face's own tests" face.test.ts; }
+face_tests() { mcp_face "its own tests" face_tests_body; }
 mcp_smoke() { mcp_face "mcp smoke" mcp_smoke_body; }
 mcp_push() { mcp_face "claude push" mcp_push_body; }
 mcp_codex() { mcp_face "codex adapter" mcp_codex_body; }
@@ -4048,7 +4051,7 @@ mcp_launcher() { mcp_face "installed launcher" mcp_launcher_body; }
 mcp_rename() { mcp_face "coordinated launcher rename" mcp_rename_body; }
 # The checks of the MCP face again, against the Go client. Its own Go tests run in
 # go_unit. Each session waits before its first read, so this takes far longer
-# than the same file in mcp_rpc.
+# than the same file in face_tests.
 light_client_body() {
     local out=$D/light-client.out rc found
     (cd mcp && timeout -k 5 200 env AB_FACE_PROGRAM="$D/agent-bus" bun test --timeout 30000 face.test.ts) >"$out" 2>&1

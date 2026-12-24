@@ -122,10 +122,41 @@ class TestLists(unittest.TestCase):
         smoke = self.without(smoke, "guard.test.sh")
         self.assertIn("acceptance/guard_liveness_test.py", self.names(checker.check(tests, smoke, smoke_map)))
 
+    def fast(self, change):
+        _, smoke_map, tests = self.real()
+        self.assertEqual(checker.fast_problems(tests, smoke_map), [])
+        change(smoke_map, tests)
+        return checker.fast_problems(tests, smoke_map)
+
+    def test_a_launcher_or_mcp_file_outside_every_fast_list_goes_red(self):
+        def drop(smoke_map, tests):
+            for entry in smoke_map["fast"]["mcp_rpc"]:
+                entry["argv"] = [a for a in entry["argv"] if a not in ("launchers/terminal.test.ts", "mcp/push.test.ts")]
+            tests.append("launchers/new.test.ts")
+        self.assertEqual(self.names(self.fast(drop)), ["launchers/terminal.test.ts", "mcp/push.test.ts", "launchers/new.test.ts"])
+
+    def test_a_file_split_by_pattern_needs_both_halves(self):
+        def halve(smoke_map, _):
+            rows = smoke_map["fast"]["mcp_rpc"]
+            rows.remove(next(e for e in rows if "-t" in e["argv"] and e["argv"][-1].startswith("^(?!")))
+        self.assertEqual(self.names(self.fast(halve)), ["launchers/ask-ai.test.ts"])
+
+        def narrow(smoke_map, _):
+            entry = next(e for e in smoke_map["fast"]["mcp_rpc"] if "-t" in e["argv"] and not e["argv"][-1].startswith("^"))
+            entry["argv"][-1] = entry["argv"][-1].split("|")[0]
+        self.assertEqual(self.names(self.fast(narrow)), ["launchers/ask-ai.test.ts"])
+
+    def test_a_file_left_out_needs_a_reason_and_must_be_left_out(self):
+        self.assertEqual(self.names(self.fast(lambda m, t: m["not_fast"].update({"mcp/face.test.ts": " "}))), ["mcp/face.test.ts"])
+        self.assertEqual(self.names(self.fast(lambda m, t: m["not_fast"].update({"mcp/gone.test.ts": "why", "mcp/push.test.ts": "why"}))),
+                         ["not_fast mcp/gone.test.ts", "not_fast mcp/push.test.ts"])
+
     def test_a_new_unlisted_file_is_named_in_the_failure(self):
         smoke, smoke_map, tests = self.real()
         problems = checker.check(tests + ["mcp/brand-new.test.ts"], smoke, smoke_map)
-        self.assertEqual([p.split(":")[0] for p in problems], ["mcp/brand-new.test.ts"])
+        self.assertEqual(self.names(problems), ["mcp/brand-new.test.ts"] * 2)
+        self.assertIn("no check runs it", problems[0])
+        self.assertIn("no fast list", problems[1])
 
 
 if __name__ == "__main__":

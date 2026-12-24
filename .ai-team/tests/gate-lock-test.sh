@@ -59,10 +59,10 @@ run refused 50 acl
 
 run granted 50 grant
 [[ ${outcome[0]} == 0 && $trace == 'lock' ]] || bad "granted: ${outcome[0]} $trace"
-# The hold outlasts the longest landing: every agent's whole suite (392 s) after the fast checks (100 s), and
-# all of it once more for a rerun (measured 2026-12-23, .claude/docs/testing.md#agent-shards).
+# The hold outlasts the longest landing: every whole suite (392 s for the agents, 27 s for the MCP face) after the fast checks
+# (100 s), and all of it once more for a rerun (measured 2026-12-23, .claude/docs/testing.md#agent-shards).
 hold=$(sed -n 's/^lock .*--ttl=\([0-9]*\)s.*/\1/p' "$CALLS")
-((${hold:-0} > 2 * (392 + 100))) || bad "granted: a hold of ${hold:-no} seconds ends before the longest run and its rerun"
+((${hold:-0} > 2 * (392 + 27 + 100))) || bad "granted: a hold of ${hold:-no} seconds ends before the longest run and its rerun"
 
 echo "gate lock cases complete"
 exit "$fail"

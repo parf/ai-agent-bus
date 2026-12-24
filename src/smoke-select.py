@@ -103,12 +103,14 @@ def use_owned_sets(root, config, paths, levels):
 def whole_suites(root, config, paths):
     # A landing that changes an agent, or a file its suite loads, runs that agent's whole suite. An agent's check
     # is one whose row names the agent's own folder; agents/agent_map_test.py keeps the rows complete.
+    # Any other check runs whole when a path under its row's whole_paths changed.
     folders = {file.parent.relative_to(root).as_posix() + '/' for pattern in ('*/agent.json', 'standalone/*/agent.json')
                for file in (root/'src/agents').glob(pattern)}
     changed_code = [path for path in paths if path.startswith('src/agents/')]
     return [name for name, row in config['checks'].items()
             if name.startswith('agent_') and folders & set(row.get('paths', ()))
-            and any(path.startswith(tuple(row['paths'])) for path in changed_code)]
+            and any(path.startswith(tuple(row['paths'])) for path in changed_code)
+            or any(path.startswith(tuple(row.get('whole_paths', ()))) for path in paths)]
 
 
 def plan(root, mode, targets='', paths=None):
@@ -252,6 +254,6 @@ if __name__ == '__main__':
     for name, level in result['checks'].items():
         if level != 'skip': print(f'  check {name}: {level}')
     if result.get('whole'):
-        print('  whole suites of the changed agents, one after another: ' + ' '.join(result['whole']))
+        print('  whole suites, one after another: ' + ' '.join(result['whole']))
     for name in result.get('release_only', ()):
         print(f'  release-only: {name}')

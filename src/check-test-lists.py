@@ -13,6 +13,8 @@ counts for nothing. A test file is accounted for when:
   4. a DIRECTORY_RULES entry (a runner that takes a whole directory) still holds;
   5. VIA names a script the gate runs, which itself runs the test; or
   6. an EXEMPT entry says why the gate does not run it and where it does run (a command there).
+A test file of the launchers or the MCP face (FAST_ALL) must also run at --fast, whole: a change to one must not
+land on checks that skip it. The map's "not_fast" names a file that does not, with the reason.
 Run from src/: python3 -B check-test-lists.py
 """
 import fnmatch
@@ -37,6 +39,8 @@ VIA = {
     "acceptance/guard_liveness_test.py": "acceptance/guard.test.sh",
     "acceptance/install_md_test.py": "acceptance/install-md-container.sh",
 }
+# Every test file here runs in a fast list, or "not_fast" in smoke-map.json says why not.
+FAST_ALL = ("launchers", "mcp")
 # Not run by the gate: (reason, the file where it does run). That file must run it in a command.
 EXEMPT = {
     "acceptance/test_fresh_install.py": ("stub-only; runs as a Go test of agent-bus-setup", "cmd/agent-bus-setup/fresh_install_test.go"),
@@ -189,6 +193,36 @@ def covered(path, code, argvs, ambiguous, smoke_code):
     return None
 
 
+def fast_whole(smoke_map):
+    """The test files a fast list runs in full: named by a command with no -t, or by two whose -t patterns
+    are each other's opposite, P and ^(?!.*(P)), so that no test falls between them."""
+    whole, patterns = set(), {}
+    for group in smoke_map.get("fast", {}).values():
+        for entry in group:
+            argv = entry["argv"]
+            if argv[:2] != ["bun", "test"]:
+                continue
+            files = {os.path.normpath(os.path.join(entry.get("cwd", ""), a)) for a in argv if a.endswith(".test.ts")}
+            if "-t" in argv:
+                for file in files:
+                    patterns.setdefault(file, set()).add(argv[argv.index("-t") + 1])
+            else:
+                whole |= files
+    return whole | {file for file, seen in patterns.items() if any(f"^(?!.*({p}))" in seen for p in seen)}
+
+
+def fast_problems(tests, smoke_map):
+    whole, left_out = fast_whole(smoke_map), smoke_map.get("not_fast", {})
+    problems = [f"{t}: no fast list of smoke-map.json runs all of it; add it to one, or to not_fast with the reason"
+                for t in tests if os.path.dirname(t) in FAST_ALL and t not in whole and not left_out.get(t, "").strip()]
+    for path in left_out:
+        if path not in tests:
+            problems.append(f"not_fast {path}: the file is gone; remove the entry")
+        elif path in whole:
+            problems.append(f"not_fast {path}: a fast list runs it now; remove the entry")
+    return problems
+
+
 def check(tests=None, smoke=None, smoke_map=None, named_code=None):
     """The problems found, as lines; none means every test file is accounted for."""
     tests = test_files() if tests is None else tests
@@ -212,7 +246,7 @@ def check(tests=None, smoke=None, smoke_map=None, named_code=None):
     for glob, file, snippet in DIRECTORY_RULES:
         if snippet not in (smoke_code if file == "smoke.sh" else code_of(file)):
             problems.append(f"DIRECTORY_RULES {glob}: {file} no longer holds its command")
-    return problems
+    return problems + fast_problems(tests, smoke_map)
 
 
 def main():

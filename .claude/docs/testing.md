@@ -20,6 +20,8 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A landing that changes an agent runs that agent's [whole suite](#agent-shards) instead of its fast list.
+- Every `*.test.ts` file of `src/launchers` and `src/mcp` runs whole in a fast list, so a change to either runs them all. A file left out has its reason under `not_fast` in that map. `src/check-test-lists.py` fails for a file that is in neither.
+- `src/mcp/face.test.ts` takes 27 s, so it is left out. A landing that changes `src/mcp` runs it as the check `face_tests`, with the whole suites and under the same rules.
 - A fast candidate over 15 seconds fails with a report that names each command it had to stop. It must be narrowed, never given a bigger budget.
 - A fast command marked `"beside": true` in that map starts with its shard and runs beside the shard's other commands, under the same 15 seconds. Its output comes whole after theirs. Mark a command only when it writes no file, port or lock that another one uses.
 - The Rust client runs one call test when Rust client files change or during `--slow all`. A change limited to the crate version or changelog skips it. Cargo builds the test executable before the timed window.
@@ -48,7 +50,7 @@ At `--fast`, each agent whose folder changed, or whose suite loads a changed fil
 - The whole suites start after the fast checks, one after another. A hand-run `--fast` that selects one needs your own hold on [the gate lock](#the-gate-lock).
 - An agent's row in `src/smoke-map.json` names every code file under `src/agents/` that the agent or its tests load, another agent's included. `src/agents/agent_map_test.py`, part of `agent_pack`, fails with the missing path, or with the folder of an agent that has no check.
 - A landing runs nothing as root. The root parts of #git and #systemd are named in the output as `NOT RUN, needs root`; the author and the readers run them by hand.
-- Limit: the whole suites one landing selects must stay under about 8 minutes, because the gate holds its lock for 20 minutes, reruns a red once and never extends the hold (`.ai-team/tests/gate-lock-test.sh` checks that it is long enough). The fast checks before them take up to about 100 s. Measured 2026-12-23: all of them take 392 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
+- Limit: the whole suites one landing selects must stay under about 8 minutes, because the gate holds its lock for 20 minutes, reruns a red once and never extends the hold (`.ai-team/tests/gate-lock-test.sh` checks that it is long enough). The fast checks before them take up to about 100 s. Measured 2026-12-23: all the agents' take 392 s and `face_tests` 27 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
 
 ## Quarantine
 

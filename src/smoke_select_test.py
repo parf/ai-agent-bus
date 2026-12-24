@@ -67,6 +67,14 @@ class Selection(unittest.TestCase):
                     order = ('skip', 'fast', 'normal').index
                     self.assertEqual([name for name in alone if order(both[name]) < order(alone[name])], [])
 
+    def test_a_landing_that_changes_the_mcp_code_runs_the_faces_own_tests_whole(self):
+        for path, whole in (('src/mcp/server.ts', ['face_tests']), ('src/mcp/face.test.ts', ['face_tests']), ('src/launchers/ask-ai.ts', []),
+                            ('src/internal/core/core.go', [])):
+            with self.subTest(path=path):
+                p = self.plan([path], 'fast')
+                self.assertEqual((p['whole'], p['checks']['face_tests'], p['checks']['mcp_rpc']), (whole, 'normal' if whole else 'skip', 'fast'))
+        self.assertEqual(self.plan(['src/launchers/ask-ai.ts'])['checks']['face_tests'], 'normal')
+
     def test_an_agent_change_runs_setups_bundle_contract(self):
         # An agent file setup's bundle contract does not list makes setup refuse the release archive,
         # and an agent-only change selects no Go check: the pack contract runs the two setup tests that see it.
@@ -161,7 +169,7 @@ class Selection(unittest.TestCase):
             self.assertNotIn('@whole',(repo/'plan').read_text())
             run = subprocess.run(['python3',str(repo/'src/smoke-select.py'),'--mode','fast','--out',str(repo/'plan')],capture_output=True,text=True,timeout=10)
             self.assertEqual(run.returncode,0,run.stdout+run.stderr)
-            self.assertIn('  whole suites of the changed agents, one after another: agent_rag',run.stdout.splitlines())
+            self.assertIn('  whole suites, one after another: agent_rag',run.stdout.splitlines())
             self.assertIn('@whole\tagent_rag',(repo/'plan').read_text().splitlines())
 
     def test_shared_router_selects_both_platforms(self):

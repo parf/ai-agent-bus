@@ -146,6 +146,12 @@
     "light_client": {
       "tags": "JR"
     },
+    "face_tests": {
+      "tags": "JK",
+      "whole_paths": [
+        "src/mcp/"
+      ]
+    },
     "web_ts": {
       "tags": "I"
     },
@@ -895,31 +901,87 @@
         "argv": [
           "bun",
           "test",
-          "launchers/restart.test.ts",
-          "launchers/sessions.test.ts",
-          "mcp/rpc.test.ts",
-          "mcp/ask-ai-channel.test.ts",
-          "mcp/person.test.ts",
-          "mcp/ask-ai-bridge.test.ts",
-          "mcp/ask-ai-native-turns.test.ts",
-          "launchers/local.test.ts",
-          "launchers/held.test.ts",
-          "launchers/review-settings.test.ts",
-          "launchers/smoke-rows.test.ts",
-          "launchers/claude-trust.test.ts",
-          "launchers/claude-launch.test.ts",
-          "launchers/accounts.test.ts",
           "launchers/agy.test.ts",
-          "mcp/pin.test.ts",
+          "launchers/claude-launch.test.ts",
+          "launchers/held.test.ts",
+          "launchers/local.test.ts",
+          "launchers/review-settings.test.ts",
+          "launchers/sessions.test.ts",
+          "launchers/smoke-rows.test.ts",
+          "launchers/state-events.test.ts",
+          "launchers/terminal.test.ts"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "launchers/accounts.test.ts",
+          "launchers/claude-trust.test.ts",
+          "launchers/no-bus-restart.test.ts",
+          "launchers/plugin-steps.test.ts",
+          "launchers/restart.test.ts",
+          "launchers/runtime-auth.test.ts"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "mcp/ask-ai-bridge.test.ts",
+          "mcp/codex-compact.test.ts",
+          "mcp/push-supervise.test.ts",
+          "mcp/push.test.ts",
+          "mcp/tool-access.test.ts",
+          "mcp/version.test.ts"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "mcp/adapter-status.test.ts",
+          "mcp/admin-mcp.test.ts",
+          "mcp/ask-ai-channel.test.ts",
+          "mcp/ask-ai-native-turns.test.ts",
           "mcp/bigfile-fence.test.ts",
           "mcp/bus.test.ts",
           "mcp/canonical-args.test.ts",
+          "mcp/catalogue.test.ts",
+          "mcp/face-mark.test.ts",
           "mcp/inbox.test.ts",
-          "mcp/tags.test.ts",
-          "mcp/tool-access.test.ts",
-          "mcp/version.test.ts",
-          "mcp/session-image.test.ts"
-        ]
+          "mcp/messages.test.ts",
+          "mcp/person.test.ts",
+          "mcp/pin.test.ts",
+          "mcp/resources.test.ts",
+          "mcp/rpc.test.ts",
+          "mcp/session-image.test.ts",
+          "mcp/tags.test.ts"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "launchers/ask-ai.test.ts",
+          "-t",
+          "opens a new session|retries its"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "launchers/ask-ai.test.ts",
+          "-t",
+          "^(?!.*(opens a new session|retries its))"
+        ],
+        "beside": true
       }
     ],
     "light_client": [
@@ -1740,6 +1802,9 @@
         ]
       }
     ]
+  },
+  "not_fast": {
+    "mcp/face.test.ts": "27 s, mostly waits it asserts; a landing that changes src/mcp runs it whole, as the check face_tests"
   },
   "quarantine": {}
 }
