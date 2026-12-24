@@ -1387,3 +1387,31 @@ today("no face is started", "the Go light client's copy of the tools and instruc
   expect(await Bun.file(EXAMPLES).text()).toBe(await lightExamples());
   expect(await Bun.file(SESSION_EXAMPLES).text()).toBe(await lightSessionExamples());
 });
+
+// The first call after the start is among these: the bus is asked before anything else.
+both("a face calls a bus and a launcher on this machine directly, whatever proxy its environment names", async () => {
+  const strays: string[] = [];
+  const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { strays.push(new URL(req.url).pathname); return new Response("elsewhere", { status: 502 }); } });
+  cleanup.push(() => elsewhere.stop(true));
+  for (const name of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
+    const ctl = control(() => new Response("named"));
+    const got = await face(() => new Response("no", { status: 404 }), { AGENT_BUS_PUSH: "off", AGENT_BUS_CONTROL_ADDR: ctl.addr, AGENT_BUS_CONTROL_TOKEN: "ctl", [name]: `http://127.0.0.1:${elsewhere.port}` });
+    expect((await got.call("ab_ls", {})).isError).toBe(false);
+    expect((await got.call("ab_tab_title", { label: "x" })).text).toBe("named");
+    expect(ctl.asked).toHaveLength(1);
+  }
+  expect(strays).toEqual([]);
+}, 60_000);
+
+today("the light client uses no proxy (docs/06-launchers.md#light-client)", "a face reaches a bus on another host through the proxy its environment names", async () => {
+  const via: string[] = [];
+  const proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => {
+    const url = new URL(req.url);
+    via.push(url.host);
+    return url.pathname === "/identity" ? Response.json({ protocol: 1, protocol_min: 1 }) : url.pathname === "/ls" ? Response.json([]) : Response.json({ name: "#face@test", kind: "agent", owner: "o" });
+  } });
+  cleanup.push(() => proxy.stop(true));
+  const got = await face(() => new Response("no", { status: 404 }), { AGENT_BUS_ADDR: "http://bus.example.invalid", HTTP_PROXY: `http://127.0.0.1:${proxy.port}` });
+  expect((await got.call("ab_ls", {})).isError).toBe(false);
+  expect([...new Set(via)]).toEqual(["bus.example.invalid"]);
+});

@@ -28,6 +28,7 @@ import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS
 import { pushBinders, quitInOrder, unsentNotices } from "./push-binding.ts";
 import type { Held } from "../mcp/push.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
+import { loopbackDirect } from "../mcp/loopback.ts";
 import { lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, claudeTitle, sameBase, type Session } from "./sessions.ts";
@@ -36,7 +37,7 @@ import { accountOf, cleanLabel, Terminal } from "./terminal.ts";
 import { skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
 import { quietClaudeEnv, withLaunchSettings } from "./claude-launch.ts";
 import { claudeHook, CodexState, opencodeEvent } from "./state-events.ts";
-import { loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
+import { withStateHooks } from "./claude-hooks.ts";
 import { automaticBase, claimFork, claimIdentity, releaseIdle } from "./identity.ts";
 import { serveControl } from "./control.ts";
 import { markLauncher, nameLock, offerLock } from "./take-over.ts";
@@ -53,6 +54,7 @@ import { ownedListener, startRuntimeServer } from "./runtime-listener.ts";
 // the old --enable-auto-mode, and ignoring it starts in manual mode).
 const CLAUDE_AUTO = ["--permission-mode", "auto"];
 
+loopbackDirect();
 const runtime = process.argv[2];
 const inHerdr = !!process.env.HC_TERMINAL_ID && !!process.env.HC_TERMINAL_SOCKET;
 let args = process.argv.slice(3);
@@ -1263,7 +1265,6 @@ ${COPYRIGHT}`);
   // posts its hooks to the control endpoint, OpenCode's server streams events.
   if (terminal.active && runtime === "claude") {
     runtimeArgs = withStateHooks(runtimeArgs, control.env.AGENT_BUS_CONTROL_ADDR);
-    Object.assign(tuiEnv, loopbackNoProxy(process.env));
   }
   // A local copy, so the callbacks below keep its narrowed type.
   const oc = opencode;

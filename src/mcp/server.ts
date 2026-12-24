@@ -25,6 +25,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { markFace, markFork, holders, evict } from "./face-mark.ts";
+import { loopbackDirect } from "./loopback.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";
@@ -43,6 +44,8 @@ if (process.argv.length > 2) {
   console.error("agent-bus-mcp: unsupported arguments; use --help or --version alone");
   process.exit(2);
 }
+
+loopbackDirect();
 
 // Ask AI's person mode (person.ts): the account itself, or nothing. It is
 // decided before any session file or token is read, and refused beside one.

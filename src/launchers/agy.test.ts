@@ -294,6 +294,21 @@ describe("Agy adapter", () => {
 });
 
 describe("agy plugin, argv, resume & 3p helpers", () => {
+  test("the bind script posts straight to the launcher, whatever proxy the environment names", async () => {
+    const asked: string[] = [], strays: string[] = [];
+    const own = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { asked.push(new URL(req.url).pathname); return new Response("bound"); } });
+    const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { strays.push(new URL(req.url).pathname); return new Response("elsewhere"); } });
+    try {
+      const { bindScript } = ensureAgyPlugin(makeTemp(), "/usr/bin/bun");
+      for (const name of ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]) {
+        const ran = Bun.spawn([process.execPath, bindScript], { env: { PATH: process.env.PATH, [name]: `http://127.0.0.1:${elsewhere.port}`, AGENT_BUS_CONTROL_ADDR: `http://127.0.0.1:${own.port}`, AGENT_BUS_CONTROL_TOKEN: "ctl",
+          ANTIGRAVITY_CONVERSATION_ID: VALID_ID, ANTIGRAVITY_LS_ADDRESS: "127.0.0.1:1", ANTIGRAVITY_CSRF_TOKEN: "csrf" } });
+        expect(await ran.exited).toBe(0);
+      }
+      expect([asked, strays]).toEqual([["/bind", "/bind", "/bind", "/bind"], []]);
+    } finally { own.stop(true); elsewhere.stop(true); }
+  });
+
   test("ensureAgyPlugin writes plugin files, is idempotent, and fixes existing loose modes", () => {
     const home = makeTemp();
     const first = ensureAgyPlugin(home, "/usr/bin/bun");

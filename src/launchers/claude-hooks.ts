@@ -52,11 +52,3 @@ export function mergeSettings(a: Record<string, unknown>, b: Record<string, unkn
   }
   return out;
 }
-
-// A proxy in the environment would carry the hooks off the machine; loopback goes direct.
-export function loopbackNoProxy(env: NodeJS.ProcessEnv): Record<string, string> {
-  if (!["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"].some(k => env[k])) return {};
-  const list = (env.NO_PROXY || env.no_proxy || "").split(",").map(s => s.trim()).filter(Boolean);
-  const value = [...new Set([...list, "127.0.0.1", "localhost"])].join(",");
-  return { NO_PROXY: value, no_proxy: value };
-}

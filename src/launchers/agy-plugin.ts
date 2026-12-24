@@ -6,6 +6,7 @@
 // a tiny bind.ts helper that posts ANTIGRAVITY_LS_ADDRESS, ANTIGRAVITY_CSRF_TOKEN
 // and ANTIGRAVITY_CONVERSATION_ID to the launcher's control server.
 
+import { loopbackNoProxy } from "../mcp/loopback.ts";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -104,6 +105,7 @@ if (!conversationId || !lsAddress || !csrfToken) {
   console.error("ab-agy bind: ANTIGRAVITY_CONVERSATION_ID/LS_ADDRESS/CSRF_TOKEN not set");
   process.exit(1);
 }
+Object.assign(process.env, (${loopbackNoProxy})(process.env));
 const res = await fetch(\`\${addr}/bind\`, {
   method: "POST",
   headers: {

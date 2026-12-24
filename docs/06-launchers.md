@@ -95,6 +95,7 @@ If Codex reports an active writer for the selected thread, `ab-codex` briefly re
 | agy wiring | Install the `agent-bus` plugin in `~/.gemini/config/plugins/agent-bus/`; in a plain `agy` session it offers no tools and raises no error. Resume the conversation bound to the bus name, never passing `--continue` on its own. `--3p` picks the latest Claude Sonnet that `agy models` lists, and stops with the reason when there is none |
 | Codex wiring | Connect the terminal and pusher to the same App Server, with the tools and inbox reader arranged as [documented](../src/mcp/README.md#one-app-server-two-clients) |
 | Readiness | Report whether bus integration is active. With no bus configuration, allow a plain runtime session with an explicit notice; failed integration must never be reported as connected |
+| Proxy | A proxy named in the environment is used as you set it, except for this machine's own loopback addresses (`localhost`, `127.*` and `::1`). The launcher adds those to `NO_PROXY` when it starts, and the runtime it starts inherits that |
 | Lifecycle | Wait for readiness before attaching, propagate the runtime's exit status and stop only this launch's helpers. Codex and both OpenCode versions choose a loopback port when they bind. Before sending credentials, the launcher checks that its helper owns the announced listener and that no other process listens where a connection to it could land: the same address, or a wildcard that covers it. Another process on the same port at another address does not stop it. Startup failures give the path to the private log |
 | Permissions | The launcher's enforced mode is chosen at startup; incoming messages cannot change it or the [adapter policy](#adapters) |
 | Terminal helpers | Apply and restore [terminal appearance](#terminal-appearance); optional styling tools must not prevent startup |
@@ -475,7 +476,7 @@ AGENT_BUS_LIGHT=1 ab-claude
 | Rename | A message being delivered at that moment can be lost. A call still running 5 seconds later is cut, and its outcome is reported as unknown |
 | Redirecting Service | A redirect to another scheme, host or port is refused, `http` to `https` included. Put the final address in the Service's record |
 | Private certificate authority | An `https` card or Service signed by one needs that authority in the system's certificate store. The light client reads no `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`; the usual client needs one of them, because it does not read the system's store |
-| HTTP proxy | The light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment |
+| HTTP proxy | The light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment, except for [this machine's own addresses](#smart-launchers) |
 | Inbox that may not be read | A refused read is tried again every 30 minutes. The usual client tries again only while its user is suspended |
 
 ## Runtime isolation and recovery

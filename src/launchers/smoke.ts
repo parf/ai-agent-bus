@@ -143,6 +143,11 @@ async function lostFaces(launcher: string, cwd: string, env: NodeJS.ProcessEnv):
   };
 }
 let faces: Promise<() => void> | undefined, takes: ReturnType<typeof takeOvers> | undefined;
+// Every launcher here runs with a proxy named for everything. The bus, the control endpoint and the runtimes' servers
+// are all on this machine, so nothing may arrive there, from a launcher, a face or a runtime.
+const strays: string[] = [];
+const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { strays.push(`${req.method} ${new URL(req.url).pathname}`); return new Response("elsewhere", { status: 502 }); } });
+const proxied = Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].flatMap(k => [k, k.toLowerCase()]).map(k => [k, `http://127.0.0.1:${elsewhere.port}`]));
 try {
   for (const runtime of (["claude", "codex", "opencode"] as const).filter(r => !process.env.TEST_RUNTIME_ONLY || r === process.env.TEST_RUNTIME_ONLY)) {
     const cwd = join(dir, `${runtime} path with spaces`);
@@ -158,7 +163,7 @@ try {
     writeFileSync(executable, `#!/bin/sh\nulimit -c 0\nexec '${process.execPath}' '${fixture}' "$@"\n`, { mode: 0o700 });
     const events = join(dir, runtime + ".events");
     // An exported tab label or an outer launcher's ownership must not reach the title checks.
-    const env = { ...process.env, AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", TEST_RUNTIME: runtime,
+    const env = { ...process.env, ...proxied, NO_PROXY: "corp.example", no_proxy: "", AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "", TEST_RUNTIME: runtime,
       CLAUDE_BIN: executable, CODEX_BIN: executable, OPENCODE_BIN: executable, CLAUDE_CONFIG_DIR: home,
       XDG_STATE_HOME: join(dir, "state"), TEST_EVENTS: events, TEST_PEER: peerName,
       TEST_TITLE: "Named session", TEST_EXIT: "17", TEST_DENIED: deniedName,
@@ -469,7 +474,10 @@ try {
   }
   (await faces)?.();
   (await takes)?.(check);
+  check("every call to this machine's own addresses goes straight there, from launchers, faces and runtimes", !strays.length);
+  if (strays.length) console.log([...new Set(strays)].join("\n"));
 } finally {
+  elsewhere.stop(true);
   stop.abort(); await serve;
   for (const p of processes) if (p.exitCode === null) { p.kill(); await p.exited; }
   rmSync(dir, { recursive: true, force: true });

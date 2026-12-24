@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeHook, CodexState, opencodeEvent, readTail, STOP_MARK, type TabState } from "./state-events.ts";
-import { HOOK_EVENTS, HOOK_TIMEOUT_S, loopbackNoProxy, withStateHooks } from "./claude-hooks.ts";
+import { HOOK_EVENTS, HOOK_TIMEOUT_S, withStateHooks } from "./claude-hooks.ts";
+import { loopbackNoProxy } from "../mcp/loopback.ts";
 import { serveControl } from "./control.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode, SSE_LINE_MAX } from "../mcp/opencode.ts";
@@ -122,8 +123,6 @@ test("the hook settings keep the user's own, add one bounded HTTP hook per event
   expect(() => withStateHooks(["--settings", '{"hooks":[]}'], control)).toThrow("hooks must be a JSON object");
   expect(() => withStateHooks(["--settings", '{"hooks":"x"}'], control)).toThrow("hooks must be a JSON object");
   expect(parse(withStateHooks([], control)).hooks.Notification).toHaveLength(1);
-  expect(loopbackNoProxy({})).toEqual({});
-  expect(loopbackNoProxy({ HTTPS_PROXY: "http://p:3128", NO_PROXY: "corp" }).NO_PROXY).toBe("corp,127.0.0.1,localhost");
 });
 
 test("/state needs the bearer token, always answers 204 and empty, and reaches neither the label, the rename, the binding nor the bus name", async () => {
@@ -227,3 +226,37 @@ test("OpenCode watch: a line that never ends drops the connection instead of gro
     expect(resets).toBeGreaterThanOrEqual(1);
   } finally { o.stop(); server.stop(); }
 });
+
+test("with a proxy named, this machine's own addresses are added to what the person excepts, in both spellings", () => {
+  const own = "127.0.0.1,localhost,::1,127.0.0.0/8";
+  expect(loopbackNoProxy({})).toEqual({});
+  expect(loopbackNoProxy({ NO_PROXY: "corp" })).toEqual({});
+  for (const name of ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].flatMap(k => [k, k.toLowerCase()])) {
+    expect(loopbackNoProxy({ [name]: "http://p:3128" })).toEqual({ NO_PROXY: own, no_proxy: own });
+    expect(loopbackNoProxy({ [name]: "http://p:3128", NO_PROXY: "corp, 127.0.0.1" })).toEqual({ NO_PROXY: "corp,127.0.0.1,localhost,::1,127.0.0.0/8", no_proxy: "corp,127.0.0.1,localhost,::1,127.0.0.0/8" });
+    expect(loopbackNoProxy({ [name]: "http://p:3128", NO_PROXY: "a", no_proxy: "b" })).toEqual({ NO_PROXY: `a,${own}`, no_proxy: `b,${own}` });
+    expect(loopbackNoProxy({ [name]: "http://p:3128", NO_PROXY: "*", no_proxy: "b" })).toEqual({ NO_PROXY: "*", no_proxy: `b,${own}` });
+  }
+});
+
+// At the wire: a program that calls loopbackDirect first, the program it starts, and what arrives where.
+test("after loopbackDirect every loopback address is called directly, by a child too, and any other address through the proxy", async () => {
+  let via: string[] = [];
+  const proxy = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { via.push(new URL(req.url).host); return new Response("proxy"); } });
+  const servers = ["127.0.0.1", "::1", ...(process.platform === "linux" ? ["127.0.0.2"] : [])].map(hostname => Bun.serve({ port: 0, hostname, fetch: () => new Response("own") }));
+  const [v4, v6, second] = servers.map(s => s.port);
+  const own = [`http://127.0.0.1:${v4}/`, `http://localhost:${v4}/`, `http://[::1]:${v6}/`, ...(second ? [`http://127.0.0.2:${second}/`] : [])];
+  const calls = `for (const u of ${JSON.stringify([...own, "http://bus.example.invalid/"])}) console.log(await fetch(u).then(r => r.text(), String));`;
+  const program = `import { loopbackDirect } from ${JSON.stringify(new URL("../mcp/loopback.ts", import.meta.url).pathname)};
+    loopbackDirect(); ${calls} const child = Bun.spawn([process.execPath, "-e", ${JSON.stringify(calls)}], { stdout: "inherit", env: { ...process.env } }); await child.exited;`;
+  const rest = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))); // this test names its own
+  try {
+    for (const name of ["HTTP_PROXY", "ALL_PROXY"].flatMap(k => [k, k.toLowerCase()])) for (const kept of [{}, { NO_PROXY: "corp.example" }, { no_proxy: "corp.example" }]) {
+      via = [];
+      const ran = Bun.spawn([process.execPath, "-e", program], { env: { ...rest, ...kept, [name]: `http://127.0.0.1:${proxy.port}` }, stdout: "pipe" });
+      const said = (await new Response(ran.stdout).text()).trim().split("\n"), once = [...own.map(() => "own"), "proxy"];
+      expect(said).toEqual([...once, ...once]);
+      expect(via).toEqual(["bus.example.invalid", "bus.example.invalid"]);
+    }
+  } finally { proxy.stop(true); for (const s of servers) s.stop(true); }
+}, 30_000);
