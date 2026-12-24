@@ -59,8 +59,8 @@ const pagesAtOnce = 20;
 // The list tells changes by the second, and a message can enter it a moment after its own time. So each
 // look goes back this far, and `mark` keeps what is listed twice from being read twice.
 const overlapS = 30;
-/** So many positions are stored at most. With the longest token and id one takes 61 bytes, and a value of the
- *  store ends at 512 KiB; past that every save would fail. */
+/** So many positions are stored at most. With the longest token and the longest id that the server may name one
+ *  takes 64 bytes, and a value of the store ends at 512 KiB; past that every save would fail. */
 export const storedAtMost = 5_000;
 const hourMs = 60 * 60_000;
 /** Whether the agent reads a conversation at all. The changelog (4) and the account's note to self (6) have

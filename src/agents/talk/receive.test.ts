@@ -622,13 +622,14 @@ test("the warning about positions left out comes once an hour", async () => {
 
 test("the positions fit into one value of the store, however many conversations there are and however long their ids", async () => {
   begin();
-  fake.ids = Number.MAX_SAFE_INTEGER - 2 * storedAtMost;
-  for (let i = 0; i < storedAtMost + 4; i++) { const token = i.toString(36).padStart(30, "0"); fake.room(token, ["agentbus", "ann"]); fake.say(token, "ann", "old"); }
-  const r = await agent().start();
+  // The server's own word for a position (X-Chat-Last-Given) has up to 19 digits.
+  const last = "9".repeat(19), rooms: Record<string, { last: string }> = {};
+  for (let i = 0; i < storedAtMost + 4; i++) { const token = i.toString(36).padStart(30, "0"); fake.room(token, ["agentbus", "ann"]); rooms[token] = { last }; }
+  const r = await agent(JSON.stringify({ server: fake.url, user: "agentbus", stamp: String(fake.now()), rooms })).start();
   await until("the save", () => r.saves.length > 0);
   const entries = Object.entries<{ last: string }>(spots(r));
   expect(entries.length).toBe(storedAtMost);
-  for (const [token, spot] of entries) expect([token.length, spot.last.length]).toEqual([30, 16]);
+  for (const [token, spot] of entries) expect([token.length, spot.last]).toEqual([30, last]);
   expect(Buffer.byteLength(r.kept!)).toBeLessThan(512 * 1024);
 });
 
