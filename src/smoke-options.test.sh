@@ -29,6 +29,7 @@ d=$(mktemp -d "$(cd .. && pwd)/tmp/smoke-lock-test.XXXXXX")
 trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/src/clients" "$d/src/agents" "$d/bin"
 cp ./smoke.sh ./smoke-options.sh "$d/src/"
+unset SMOKE_PLAN   # inside a smoke run this is that run's plan; every case here selects its own
 printf '%s\n' 'echo reached-port >>"$SMOKE_PROBE_MARKER"; exit 77' >"$d/src/smoke-port.sh"
 cat >"$d/src/smoke-select.py" <<'SELECT'
 import os,pathlib,re,sys
@@ -226,7 +227,7 @@ planted() { # runs a check for a caller that has these variables; sets output, a
   local name; local -a env=()
   for name in "$@"; do env+=("$name=planted-$name"); done
   output=$(planted_function() { :; }; export -f planted_function
-    env -u SMOKE_PLAN "${env[@]}" SMOKE_PROBE_HAND=1 SMOKE_PROBE_WHOLE=go_unit SMOKE_PROBE_HOLDER='' bash "$d/src/smoke.sh" --fast --shard go_unit 2>&1) || {
+    env "${env[@]}" SMOKE_PROBE_HAND=1 SMOKE_PROBE_WHOLE=go_unit SMOKE_PROBE_HOLDER='' bash "$d/src/smoke.sh" --fast --shard go_unit 2>&1) || {
     echo "a run with planted variables: $output"; exit 1; }
   seen=$(sed -n 's/^SEEN *//p' <<<"$output")
 }
