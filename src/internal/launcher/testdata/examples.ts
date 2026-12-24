@@ -1,0 +1,188 @@
+// What a Go ab-claude must decide exactly as today's launcher does: its own
+// flags, the account, which session a start resumes, the arguments Claude gets,
+// and the words of each refusal. Whole starts come from the running launcher,
+// with a stand-in for Claude and for the bus; the rest from its own functions.
+// The package's tests read the result from examples.json, and fail when this
+// writes something else. After changing one of these decisions, in src/:
+//   bun internal/launcher/testdata/examples.ts --write
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { descriptionOption } from "../../../launchers/description.ts";
+import { restartOption } from "../../../launchers/restart.ts";
+import { Bindings, claudeSessions, claudeStart } from "../../../launchers/sessions.ts";
+import { tagOption } from "../../../launchers/tags.ts";
+import { accountOf } from "../../../launchers/terminal.ts";
+import { CLIENT_PROTOCOL } from "../../../mcp/protocol.ts";
+
+const FILE = fileURLToPath(new URL("examples.json", import.meta.url));
+const LAUNCHER = fileURLToPath(new URL("../../../launchers/launcher.ts", import.meta.url));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "ab-launcher-examples-")));
+
+const attempt = <T>(f: () => T): T | { error: string } => {
+  try { return f(); } catch (e) { return { error: (e as Error).message }; }
+};
+const id = (letter: string) => [8, 4, 4, 4, 12].map(n => letter.repeat(n)).join("-");
+const [A, B, C, D] = ["a", "b", "c", "d"].map(id) as [string, string, string, string];
+
+// ── The launcher's own flags ────────────────────────────────────────────────
+const flags = [
+  [], ["--tag", "b,A", "x"], ["--tag=a", "--tag", "c,b", "--tag=a"], ["--tag", ""], ["--tag="], ["--tag", "a", "--tag", ""],
+  ["--tag=", "--tag=a"], ["--tag"], ["--tag", "--verbose"], ["--tag", "-x"], ["--tag=--x"], ["--tag", "a,,b"], ["--tag", " "], ["--tag=a, b"],
+  ["--tag", "ä"], ["--tag", "no-tags"], ["--tag", "a b"], ["--", "--tag", "a"], ["--tag", "a", "--", "--tag", "b"],
+].map(args => ({ given: args, ...attempt(() => tagOption(args)) }));
+const descriptions = [
+  [], ["--descr", " fix it "], ["--descr=fix it", "x"], ["--descr="], ["--descr", ""], ["--descr"], ["--descr", "--fresh"], ["--descr", "-x"],
+  ["--descr=--x"], ["--descr", "a", "--descr=b"], ["--", "--descr"], ["--descr", "a", "--", "--descr", "b"],
+].map(args => ({ given: args, ...attempt(() => descriptionOption(args)) }));
+const restarts = [
+  [], ["--restart"], ["--restart", "10"], ["--restart=10", "x"], ["--restart=2m"], ["--restart=0"], ["--restart="], ["--restart=1.5"], ["--restart=2h"],
+  ["--restart=01"], ["--restart=-1"], ["--restart=2147483"], ["--restart=2147484"], ["--restart=35791m"], ["--restart=35792m"], ["--restart=99999999999999999999999"],
+  ["--restart", "--restart=5"], ["--", "--restart"], ["--restart=5", "--", "--restart=x"],
+].map(args => ({ given: args, ...attempt(() => restartOption(args)) }));
+
+// ── Transcripts: a project's folder, their order and their titles ───────────
+const home = join(dir, "listing");
+const title = (customTitle: unknown, more = {}) => JSON.stringify({ type: "custom-title", customTitle, ...more }) + "\n";
+const long = JSON.stringify({ type: "user", text: "x".repeat(200_000) }) + "\n";
+const contents: [string, string][] = [
+  ["none", ""], ["one", title("first")], ["the last wins", title("first") + "{}\n" + title("sécond 😀")], ["after a long line", long + title("late") + long],
+  ["unfinished", title("whole") + title("half").slice(0, -1)], ["only an unfinished one", title("half").slice(0, -1)],
+  ["not a string", title("kept") + title(7) + title(null)], ["another type", title("kept") + title("no", { type: "custom-title-x" })],
+  ["broken", title("kept") + '{"type":"custom-title","customTitle":"no"\n'], ["another case", title("kept") + '{"Type":"custom-title","CustomTitle":"no"}\n'],
+  ["named in text", title("kept") + JSON.stringify({ type: "user", text: '"custom-title"', customTitle: "no" }) + "\n"],
+  ["an array", title("kept") + '["custom-title"]\n'], ["CRLF", title("windows").replace("\n", "\r\n")], ["empty", title("kept") + title("")],
+];
+const folders = [];
+for (const cwd of ["/work/Plans", "/work/a.b_c-d e", "/work/é", "/work/😀x", "/"]) {
+  // The reader finds this folder only when it spells it as the launcher does.
+  const folder = cwd.replace(/[^a-zA-Z0-9]/g, "-"), path = join(home, "projects", folder);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, `${A}.jsonl`), "");
+  folders.push({ cwd, folder, found: (await claudeSessions(home, cwd)).length });
+}
+const titles = [];
+for (const [what, text] of contents) {
+  const cwd = "/titles/" + what, path = join(home, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, `${A}.jsonl`), text);
+  // The long lines are built again by the test.
+  titles.push({ what, text: text.replaceAll(long, "<long>\n"), title: (await claudeSessions(home, cwd))[0]!.name ?? "" });
+}
+
+// ── A session's binding ─────────────────────────────────────────────────────
+const state = join(dir, "marks"), marks = new Bindings(state, "claude");
+marks.save(A, "#claude/é<&>@h", "#claude/base@h");
+const written = { file: marks.file(A).slice(state.length + 1), text: readFileSync(marks.file(A), "utf8") };
+const bindings = ['{"name":"n","base":"b"}', '{"base":"b","name":"n"}\n', "", "{", '{"name":"n","base":"b"} x', "null", "7", '"n"', "[]", "{}", '{"name":"n"}', '{"name":"","base":"b"}',
+  '{"name":"n","base":""}', '{"name":1,"base":"b"}', '{"Name":"n","base":"b"}', '{"name":"n","base":"b","more":1}'].map(text => {
+  writeFileSync(marks.file(B), text);
+  const read = attempt(() => marks.saved({ id: B }));
+  // What the parser says about broken text is its own; the words around it are ours.
+  const error = read && "error" in read ? read.error.replace(marks.file(B), "<file>").replace(/^(invalid session binding <file>: )(?!name and base).*(; remove it to continue)$/s, "$1<parser>$2") : undefined;
+  return { text, ...(error === undefined ? { saved: read } : { error }) };
+});
+writeFileSync(marks.file(B), '{"name":"n","base":"b"}');
+const explicit = ["", "n", "b", "other"].map(name => ({ name, ...attempt(() => ({ saved: marks.saved({ id: B }, name) })) }));
+
+// ── Whole starts ────────────────────────────────────────────────────────────
+type Start = { what: string; args: string[]; name?: string; config?: string };
+type Room = { what: string; transcripts: { id: string; title?: string; at: number; bound?: { name: string; base: string } }[]; starts: Start[] };
+const bound = (name: string, base = name) => ({ name, base });
+const plain = (args: string[], name?: string): Start => ({ what: args.join(" ") || "no arguments", args, ...(name ? { name } : {}) });
+const rooms: Room[] = [
+  { what: "an empty directory", transcripts: [], starts: [
+    plain([]), plain(["-c"]), plain(["--fresh", "say hi"]), plain(["--resume", "x"]), plain(["--session-id", D]), plain(["--session-id", D.toUpperCase()]), plain([`--session-id=${D}`]),
+    plain(["--session-id", "x"]), plain(["--session-id"]), plain(["--session-id="]), plain(["--session-id", "--verbose"]),
+    ...["--permission-mode plan x", "--permission-mode=plan x", "--enable-auto-mode x", "--permission-mode", "-- --permission-mode plan", "--fresh --take-over x", "-- --fresh --take-over --tag a",
+      "--tag a --descr b --restart=5 x", "-n mine", "--name=mine x", "--model opus --verbose"].map(line => plain(line.split(" "))),
+    ...["--fork-session", "--from-pr", "--from-pr=7", "--cloud", "--remote-control", "--background", "--bg", "--dangerously-load-development-channels", "--dangerously-load-development-channels=x"].map(a => plain([a])),
+    ...["-r", "--resume", "-c", "--continue", "--session-id", "--resume=x"].map(a => plain(["--fresh", a])),
+    plain(["--bg", "--resume"]), plain(["--resume", "--session-id", "x"]),
+  ] },
+  { what: "nothing bound", transcripts: [{ id: A, at: 1000, title: "twin" }, { id: B, at: 3000, title: "one" }, { id: C, at: 2000, title: "twin" }], starts: [
+    plain([]), plain(["x"]), plain(["-c", "x"]), plain(["--continue"]), plain(["--continue=x"]), plain([], "#claude/new"), plain(["--fresh"]), plain(["--fresh"], "#claude/new"),
+    plain(["--resume", A]), plain(["-r", "one", "x"]), plain(["--resume=one"]), plain(["--resume", "twin"]), plain(["--resume", "nobody"]), plain(["--resume", A.toUpperCase()]),
+    plain(["-r"]), plain(["--resume", "--verbose"]), plain(["--resume="]), plain(["-c", "--resume", A]), plain(["--session-id", D]), plain(["--session-id", A]),
+  ] },
+  { what: "bound sessions", transcripts: [{ id: A, at: 1000, bound: bound("#claude/a") }, { id: B, at: 4000, bound: bound("#claude/b.2", "#claude/b") }, { id: C, at: 3000 }, { id: D, at: 2000, bound: bound("#claude/a") }], starts: [
+    plain([], "#claude/a"), plain([], "#claude/b"), plain([], "#claude/b.2"), plain([], "#claude/new"), plain(["-c"], "#claude/a"), plain(["--fresh"], "#claude/a"),
+    plain(["--resume", A], "#claude/a"), plain(["--resume", B], "#claude/a"),
+  ] },
+];
+const numbers = ["", "/h/.claude", "/h/.claude1", "/h/.claude2", "/h/.claude5//", "/h/.claude6", "/h/.claude22", "/h/x.claude2", "/h/.claude2/x", "/"].map(config => ({ config, number: accountOf({ CLAUDE_CONFIG_DIR: config }) }));
+// Each account flag beside the home it finds.
+const accounts: Start[] = [["", "-2"], ["", "-5"], ["", ""], ["/set", "-3"], ["/set//", "-4"], ["/set", ""], ["/.claude4", ""], ["/.claude4/", ""], ["/.claude4", "-2"], ["/.claude7", ""], ["", "-2 -2 x"],
+  ["", "-2 -3"], ["", "-1"], ["", "-6"], ["", "-- -2"], ["", "-n -2"]].map(([config, line]) => ({ what: `${line || "no flag"} beside ${config || "the default home"}`, args: line ? line!.split(" ") : [], ...(config ? { config } : {}) }));
+
+const fake = join(dir, "claude");
+writeFileSync(fake, `#!${process.execPath}
+import { mkdirSync, writeFileSync } from "node:fs";
+const args = process.argv.slice(2), config = process.env.CLAUDE_CONFIG_DIR;
+if (args[0] === "plugin") {
+  const plugins = (config || process.env.HOME + "/.claude") + "/plugins";
+  mkdirSync(plugins, { recursive: true });
+  if (args[1] === "marketplace") writeFileSync(plugins + "/known_marketplaces.json", JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: args[3] } } }));
+  else writeFileSync(plugins + "/installed_plugins.json", JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
+} else writeFileSync(process.env.HOME + "/started", JSON.stringify({ args, config: config ?? "" }));
+`);
+chmodSync(fake, 0o700);
+const UUID = /[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+let made = 0;
+async function run(start: Start, transcripts: Room["transcripts"] = []) {
+  const HOME = join(dir, `h${++made}`), cwd = join(HOME, "work"), XDG_STATE_HOME = join(HOME, "state");
+  mkdirSync(cwd, { recursive: true });
+  const projects = join(HOME, ".claude/projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(projects, { recursive: true });
+  const saved = new Bindings(join(XDG_STATE_HOME, "agent-bus/sessions"), "claude");
+  for (const t of transcripts) {
+    writeFileSync(join(projects, `${t.id}.jsonl`), t.title ? title(t.title) : "{}\n");
+    utimesSync(join(projects, `${t.id}.jsonl`), t.at, t.at);
+    if (t.bound) saved.save(t.id, t.bound.name, t.bound.base);
+  }
+  let session = "";
+  const bus = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
+    switch (new URL(req.url).pathname) {
+      case "/identity": return Response.json({ protocol: CLIENT_PROTOCOL, protocol_min: CLIENT_PROTOCOL });
+      case "/status": return Response.json({ you: req.headers.get("x-agent-bus-token") === "session" ? session : "owner@test", realm: "test" });
+      case "/ls": return Response.json([]);
+      case "/register": { const record = await req.json() as { name: string }; session = record.name; return Response.json(record); }
+      case "/token": return Response.json({ token: "session" });
+    }
+    return Response.json({ error: "not in this bus" }, { status: 404 });
+  } });
+  const proc = Bun.spawn([process.execPath, "--no-install", LAUNCHER, "claude", ...start.args], { cwd, stdin: "ignore", stdout: "ignore", stderr: "pipe", env: {
+    PATH: process.env.PATH!, HOME, XDG_STATE_HOME, XDG_RUNTIME_DIR: join(HOME, "run"), TMPDIR: dir, CLAUDE_BIN: fake, NO_COLOR: "1", AGENT_BUS_ADDR: `http://127.0.0.1:${bus.port}`, AGENT_BUS_TOKEN: "caller",
+    ...(start.name ? { AGENT_BUS_NAME: start.name } : {}), ...(start.config ? { CLAUDE_CONFIG_DIR: HOME + start.config } : {}),
+  } });
+  const timer = setTimeout(() => proc.kill("SIGKILL"), 60_000);
+  const said = await new Response(proc.stderr).text();
+  const code = await proc.exited;
+  clearTimeout(timer);
+  bus.stop(true);
+  const started = join(HOME, "started");
+  if (!existsSync(started)) {
+    if (code !== 1) throw new Error(`${start.what}: ${code} ${said}`);
+    return { ...start, error: said.trim().split("\n").at(-1)!.replace(/^agent-bus: /, "") };
+  }
+  const got = JSON.parse(readFileSync(started, "utf8")) as { args: string[]; config: string };
+  // The tools and the channel come first and are the same for all; the settings and a new session's ID are not decided here.
+  const known = [...start.args.join(" ").matchAll(UUID), ...transcripts.map(t => [t.id])].map(m => m[0]);
+  const claude = got.args.slice(4).map(a => a.startsWith('{"enableAll') ? "<settings>" : a.replace(UUID, id => known.includes(id) ? id : "<new>"));
+  return { ...start, claude, home: got.config.replace(HOME, "~") };
+}
+// A few at a time: every start is a whole launcher.
+async function all<T, R>(list: T[], one: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => { while (next < list.length) { const i = next++; out[i] = await one(list[i]!); } }));
+  return out;
+}
+try {
+  const starts = [];
+  for (const room of rooms) starts.push({ ...room, starts: await all(room.starts, start => run(start, room.transcripts)) });
+  const text = JSON.stringify({ flags, descriptions, restarts, folders, titles, written, bindings, explicit, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
+  if (process.argv[2] === "--write") writeFileSync(FILE, text);
+  else process.stdout.write(text);
+} finally { rmSync(dir, { recursive: true, force: true }); }

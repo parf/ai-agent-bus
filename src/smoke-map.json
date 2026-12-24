@@ -934,6 +934,15 @@
     "mcp_rpc": [
       {
         "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./internal/launcher"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
           "bun",
           "test",
           "launchers/agy.test.ts",

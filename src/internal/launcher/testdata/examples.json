@@ -1,0 +1,1823 @@
+{
+ "flags": [
+  {
+   "given": [],
+   "args": []
+  },
+  {
+   "given": [
+    "--tag",
+    "b,A",
+    "x"
+   ],
+   "args": [
+    "x"
+   ],
+   "tags": [
+    "a",
+    "b"
+   ]
+  },
+  {
+   "given": [
+    "--tag=a",
+    "--tag",
+    "c,b",
+    "--tag=a"
+   ],
+   "args": [],
+   "tags": [
+    "a",
+    "b",
+    "c"
+   ]
+  },
+  {
+   "given": [
+    "--tag",
+    ""
+   ],
+   "args": [],
+   "tags": []
+  },
+  {
+   "given": [
+    "--tag="
+   ],
+   "args": [],
+   "tags": []
+  },
+  {
+   "given": [
+    "--tag",
+    "a",
+    "--tag",
+    ""
+   ],
+   "error": "--tag '' cannot be combined with other --tag options"
+  },
+  {
+   "given": [
+    "--tag=",
+    "--tag=a"
+   ],
+   "error": "--tag '' cannot be combined with other --tag options"
+  },
+  {
+   "given": [
+    "--tag"
+   ],
+   "error": "--tag needs a tag or comma list"
+  },
+  {
+   "given": [
+    "--tag",
+    "--verbose"
+   ],
+   "error": "--tag needs a tag or comma list"
+  },
+  {
+   "given": [
+    "--tag",
+    "-x"
+   ],
+   "args": [],
+   "tags": [
+    "-x"
+   ]
+  },
+  {
+   "given": [
+    "--tag=--x"
+   ],
+   "args": [],
+   "tags": [
+    "--x"
+   ]
+  },
+  {
+   "given": [
+    "--tag",
+    "a,,b"
+   ],
+   "error": "--tag wants a tag; an empty one would drop the filter"
+  },
+  {
+   "given": [
+    "--tag",
+    " "
+   ],
+   "error": "--tag wants a tag; an empty one would drop the filter"
+  },
+  {
+   "given": [
+    "--tag=a, b"
+   ],
+   "error": "invalid tag \" b\": use a-z, 0-9, - or _"
+  },
+  {
+   "given": [
+    "--tag",
+    "ä"
+   ],
+   "error": "invalid tag \"ä\": use a-z, 0-9, - or _"
+  },
+  {
+   "given": [
+    "--tag",
+    "no-tags"
+   ],
+   "error": "no-tags is a listing filter, not a writable tag"
+  },
+  {
+   "given": [
+    "--tag",
+    "a b"
+   ],
+   "error": "invalid tag \"a b\": use a-z, 0-9, - or _"
+  },
+  {
+   "given": [
+    "--",
+    "--tag",
+    "a"
+   ],
+   "args": [
+    "--",
+    "--tag",
+    "a"
+   ]
+  },
+  {
+   "given": [
+    "--tag",
+    "a",
+    "--",
+    "--tag",
+    "b"
+   ],
+   "args": [
+    "--",
+    "--tag",
+    "b"
+   ],
+   "tags": [
+    "a"
+   ]
+  }
+ ],
+ "descriptions": [
+  {
+   "given": [],
+   "args": []
+  },
+  {
+   "given": [
+    "--descr",
+    " fix it "
+   ],
+   "args": [],
+   "description": "fix it"
+  },
+  {
+   "given": [
+    "--descr=fix it",
+    "x"
+   ],
+   "args": [
+    "x"
+   ],
+   "description": "fix it"
+  },
+  {
+   "given": [
+    "--descr="
+   ],
+   "args": [],
+   "description": ""
+  },
+  {
+   "given": [
+    "--descr",
+    ""
+   ],
+   "args": [],
+   "description": ""
+  },
+  {
+   "given": [
+    "--descr"
+   ],
+   "error": "--descr needs a short purpose"
+  },
+  {
+   "given": [
+    "--descr",
+    "--fresh"
+   ],
+   "error": "--descr needs a short purpose"
+  },
+  {
+   "given": [
+    "--descr",
+    "-x"
+   ],
+   "args": [],
+   "description": "-x"
+  },
+  {
+   "given": [
+    "--descr=--x"
+   ],
+   "args": [],
+   "description": "--x"
+  },
+  {
+   "given": [
+    "--descr",
+    "a",
+    "--descr=b"
+   ],
+   "error": "give --descr only once"
+  },
+  {
+   "given": [
+    "--",
+    "--descr"
+   ],
+   "args": [
+    "--",
+    "--descr"
+   ]
+  },
+  {
+   "given": [
+    "--descr",
+    "a",
+    "--",
+    "--descr",
+    "b"
+   ],
+   "args": [
+    "--",
+    "--descr",
+    "b"
+   ],
+   "description": "a"
+  }
+ ],
+ "restarts": [
+  {
+   "given": [],
+   "args": []
+  },
+  {
+   "given": [
+    "--restart"
+   ],
+   "args": [],
+   "delay": 30000
+  },
+  {
+   "given": [
+    "--restart",
+    "10"
+   ],
+   "args": [
+    "10"
+   ],
+   "delay": 30000
+  },
+  {
+   "given": [
+    "--restart=10",
+    "x"
+   ],
+   "args": [
+    "x"
+   ],
+   "delay": 10000
+  },
+  {
+   "given": [
+    "--restart=2m"
+   ],
+   "args": [],
+   "delay": 120000
+  },
+  {
+   "given": [
+    "--restart=0"
+   ],
+   "error": "--restart expects positive seconds or minutes, e.g. --restart=10 or --restart=2m"
+  },
+  {
+   "given": [
+    "--restart="
+   ],
+   "error": "--restart expects positive seconds or minutes, e.g. --restart=10 or --restart=2m"
+  },
+  {
+   "given": [
+    "--restart=1.5"
+   ],
+   "error": "--restart expects positive seconds or minutes, e.g. --restart=10 or --restart=2m"
+  },
+  {
+   "given": [
+    "--restart=2h"
+   ],
+   "error": "--restart expects positive seconds or minutes, e.g. --restart=10 or --restart=2m"
+  },
+  {
+   "given": [
+    "--restart=01"
+   ],
+   "error": "--restart expects positive seconds or minutes, e.g. --restart=10 or --restart=2m"
+  },
+  {
+   "given": [
+    "--restart=-1"
+   ],
+   "error": "--restart expects positive seconds or minutes, e.g. --restart=10 or --restart=2m"
+  },
+  {
+   "given": [
+    "--restart=2147483"
+   ],
+   "args": [],
+   "delay": 2147483000
+  },
+  {
+   "given": [
+    "--restart=2147484"
+   ],
+   "error": "--restart timeout is too large"
+  },
+  {
+   "given": [
+    "--restart=35791m"
+   ],
+   "args": [],
+   "delay": 2147460000
+  },
+  {
+   "given": [
+    "--restart=35792m"
+   ],
+   "error": "--restart timeout is too large"
+  },
+  {
+   "given": [
+    "--restart=99999999999999999999999"
+   ],
+   "error": "--restart timeout is too large"
+  },
+  {
+   "given": [
+    "--restart",
+    "--restart=5"
+   ],
+   "error": "give --restart only once"
+  },
+  {
+   "given": [
+    "--",
+    "--restart"
+   ],
+   "args": [
+    "--",
+    "--restart"
+   ]
+  },
+  {
+   "given": [
+    "--restart=5",
+    "--",
+    "--restart=x"
+   ],
+   "args": [
+    "--",
+    "--restart=x"
+   ],
+   "delay": 5000
+  }
+ ],
+ "folders": [
+  {
+   "cwd": "/work/Plans",
+   "folder": "-work-Plans",
+   "found": 1
+  },
+  {
+   "cwd": "/work/a.b_c-d e",
+   "folder": "-work-a-b-c-d-e",
+   "found": 1
+  },
+  {
+   "cwd": "/work/é",
+   "folder": "-work--",
+   "found": 1
+  },
+  {
+   "cwd": "/work/😀x",
+   "folder": "-work---x",
+   "found": 1
+  },
+  {
+   "cwd": "/",
+   "folder": "-",
+   "found": 1
+  }
+ ],
+ "titles": [
+  {
+   "what": "none",
+   "text": "",
+   "title": ""
+  },
+  {
+   "what": "one",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"first\"}\n",
+   "title": "first"
+  },
+  {
+   "what": "the last wins",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"first\"}\n{}\n{\"type\":\"custom-title\",\"customTitle\":\"sécond 😀\"}\n",
+   "title": "sécond 😀"
+  },
+  {
+   "what": "after a long line",
+   "text": "<long>\n{\"type\":\"custom-title\",\"customTitle\":\"late\"}\n<long>\n",
+   "title": "late"
+  },
+  {
+   "what": "unfinished",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"whole\"}\n{\"type\":\"custom-title\",\"customTitle\":\"half\"}",
+   "title": "whole"
+  },
+  {
+   "what": "only an unfinished one",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"half\"}",
+   "title": ""
+  },
+  {
+   "what": "not a string",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"type\":\"custom-title\",\"customTitle\":7}\n{\"type\":\"custom-title\",\"customTitle\":null}\n",
+   "title": "kept"
+  },
+  {
+   "what": "another type",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"type\":\"custom-title-x\",\"customTitle\":\"no\"}\n",
+   "title": "kept"
+  },
+  {
+   "what": "broken",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"type\":\"custom-title\",\"customTitle\":\"no\"\n",
+   "title": "kept"
+  },
+  {
+   "what": "another case",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"Type\":\"custom-title\",\"CustomTitle\":\"no\"}\n",
+   "title": "kept"
+  },
+  {
+   "what": "named in text",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"type\":\"user\",\"text\":\"\\\"custom-title\\\"\",\"customTitle\":\"no\"}\n",
+   "title": "kept"
+  },
+  {
+   "what": "an array",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n[\"custom-title\"]\n",
+   "title": "kept"
+  },
+  {
+   "what": "CRLF",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"windows\"}\r\n",
+   "title": "windows"
+  },
+  {
+   "what": "empty",
+   "text": "{\"type\":\"custom-title\",\"customTitle\":\"kept\"}\n{\"type\":\"custom-title\",\"customTitle\":\"\"}\n",
+   "title": ""
+  }
+ ],
+ "written": {
+  "file": "35e6903c627d7354bae52f98f5f3ad77607f914245e0beab8cac7a7cc733f8ff.json",
+  "text": "{\"name\":\"#claude/é<&>@h\",\"base\":\"#claude/base@h\"}"
+ },
+ "bindings": [
+  {
+   "text": "{\"name\":\"n\",\"base\":\"b\"}",
+   "saved": {
+    "name": "n",
+    "base": "b"
+   }
+  },
+  {
+   "text": "{\"base\":\"b\",\"name\":\"n\"}\n",
+   "saved": {
+    "base": "b",
+    "name": "n"
+   }
+  },
+  {
+   "text": "",
+   "error": "invalid session binding <file>: <parser>; remove it to continue"
+  },
+  {
+   "text": "{",
+   "error": "invalid session binding <file>: <parser>; remove it to continue"
+  },
+  {
+   "text": "{\"name\":\"n\",\"base\":\"b\"} x",
+   "error": "invalid session binding <file>: <parser>; remove it to continue"
+  },
+  {
+   "text": "null",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "7",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "\"n\"",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "[]",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{\"name\":\"n\"}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{\"name\":\"\",\"base\":\"b\"}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{\"name\":\"n\",\"base\":\"\"}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{\"name\":1,\"base\":\"b\"}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{\"Name\":\"n\",\"base\":\"b\"}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  },
+  {
+   "text": "{\"name\":\"n\",\"base\":\"b\",\"more\":1}",
+   "error": "invalid session binding <file>: name and base are required; remove it to continue"
+  }
+ ],
+ "explicit": [
+  {
+   "name": "",
+   "saved": {
+    "name": "n",
+    "base": "b"
+   }
+  },
+  {
+   "name": "n",
+   "saved": {
+    "name": "n",
+    "base": "b"
+   }
+  },
+  {
+   "name": "b",
+   "saved": {
+    "name": "n",
+    "base": "b"
+   }
+  },
+  {
+   "name": "other",
+   "error": "resumed session has a different bus name; use its existing identity"
+  }
+ ],
+ "rooms": [
+  {
+   "what": "an empty directory",
+   "transcripts": [],
+   "starts": [
+    {
+     "what": "no arguments",
+     "args": [],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c",
+     "args": [
+      "-c"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh say hi",
+     "args": [
+      "--fresh",
+      "say hi"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "say hi",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume x",
+     "args": [
+      "--resume",
+      "x"
+     ],
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--session-id dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "args": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd"
+     ],
+     "claude": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD",
+     "args": [
+      "--session-id",
+      "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD"
+     ],
+     "claude": [
+      "--session-id",
+      "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id=dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "args": [
+      "--session-id=dddddddd-dddd-dddd-dddd-dddddddddddd"
+     ],
+     "claude": [
+      "--session-id=dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id x",
+     "args": [
+      "--session-id",
+      "x"
+     ],
+     "error": "invalid session ID"
+    },
+    {
+     "what": "--session-id",
+     "args": [
+      "--session-id"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--session-id",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id=",
+     "args": [
+      "--session-id="
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--session-id=",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id --verbose",
+     "args": [
+      "--session-id",
+      "--verbose"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--session-id",
+      "--verbose",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--permission-mode plan x",
+     "args": [
+      "--permission-mode",
+      "plan",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--permission-mode=plan x",
+     "args": [
+      "--permission-mode=plan",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--enable-auto-mode x",
+     "args": [
+      "--enable-auto-mode",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--permission-mode",
+     "args": [
+      "--permission-mode"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --permission-mode plan",
+     "args": [
+      "--",
+      "--permission-mode",
+      "plan"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh --take-over x",
+     "args": [
+      "--fresh",
+      "--take-over",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-- --fresh --take-over --tag a",
+     "args": [
+      "--",
+      "--fresh",
+      "--take-over",
+      "--tag",
+      "a"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--",
+      "--tag",
+      "a",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--tag a --descr b --restart=5 x",
+     "args": [
+      "--tag",
+      "a",
+      "--descr",
+      "b",
+      "--restart=5",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-n mine",
+     "args": [
+      "-n",
+      "mine"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "-n",
+      "mine",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--name=mine x",
+     "args": [
+      "--name=mine",
+      "x"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--name=mine",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--model opus --verbose",
+     "args": [
+      "--model",
+      "opus",
+      "--verbose"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--model",
+      "opus",
+      "--verbose",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fork-session",
+     "args": [
+      "--fork-session"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--from-pr",
+     "args": [
+      "--from-pr"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--from-pr=7",
+     "args": [
+      "--from-pr=7"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--cloud",
+     "args": [
+      "--cloud"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--remote-control",
+     "args": [
+      "--remote-control"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--background",
+     "args": [
+      "--background"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--bg",
+     "args": [
+      "--bg"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--dangerously-load-development-channels",
+     "args": [
+      "--dangerously-load-development-channels"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--dangerously-load-development-channels=x",
+     "args": [
+      "--dangerously-load-development-channels=x"
+     ],
+     "error": "use the approved agent-bus channel plugin; development channels are not supported"
+    },
+    {
+     "what": "--fresh -r",
+     "args": [
+      "--fresh",
+      "-r"
+     ],
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--fresh --resume",
+     "args": [
+      "--fresh",
+      "--resume"
+     ],
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--fresh -c",
+     "args": [
+      "--fresh",
+      "-c"
+     ],
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--fresh --continue",
+     "args": [
+      "--fresh",
+      "--continue"
+     ],
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--fresh --session-id",
+     "args": [
+      "--fresh",
+      "--session-id"
+     ],
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--fresh --resume=x",
+     "args": [
+      "--fresh",
+      "--resume=x"
+     ],
+     "error": "--fresh starts a new session; it cannot be combined with a resume selector"
+    },
+    {
+     "what": "--bg --resume",
+     "args": [
+      "--bg",
+      "--resume"
+     ],
+     "error": "this session mode cannot be bound by the launcher; start an interactive session"
+    },
+    {
+     "what": "--resume --session-id x",
+     "args": [
+      "--resume",
+      "--session-id",
+      "x"
+     ],
+     "error": "give a session ID or name to resume"
+    }
+   ]
+  },
+  {
+   "what": "nothing bound",
+   "transcripts": [
+    {
+     "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "at": 1000,
+     "title": "twin"
+    },
+    {
+     "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "at": 3000,
+     "title": "one"
+    },
+    {
+     "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "at": 2000,
+     "title": "twin"
+    }
+   ],
+   "starts": [
+    {
+     "what": "no arguments",
+     "args": [],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "x",
+     "args": [
+      "x"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c x",
+     "args": [
+      "-c",
+      "x"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--continue",
+     "args": [
+      "--continue"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--continue=x",
+     "args": [
+      "--continue=x"
+     ],
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--continue=x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/new",
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "name": "#claude/new",
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "claude": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-r one x",
+     "args": [
+      "-r",
+      "one",
+      "x"
+     ],
+     "claude": [
+      "-r",
+      "one",
+      "x",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume=one",
+     "args": [
+      "--resume=one"
+     ],
+     "claude": [
+      "--resume=one",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume twin",
+     "args": [
+      "--resume",
+      "twin"
+     ],
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--resume nobody",
+     "args": [
+      "--resume",
+      "nobody"
+     ],
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "--resume AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA",
+     "args": [
+      "--resume",
+      "AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA"
+     ],
+     "error": "session selector must match exactly one session in this directory"
+    },
+    {
+     "what": "-r",
+     "args": [
+      "-r"
+     ],
+     "error": "give a session ID or name to resume"
+    },
+    {
+     "what": "--resume --verbose",
+     "args": [
+      "--resume",
+      "--verbose"
+     ],
+     "error": "give a session ID or name to resume"
+    },
+    {
+     "what": "--resume=",
+     "args": [
+      "--resume="
+     ],
+     "error": "give a session ID or name to resume"
+    },
+    {
+     "what": "-c --resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "-c",
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "claude": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "args": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd"
+     ],
+     "claude": [
+      "--session-id",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--session-id aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "claude": [
+      "--session-id",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    }
+   ]
+  },
+  {
+   "what": "bound sessions",
+   "transcripts": [
+    {
+     "id": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "at": 1000,
+     "bound": {
+      "name": "#claude/a",
+      "base": "#claude/a"
+     }
+    },
+    {
+     "id": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "at": 4000,
+     "bound": {
+      "name": "#claude/b.2",
+      "base": "#claude/b"
+     }
+    },
+    {
+     "id": "cccccccc-cccc-cccc-cccc-cccccccccccc",
+     "at": 3000
+    },
+    {
+     "id": "dddddddd-dddd-dddd-dddd-dddddddddddd",
+     "at": 2000,
+     "bound": {
+      "name": "#claude/a",
+      "base": "#claude/a"
+     }
+    }
+   ],
+   "starts": [
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/a",
+     "claude": [
+      "--resume",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/b",
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/b.2",
+     "claude": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "no arguments",
+     "args": [],
+     "name": "#claude/new",
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "-c",
+     "args": [
+      "-c"
+     ],
+     "name": "#claude/a",
+     "claude": [
+      "--resume",
+      "dddddddd-dddd-dddd-dddd-dddddddddddd",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--fresh",
+     "args": [
+      "--fresh"
+     ],
+     "name": "#claude/a",
+     "claude": [
+      "--session-id",
+      "<new>",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+     "args": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+     ],
+     "name": "#claude/a",
+     "claude": [
+      "--resume",
+      "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      "--settings",
+      "<settings>",
+      "--permission-mode",
+      "auto"
+     ],
+     "home": ""
+    },
+    {
+     "what": "--resume bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+     "args": [
+      "--resume",
+      "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+     ],
+     "name": "#claude/a",
+     "error": "resumed session has a different bus name; use its existing identity"
+    }
+   ]
+  }
+ ],
+ "numbers": [
+  {
+   "config": "",
+   "number": 1
+  },
+  {
+   "config": "/h/.claude",
+   "number": 1
+  },
+  {
+   "config": "/h/.claude1",
+   "number": 1
+  },
+  {
+   "config": "/h/.claude2",
+   "number": 2
+  },
+  {
+   "config": "/h/.claude5//",
+   "number": 5
+  },
+  {
+   "config": "/h/.claude6",
+   "number": 1
+  },
+  {
+   "config": "/h/.claude22",
+   "number": 1
+  },
+  {
+   "config": "/h/x.claude2",
+   "number": 1
+  },
+  {
+   "config": "/h/.claude2/x",
+   "number": 1
+  },
+  {
+   "config": "/",
+   "number": 1
+  }
+ ],
+ "accounts": [
+  {
+   "what": "-2 beside the default home",
+   "args": [
+    "-2"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude2"
+  },
+  {
+   "what": "-5 beside the default home",
+   "args": [
+    "-5"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude5"
+  },
+  {
+   "what": "no flag beside the default home",
+   "args": [],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": ""
+  },
+  {
+   "what": "-3 beside /set",
+   "args": [
+    "-3"
+   ],
+   "config": "/set",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/set3"
+  },
+  {
+   "what": "-4 beside /set//",
+   "args": [
+    "-4"
+   ],
+   "config": "/set//",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/set4"
+  },
+  {
+   "what": "no flag beside /set",
+   "args": [],
+   "config": "/set",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/set"
+  },
+  {
+   "what": "no flag beside /.claude4",
+   "args": [],
+   "config": "/.claude4",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude4"
+  },
+  {
+   "what": "no flag beside /.claude4/",
+   "args": [],
+   "config": "/.claude4/",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude4/"
+  },
+  {
+   "what": "-2 beside /.claude4",
+   "args": [
+    "-2"
+   ],
+   "config": "/.claude4",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude42"
+  },
+  {
+   "what": "no flag beside /.claude7",
+   "args": [],
+   "config": "/.claude7",
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude7"
+  },
+  {
+   "what": "-2 -2 x beside the default home",
+   "args": [
+    "-2",
+    "-2",
+    "x"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "x",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude2"
+  },
+  {
+   "what": "-2 -3 beside the default home",
+   "args": [
+    "-2",
+    "-3"
+   ],
+   "error": "select one account at a time"
+  },
+  {
+   "what": "-1 beside the default home",
+   "args": [
+    "-1"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "-1",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": ""
+  },
+  {
+   "what": "-6 beside the default home",
+   "args": [
+    "-6"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "-6",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": ""
+  },
+  {
+   "what": "-- -2 beside the default home",
+   "args": [
+    "--",
+    "-2"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "--",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude2"
+  },
+  {
+   "what": "-n -2 beside the default home",
+   "args": [
+    "-n",
+    "-2"
+   ],
+   "claude": [
+    "--session-id",
+    "<new>",
+    "-n",
+    "--settings",
+    "<settings>",
+    "--permission-mode",
+    "auto"
+   ],
+   "home": "~/.claude2"
+  }
+ ]
+}
