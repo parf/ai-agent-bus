@@ -142,12 +142,15 @@ func (s *session) run(parent context.Context, in io.Reader) error {
 	attached, detach := context.WithCancel(ctx)
 	defer detach()
 	s.ignoreTakeover.Store(initial.TakeOver && !s.forked)
+	// Its own copy: fork changes s.file in the loop. A fork ignores no request to
+	// let go, so what its new file says makes no difference here.
+	file := s.file
 	go func() {
 		for {
 			select {
 			case <-s.evict:
 				// What this session's own launcher wrote is final, for a taker too.
-				if _, err := readSession(s.file, s.runtimeID); errors.Is(err, errLost) || !s.ignoreTakeover.Load() {
+				if _, err := readSession(file, s.runtimeID); errors.Is(err, errLost) || !s.ignoreTakeover.Load() {
 					detach()
 					return
 				}
