@@ -435,6 +435,9 @@ address it binds, not a name anybody has to make resolve.
 | a port it may not bind | a startup error; the face does not silently choose another port |
 
 **The web face listens on loopback**, so the page is for the person at the machine; agents on other hosts use the daemon's own TCP address instead.
+
+The web face asks an address on its own machine directly, without a web proxy.
+
 - Setup's `--tls` gives it the node's certificate; by hand, a certificate of your own.
 
 **The API's own root sends a browser here.** `http://127.0.0.1:6767/` is the daemon, which has no page: a person who typed it in wanted the dashboard, and gets `301` to it.

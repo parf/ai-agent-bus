@@ -57,7 +57,7 @@ The defaults suit one host.
 |---|---|---|
 | `AGENT_BUS_ADMIN_MCP_ADDR` | Where it listens, `host:port` | `127.0.0.1:6782` |
 | `AGENT_BUS_ADMIN_MCP_TLS_DIR` | A directory with `cert.pem`, `key.pem` and an optional `chain.pem`; with it, the server answers only over HTTPS | none |
-| `AGENT_BUS_ADDR` | The daemon: the shared socket, an `https://` listener, or `http://` on loopback | `/run/agent-bus/bus.sock`; on macOS `/usr/local/var/run/agent-bus/bus.sock` |
+| `AGENT_BUS_ADDR` | The daemon: the shared socket, an `https://` listener, or `http://` on loopback. An address on this machine is asked directly, without a web proxy | `/run/agent-bus/bus.sock`; on macOS `/usr/local/var/run/agent-bus/bus.sock` |
 
 ## Troubleshooting
 
