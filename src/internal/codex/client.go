@@ -54,6 +54,7 @@ type Client struct {
 }
 
 type question struct {
+	method string
 	heard  func(json.RawMessage) // runs before anything that the server says later
 	answer chan error
 }
@@ -130,7 +131,7 @@ func (c *Client) read() {
 			switch {
 			case q == nil: // nobody waits any longer
 			case m.Error != nil:
-				q.answer <- &Refused{Says: m.Error.Message, Code: m.Error.Code, data: string(m.Error.Data)}
+				q.answer <- &Refused{Asked: q.method, Says: m.Error.Message, Code: m.Error.Code, data: string(m.Error.Data)}
 			default:
 				q.heard(m.Result)
 				q.answer <- nil
@@ -177,7 +178,7 @@ func (c *Client) ask(ctx context.Context, wait time.Duration, method string, par
 	if heard == nil {
 		heard = func(json.RawMessage) {}
 	}
-	q := &question{heard: heard, answer: make(chan error, 1)}
+	q := &question{method: method, heard: heard, answer: make(chan error, 1)}
 	c.mu.Lock()
 	c.last++
 	id := c.last
@@ -198,16 +199,17 @@ func (c *Client) ask(ctx context.Context, wait time.Duration, method string, par
 	defer late.Stop()
 	select {
 	case err := <-q.answer:
-		var no *Refused
-		if errors.As(err, &no) {
-			no.Asked = method
-		}
 		return err
 	case <-late.C:
 	case <-ctx.Done():
 	case <-c.done:
 	}
-	return fmt.Errorf("%w to %s", errNoAnswer, method)
+	select {
+	case err := <-q.answer: // the server has answered and ended
+		return err
+	default:
+		return fmt.Errorf("%w to %s", errNoAnswer, method)
+	}
 }
 
 // get is ask for a caller that wants the answer itself.

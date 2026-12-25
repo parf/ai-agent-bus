@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net"
@@ -109,6 +110,32 @@ func TestQuestionsAreLeftToThePerson(t *testing.T) {
 		if len(answers) != 0 {
 			t.Fatalf("a question of the server's led to %q", <-answers)
 		} else if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// late looks for an answer only when the connection has ended.
+type late struct {
+	context.Context
+	end <-chan struct{}
+}
+
+func (l late) Done() <-chan struct{} { <-l.end; return nil }
+
+func TestTheLastAnswerCounts(t *testing.T) {
+	socket := answering(t, func(ws *websocket.Conn, id int, method string) {
+		ws.Write(yes(id))
+		if method == "x" {
+			ws.Close()
+		}
+	})
+	for range 20 { // it is a matter of chance
+		c, err := Dial(t.Context(), socket, func(string, json.RawMessage) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.ask(late{t.Context(), c.Done()}, askWait, "x", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
