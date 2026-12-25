@@ -88,7 +88,8 @@ func (f *Foreground) RunPlain(p Plain, why error) int {
 }
 
 // Enter makes dir, as the person gave it, the working directory, and gives its real
-// path. It counts from where the launcher really is: PWD may name a link to there.
+// path. It counts from where the launcher really is: PWD may name a link to there. As
+// in the TypeScript launcher, ".." takes back the name before it, also a link's.
 func Enter(dir string) (string, error) {
 	real, err := os.Getwd()
 	if err == nil {
@@ -98,7 +99,7 @@ func Enter(dir string) (string, error) {
 		dir = filepath.Join(real, dir)
 	}
 	if err == nil {
-		real, err = filepath.EvalSymlinks(dir)
+		real, err = filepath.EvalSymlinks(filepath.Clean(dir))
 	}
 	if err == nil {
 		err = os.Chdir(real)

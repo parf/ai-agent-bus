@@ -145,6 +145,10 @@ func TestTheFolderOption(t *testing.T) {
 	if now, _ := os.Getwd(); now != c.Cwd || os.Getenv("PWD") != now {
 		t.Error("it works in", now)
 	}
+	// The name goes, and not what the link leads to.
+	if err := c.In(link + "/.."); err != nil || c.Cwd != filepath.Dir(link) {
+		t.Errorf("above a link: %s, %v", c.Cwd, err)
+	}
 	if err := c.In(link); err != nil || c.Cwd != filepath.Join(root, "real/in") {
 		t.Error("a link:", c.Cwd, err)
 	}
