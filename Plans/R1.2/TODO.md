@@ -29,7 +29,7 @@ Build [Declared record state](records.md#down-and-retired) first, then [Nobody i
 | ☐ Contact routing | MVP profiles, contact visibility and identity linkage decisions | Reach the configured contact using its selected route; deny a caller outside its visibility. Bypass visibility and the negative check fails |
 | ✅ [Declared record state](records.md#down-and-retired) | Nothing; the authority, the states, their codes, the verb and the store rename are settled | A record declared down refuses a send with `409` and retired with `410`, each in its own words, and neither answers `404` or `500`. A retired name is held against a stranger registering it, and its owner or maintainers bring it back. Collapse the two answers into one code, let a retired name answer *no such name*, or let a stranger take it: each fails its own check. A backlog present when the state was declared is still there afterwards |
 | ✅ [Nobody is reading](records.md#coming-back-in-a-moment-is-not-one-of-them) | U1–U3 settled ([decisions](DECISIONS.md#recorded-decisions)); the [all-reader count](../../docs/05-discovery.md#readers) is already available in the core | A send with zero readers is accepted and queued, reports zero, and says “no read is waiting on `<name>` now”. A waiting filtered read counts too; mounted names report no count. A call ends its wait early only after more than 30 seconds continuously at zero, and its message stays queued. A reader attaching during the interval resets it, and a live call still gets its answer. Mutants refuse the send, count only unfiltered reads, and let a live call give up early. |
-| ☐ [Agent runtimes](services.md#agent-runtimes) | Ordinary catalogue agents, and a name and token for each runtime | **Both directions, and each falsified alone.** Hermes or OpenClaw, configured against the MCP face, calls a bus service it is allowed and is refused one it is not — widen nothing and the refusal must stay. A bus service sends to `#hermes@srv1` and the agent's answer comes back to the sender. Point the runtime at a second name with fewer grants and the first exercise fails, which is what says the runtime is a principal rather than a door |
+| ☐ [Agent runtimes](services.md#agent-runtimes) | Ordinary catalogue agents, and a name and token for each runtime | **Hermes: accepted by [HRM](#hermes) alone, not here. OpenClaw: both directions, and each falsified alone.** OpenClaw, configured against the MCP face, calls a bus service it is allowed and is refused one it is not — widen nothing and the refusal must stay. A bus service sends to `#openclaw@srv1` and the agent's answer comes back to the sender. Point the runtime at a second name with fewer grants and the first exercise fails, which is what says the runtime is a principal rather than a door |
 | ☐ Visitor IP on web-face edits — the face forwards the visitor's address and the audit log records it (Q128) | a trusted way for the face to state it, since the daemon sees only its socket | |
 | ☐ [Additional storage backends](storage.md#backends) | SQLite persistence contract and exclusive database access implemented in 0.7 | [K.1.2](#storage-acceptance) |
 | ☐ [Peer registry](registry.md#registry-sync) | Record authenticity and clock decisions ([Q5](../R1.3/QUESTIONS.md#Q5), moved to R1.3 on 2026-11-06; [Q367](../R1.3/QUESTIONS.md#Q367) asks whether the registry follows) | Peer-registry acceptance must exercise distinct nodes. |
@@ -42,15 +42,15 @@ The no-daemon-change criterion applies to catalogue entries; whether the whole s
 - ☐ MAC.3 [macOS sandbox](macos-sandbox.md#mac3-sandbox), moved from R1.1 on 2026-12-05.
   - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
 
-## Hermes bridge
+## Hermes
 
-- ☐ HRM [Hermes on the bus](hermes-bridge.md#hermes-on-the-bus), owner, 2026-12-25: the Hermes part of the [agent runtimes](services.md#agent-runtimes) row above.
-  - Depends: [Q483, Q484, Q485](QUESTIONS.md#hermes-on-the-bus); a Hermes of its own in a sandbox.
+- ☐ HRM [Hermes on the bus](hermes.md#hermes-on-the-bus), owner, 2026-12-25: the Hermes part of the [agent runtimes](services.md#agent-runtimes) row above, and the only acceptance for it.
+  - Depends: [Q483, Q485](QUESTIONS.md#hermes-on-the-bus); a Hermes of its own in a sandbox; an [MCP face it can start](hermes.md#the-mcp-face-it-needs), which after GO.1 means a standalone command in the Go client.
   - Acceptance, Hermes to bus: a real Hermes, set up by configuration alone, calls one allowed agent and gets its answer; a second agent that does not admit it refuses. Give Hermes the grant and the refusal check fails.
   - Acceptance, bus to Hermes, against a loopback fake of its API: a task returns its answer to the sender; a failed run, the time limit and a stop are each reported as such; a caller outside the ACL is refused before any request; the API key is in no answer and no log. After a connection lost in mid-run, exactly one run exists and the sender gets its result or "unknown".
-  - Acceptance, approvals: a waiting run says so; the owner's answer reaches that run only; anybody else's is refused; without an answer the run is stopped.
-  - Acceptance, loops: Hermes to bus to Hermes ends with a refusal that says why.
-  - Mutants: send a run again after a lost connection, let a second caller approve, drop the loop check: each fails its own check.
+  - Acceptance, approvals: a waiting run says so; an answer through `#hermes-approve/<name>` reaches that run only; a caller that may send tasks but is not in that name's ACL is refused by the daemon; without an answer the run is stopped.
+  - Acceptance, loops: a task sent under Hermes' own bus name to `#hermes/<name>` is refused by the daemon.
+  - Mutants: send a run again after a lost connection, put the task sender into the approver's ACL, put Hermes' own name into the ACL of `#hermes/<name>`: each fails its own check.
   - Live: one task each way with the real Hermes; its model costs money, so the owner approves each paid run.
 
 ## Read-only service secrets

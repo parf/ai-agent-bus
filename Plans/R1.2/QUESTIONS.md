@@ -329,19 +329,14 @@ The T-49 setup gives mdhouse its own stack on the user-account runner ([№Q353]
 
 ## Hermes on the bus
 
-[Plan](hermes-bridge.md#hermes-on-the-bus). Recommendations are marked 🌟.
+[Plan](hermes.md#hermes-on-the-bus). Recommendations are marked 🌟.
 
 <a id="Q483"></a>
 
 - ❓ Q483 Which model and account does Hermes use, and how much may it spend?
   - Why: every task to Hermes is a paid model run, and people in its chats can start one too
-  - Options: a key of its own with a monthly limit 🌟 · a model through a bus agent, so the spend is counted here · a local model
-
-<a id="Q484"></a>
-
-- ❓ Q484 How is a task recognized that came from Hermes and is on its way back to it?
-  - Why: with both directions on, two AIs can call each other without end, and the [runtimes plan](services.md#agent-runtimes) leaves loops to the caller
-  - Options: `#hermes/<profile>` refuses Hermes' own bus name and has a limit of runs at a time; it catches the direct loop, not one through a third agent 🌟 for the first version · a hop count kept by the bus for every message; it catches all of them and is a daemon change
+  - What the plan for runtimes says: [point their models at ours](services.md#agent-runtimes), so the spend is counted on the bus. Not possible as things are: Hermes takes its model from an HTTP API (to be checked in step 1), and `#ai` answers bus messages and only calls such APIs itself. The limit set at the provider also holds when something of ours fails
+  - Options: a key of its own with a monthly limit 🌟 · a model through the bus, counted here, once an HTTP door in front of `#ai` exists · a local model
 
 <a id="Q485"></a>
 

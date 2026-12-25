@@ -356,7 +356,7 @@ rather than tools on it** — the only entries here that talk in both directions
 
 | | From | |
 |---|---|---|
-| **hermes** | owner | one instance per running agent |
+| **hermes** | owner | one instance per conversation of a running agent; [plan](hermes.md#hermes-on-the-bus) |
 | **openclaw** | owner | the same shape |
 
 **Two directions, and each one ships something different.**
