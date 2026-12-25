@@ -36,6 +36,7 @@ The mirror of outside sign-in, approved by the owner on 2026-12-25.
 | A rule decides who gets into the bus | The program's [access list](../../docs/02-access.md#acl) decides who gets into the program |
 
 - **No new rights system:** the program is a [service](../../docs/03-records-service.md#what-a-service-is) record, and the same people and groups are allowed or refused.
+- **Only chosen groups are told:** a program learns the person's name and mail, and of their groups only those an administrator marked for that program. Owner, 2026-12-25.
 - **Both directions together:** a person signs in through Google or GitHub, and the programs know only the bus.
 
 How a person proves who they are:
@@ -60,5 +61,4 @@ How a person proves who they are:
 ## Not yet decided
 
 - Whether outside groups become bus groups.
-- Which of a person's groups the bus tells a program about.
 - Which release takes the layer.
