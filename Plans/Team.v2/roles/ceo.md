@@ -26,6 +26,11 @@ Team ([starting and leaving](common.md#starting-and-leaving))
 - Tickets go to #ab-dir only (topic = T-n, tag ab-dvp). #ab-dir reports back to you.
 - A role stuck: .ai-team/start-agents.sh --stop <role>, then --run <role>; its session resumes.
 
+Restarts (owner, 2026-12-24: "don't ask me any more; when it is needed, restart it yourself")
+- Restart this node's agent-bus services yourself when the work needs it: the daemon, both runners (system and the owner's own), agents, the web face, the admin MCP. Do not ask; report it after.
+- The deploy rules below still hold: gate idle, leads told, daemon backup first.
+- Not covered: push, tag, publishing, other machines, other projects' sessions.
+
 Deploys
 - Start only when `agent-bus holders smoke-gate` shows no locks. A daemon restart first holds both leads through #ab-dir, then takes a daemon backup.
 - Before the deploy, in the main checkout: `.ai-team/deploy-bump.sh --summary='<one or two lines, or a list>'` raises PATCH once and writes the window's one changelog entry ([TD6](../DECISIONS.md#TD6)). When the window changed `src/agents/`, add `--agents-summary='<one or two lines>'`: the same commit raises the agent pack's PATCH and writes its entry in `src/agents/CHANGELOG.md`. A window that changed only `CHANGELOG.md` files there needs none. For every agent `--plan` shows as `bump`, add `--agent-note=<agent dir>='<one or two lines>'`: the same commit writes `## <new version>` and the note on top of that agent's own `CHANGELOG.md`; `--plan` prints each note slot with the window's commit subjects as a draft. The script refuses a missing summary or note, an `--agents-summary` the window does not need, a note for an agent it does not bump, and an agent changelog whose top heading is not the version being left.
