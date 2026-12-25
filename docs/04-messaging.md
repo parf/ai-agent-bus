@@ -215,12 +215,15 @@ once; the first message wakes one of them.
 - Filtered waits get priority and eligible calls use the bounded [reply hold](#one-reader-per-inbox). These do not guarantee an answer: another matching filtered reader can take it, and expiry, overflow or a crash can lose it.
 - Use a separate caller identity when independent consumers must not compete for replies.
 
-**`consume` is at-most-once**, except across a crash ([durability](#durability)): the message is handed over and gone. A reader
+**`consume` is at-most-once**, except across a crash ([durability](#durability)) and for a reader that [confirms](#confirmed-hand-over): the message is handed over and gone. A reader
 that dies between taking a message and acting on it loses that message, and
 that is the accepted cost — it keeps `ack` an optional business receipt rather
 than a dequeue contract, and keeps the daemon from tracking in-flight state
 for every reader.
 
+### Confirmed hand-over
+
+An unfiltered reader that does not share its inbox may pass `confirm` on `GET /consume`: the bus then keeps the one message it last handed that reader until a later read names its `message_id` in `confirm` (or `confirm=<id>&take=none` names it and takes nothing), and hands it out again, with the `Agent-Bus-Again: 1` header, to a read that does not; the light client reads this way and drops a repeat its session already has.
 
 ## An asks-only read
 
@@ -411,7 +414,7 @@ checks, depth and provenance.
 - The store records whether the last stop was clean.
 - A start after an unclean stop reports the potential gap since the last flush: traffic after it may be lost.
 - That includes a consumption: a message consumed after the last flush may be handed over again after an unclean stop, with the same `message_id`, so a receiver can recognise the repeat.
-- This is the one exception to [at-most-once](#one-reader-per-inbox) consume, and only a crash opens it: a graceful stop saves everything.
+- Beside a [confirmed hand-over](#confirmed-hand-over), this is the one exception to [at-most-once](#one-reader-per-inbox) consume, and only a crash opens it: a graceful stop saves everything.
 - A consumer being offline is different, because its queue remains in the running daemon.
 - Uptime and browser sessions describe the current process lifetime, not recovered state.
 
