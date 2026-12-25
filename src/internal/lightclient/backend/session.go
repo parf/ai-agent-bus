@@ -2,6 +2,8 @@ package backend
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,7 +285,25 @@ func (s *Session) tearDown(c *net.UnixConn) {
 	c.Close()
 	<-s.read
 	s.work.Wait()
-	func() {
+	var why refusal
+	replaced := errors.As(context.Cause(s.ctx), &why) && why.Code == link.CodeReplaced
+	select {
+	case <-s.confirmed: // as the session ended
+		if h := s.b.waiting(s.holder()); h != nil {
+			s.has(h)
+		}
+	default:
+	}
+	s.b.mu.Lock()
+	if h := s.b.held[s.holder()]; h != nil {
+		if h.cut = time.Now(); replaced && !s.followed.Load() { // it does not come back for it
+			s.client.Confirm(s.b.lose(s.holder()))
+		} else if s.attach.ControlAddr != "" {
+			go s.b.watch(s.holder(), h, s.attach)
+		}
+	}
+	s.b.mu.Unlock()
+	func() { // it tells the bus what was confirmed last
 		defer func() {
 			if r := recover(); r != nil {
 				s.logf("%s", fault(r))
@@ -291,21 +311,7 @@ func (s *Session) tearDown(c *net.UnixConn) {
 		}()
 		s.client.Close()
 	}()
-	var why refusal
-	replaced := errors.As(context.Cause(s.ctx), &why) && why.Code == link.CodeReplaced
-	select {
-	case <-s.confirmed: // as the session ended
-		s.b.release(s.holder())
-	default:
-	}
 	s.b.mu.Lock()
-	if h := s.b.held[s.holder()]; h != nil {
-		if h.cut = time.Now(); replaced && !s.followed.Load() { // it does not come back for it
-			s.b.lose(s.holder())
-		} else if s.attach.ControlAddr != "" {
-			go s.b.watch(s.holder(), h, s.attach)
-		}
-	}
 	delete(s.b.sessions, s.id)
 	s.b.mu.Unlock()
 	close(s.ended)
@@ -451,6 +457,14 @@ func (s *Session) restored() error {
 
 func mark(text string) []byte { return []byte(fmt.Sprintf("%-*s", markSize, text)) }
 
+// markOf is what a delivered message leaves in its session's state. It is the
+// message's own, so a later backend that is handed it again by the bus knows it
+// (docs/04-messaging.md#confirmed-hand-over).
+func markOf(id identity, message string) string {
+	sum := sha256.Sum256([]byte(id.bus + "\x00" + id.name + "\x00" + message))
+	return string(mark(hex.EncodeToString(sum[:])[:markSize]))
+}
+
 // message hands one JSON-RPC message to the face. Requests run beside each
 // other; everything else, and the handshake, keeps its order.
 func (s *Session) message(m []byte) error {
@@ -549,7 +563,7 @@ func (s *Session) inbox() {
 		// Taken for this session by an earlier attachment and never confirmed.
 		// Its mark in the restored state means the runtime was written it.
 		if v, _ := s.State(deliveredKey); string(v) == h.mark {
-			s.b.release(s.holder())
+			s.has(h)
 		} else if !s.deliver(h) {
 			return
 		}
@@ -558,16 +572,24 @@ func (s *Session) inbox() {
 	var heldSince time.Time
 	for s.b.mayRead(s) {
 		ours, began := time.AfterFunc(s.b.opts.readSure, s.NameFree), time.Now()
-		envelope, err := s.client.Take(s.taking)
+		envelope, again, err := s.client.Take(s.taking)
 		ours.Stop()
 		if !errors.Is(err, ErrHeld) || time.Since(began) >= s.b.opts.readSure {
 			heldSince = time.Time{}
 		}
-		h := s.b.hold(s, envelope)
+		h := s.b.hold(s, envelope, again)
 		if err == nil {
 			s.NameFree()
 		}
 		if h != nil {
+			// Handed out again by the bus, after an earlier backend took it and
+			// ended without a word: its mark says whether the runtime has it.
+			if v, ok := s.State(deliveredKey); again && string(v) == h.mark {
+				s.has(h)
+				continue
+			} else if again && ok && len(v) > 0 && strings.TrimSpace(string(v)) != "" {
+				h.again = false // this connector was there all along, and was never written it
+			}
 			if !s.deliver(h) {
 				return
 			}
@@ -608,7 +630,7 @@ func (s *Session) inbox() {
 func (s *Session) deliver(h *held) bool {
 	message, changes, ok := s.render(h.envelope, h.again)
 	if !ok { // it would fail the same way for every attachment to come
-		s.b.release(s.holder())
+		s.has(h)
 		return true
 	}
 	s.b.mu.Lock()
@@ -627,11 +649,22 @@ func (s *Session) deliver(h *held) bool {
 	}
 	select {
 	case <-s.confirmed:
-		s.b.release(s.holder())
+		s.has(h)
 		return true
 	case <-s.ctx.Done(): // tearDown looks for a confirm once more
 		return false
 	}
+}
+
+// has ends a message in hand: the session has it, or nobody is to be shown it.
+//
+// Who holds the inbox and who confirms: the one Session of an identity reads its
+// inbox (inbox, Take) and alone confirms to the bus, from its connector's confirm
+// (s.confirmed) or a decision of this backend; any other process of that session
+// takes neither its messages nor a confirm.
+func (s *Session) has(h *held) {
+	s.client.Confirm(h.id)
+	s.b.release(s.holder())
 }
 
 // render keeps a message its face fails on from ending session after session.
@@ -834,15 +867,19 @@ func (b *Backend) mayRead(s *Session) bool {
 }
 
 // hold ends a read, and keeps the message it brought, if any, from then on.
-func (b *Backend) hold(s *Session, envelope []byte) *held {
+// again is a message the bus handed out before, to whichever backend.
+func (b *Backend) hold(s *Session, envelope []byte, again bool) *held {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.reading = false
 	if envelope == nil {
 		return nil
 	}
-	b.marks++
-	h := &held{envelope: envelope, by: s.attach, mark: string(mark(fmt.Sprintf("%s/%d", b.id, b.marks)))}
+	var e struct {
+		ID string `json:"message_id"`
+	}
+	_ = json.Unmarshal(envelope, &e)
+	h := &held{envelope: envelope, id: e.ID, by: s.attach, mark: markOf(s.id, e.ID), again: again}
 	b.held[s.holder()] = h
 	return h
 }

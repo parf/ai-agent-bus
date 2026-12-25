@@ -215,11 +215,14 @@ type seat struct {
 	closed chan struct{}
 
 	mu      sync.Mutex
-	written func() error  // before an answer is written to the runtime
-	news    chan struct{} // closed at every change
-	id      int
-	pushed  []pushedLine
-	answers map[int]string
+	written func() error // before an answer is written to the runtime
+	// delivered runs after a delivery is written, before its confirm; with
+	// false no confirm is sent
+	delivered func() bool
+	news      chan struct{} // closed at every change
+	id        int
+	pushed    []pushedLine
+	answers   map[int]string
 }
 
 type pushedLine struct {
@@ -315,6 +318,12 @@ func (c *seat) listen(conn *link.Conn, closed chan struct{}) {
 			}
 			if err := c.block.Apply(changes...); err != nil {
 				c.t.Errorf("a delivery's changes: %v", err)
+			}
+			c.mu.Lock()
+			delivered := c.delivered
+			c.mu.Unlock()
+			if delivered != nil && !delivered() {
+				continue
 			}
 			_ = conn.Confirm(d.Seq)
 		case link.TypeMessage:
@@ -756,7 +765,7 @@ func TestASuspendedNameAsksSeldomAndReadsAgainWhenItMay(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { asked(1); time.Sleep(100 * time.Millisecond); cancel() }()
-	if m, err := c.Take(ctx); m != nil || !errors.Is(err, context.Canceled) {
+	if m, _, err := c.Take(ctx); m != nil || !errors.Is(err, context.Canceled) {
 		t.Errorf("took %s, %v", m, err)
 	}
 	if n := d.requests("/consume", "#face@h"); n != 1 || len(*said) != 1 || !strings.Contains((*said)[0], "suspended") {
@@ -769,7 +778,7 @@ func TestASuspendedNameAsksSeldomAndReadsAgainWhenItMay(t *testing.T) {
 		_, err := d.bus.SetUserState("admin@h", "alice@h", protocol.StatusActive)
 		active <- err
 	}()
-	m, err := c.Take(t.Context())
+	m, _, err := c.Take(t.Context())
 	if err := <-active; err != nil {
 		t.Fatal(err)
 	}
@@ -799,7 +808,7 @@ func TestTheBackendIsToldWhichRefusalItWas(t *testing.T) {
 		who, whoErr = c.Who(t.Context())
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		defer cancel()
-		_, takeErr = c.Take(ctx)
+		_, _, takeErr = c.Take(ctx)
 		return
 	}
 	if who, err, take := try(a, 200*time.Millisecond); who != "#face@h" || err != nil || !errors.Is(take, context.DeadlineExceeded) {
@@ -824,5 +833,50 @@ func TestTheBackendIsToldWhichRefusalItWas(t *testing.T) {
 	}
 	if _, err, take := try(a, 30*time.Second); err != nil || !errors.Is(take, backend.ErrHeld) || errors.Is(take, backend.ErrCredential) {
 		t.Errorf("a second reader: %v, %v", err, take)
+	}
+}
+
+// A backend that dies after its session was written a message, before the bus
+// hears the confirm, leaves that message to the bus; the connector's state tells
+// the next backend that the session has it.
+func TestAMessageWrittenBeforeItsBackendDiedIsNotShownAgain(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	c := newSeat(t, d, "1ms").attach().ready()
+	pid := c.pid()
+	var once sync.Once
+	c.mu.Lock()
+	c.delivered = func() (confirm bool) {
+		confirm = true
+		once.Do(func() { _ = syscall.Kill(pid, syscall.SIGKILL); confirm = false })
+		return confirm
+	}
+	c.mu.Unlock()
+	first := d.send(t, protocol.Envelope{Body: "first"})
+	c.sees(first)
+	c.gone()
+	c.attach().ready()
+	second := d.send(t, protocol.Envelope{Body: "second"})
+	c.sees(first, second)
+}
+
+// A session that ends at once after its confirm has the bus hear it: the next
+// reader of the name is not handed that message again.
+func TestASessionThatEndsAfterItsConfirmLeavesTheBusNothingToHandOutAgain(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	c := newSeat(t, d, "1ms").attach().ready()
+	c.mu.Lock()
+	c.delivered = func() bool {
+		go func() { time.Sleep(time.Millisecond); _ = c.c.Close() }()
+		return true
+	}
+	c.mu.Unlock()
+	c.sees(d.send(t, protocol.Envelope{Body: "only"}))
+	c.gone()
+	c.logged("#face@h: detached")
+	next := d.client(t, "#face@h")
+	if m, err := next.Consume(t.Context(), busclient.Read{Wait: 300 * time.Millisecond, Confirms: true}); m != nil || err != nil {
+		t.Errorf("the next reader is handed %+v, %v", m, err)
 	}
 }

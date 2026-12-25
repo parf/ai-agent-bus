@@ -212,7 +212,7 @@ func (c *fakeClient) Who(ctx context.Context) (string, error) {
 	b, err := c.get(ctx, "/who")
 	return string(b), err
 }
-func (c *fakeClient) Take(ctx context.Context) ([]byte, error) {
+func (c *fakeClient) Take(ctx context.Context) ([]byte, bool, error) {
 	b, err := c.get(ctx, "/take")
 	if err != nil {
 		if ctx.Err() != nil { // like the real one, it is back only when the bus has ended the read
@@ -220,10 +220,11 @@ func (c *fakeClient) Take(ctx context.Context) ([]byte, error) {
 			defer cancel()
 			_, _ = c.get(ended, "/ended")
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return b, nil
+	return b, false, nil
 }
+func (c *fakeClient) Confirm(string) {}
 func (c *fakeClient) Close() {
 	if c.fault == "panic in close" {
 		panic("close with " + c.token.Reveal())

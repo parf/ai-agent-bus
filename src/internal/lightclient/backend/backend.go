@@ -5,7 +5,6 @@ package backend
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,10 +30,17 @@ type Client interface {
 	// not answer.
 	Who(ctx context.Context) (string, error)
 	// Take waits for the next inbox message and returns its envelope, or nil
-	// when none came. Once the bus has handed one over it is returned, even
-	// if ctx ended meanwhile. ErrCredential and ErrHeld have their own
-	// meaning; any other error is tried again.
-	Take(ctx context.Context) ([]byte, error)
+	// when none came, and whether the bus handed it out before. Once the bus
+	// has handed one over it is returned, even if ctx ended meanwhile.
+	// ErrCredential and ErrHeld have their own meaning; any other error is
+	// tried again.
+	Take(ctx context.Context) (envelope []byte, again bool, err error)
+	// Confirm says that the session has the message with this id, or that it
+	// is given up: the bus keeps the last message it handed over until then,
+	// and hands it out again to the next read
+	// (docs/04-messaging.md#confirmed-hand-over). The next Take tells the bus,
+	// or Close does.
+	Confirm(id string)
 	Close()
 }
 
@@ -98,6 +104,7 @@ type holder struct {
 // held is a message taken from an inbox whose delivery nobody has confirmed.
 type held struct {
 	envelope []byte
+	id       string      // its message_id
 	by       link.Attach // the connector that it was last taken or kept for
 	sent     bool        // to that connector, as far as this backend knows
 	again    bool        // to an earlier one, so it may have been shown
@@ -107,7 +114,6 @@ type held struct {
 
 type Backend struct {
 	opts Options
-	id   string // tells this backend's delivery marks from any other's
 	peer func(*net.UnixConn) (int, error)
 
 	logMu sync.Mutex
@@ -120,7 +126,6 @@ type Backend struct {
 	quiet    time.Time // since when there is no connection
 	sessions map[identity]*Session
 	held     map[holder]*held
-	marks    uint64
 	wake     chan struct{} // conns or held changed
 	done     sync.WaitGroup
 }
@@ -159,7 +164,7 @@ func New(o Options) *Backend {
 	if o.Log == nil {
 		o.Log = io.Discard
 	}
-	return &Backend{opts: o, id: rand.Text(), peer: link.PeerUID, quiet: time.Now(),
+	return &Backend{opts: o, peer: link.PeerUID, quiet: time.Now(),
 		sessions: map[identity]*Session{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
 }
 
@@ -304,15 +309,19 @@ func (b *Backend) attached(to holder) bool {
 	return s != nil && s.holder() == to
 }
 
-// lose says which one it is, and nothing of what it says. The caller holds b.mu.
-func (b *Backend) lose(to holder) {
+// lose says which one it is, and nothing of what it says, and returns its id. The
+// bus still keeps it then, and hands it to the next read of that name, unless a
+// caller confirms the id: where nobody may be shown it again. The caller holds b.mu.
+func (b *Backend) lose(to holder) (id string) {
 	var e struct {
 		ID   string `json:"message_id"`
 		From string `json:"from"`
 	}
-	_ = json.Unmarshal(b.held[to].envelope, &e)
+	h := b.held[to]
+	_ = json.Unmarshal(h.envelope, &e)
 	delete(b.held, to)
 	b.logf("a message for %s was taken and never confirmed; it is lost: %.100q from %.200q", to.name, e.ID, e.From)
+	return h.id
 }
 
 // wait returns when the backend is idle, or true once a planned stop was asked
