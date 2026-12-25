@@ -219,10 +219,13 @@ type seat struct {
 	// delivered runs after a delivery is written, before its confirm; with
 	// false no confirm is sent
 	delivered func() bool
-	news      chan struct{} // closed at every change
-	id        int
-	pushed    []pushedLine
-	answers   map[int]string
+	// receives runs when a delivery comes, before it is written; with false the
+	// connection ends there
+	receives func() bool
+	news     chan struct{} // closed at every change
+	id       int
+	pushed   []pushedLine
+	answers  map[int]string
 }
 
 type pushedLine struct {
@@ -312,6 +315,13 @@ func (c *seat) listen(conn *link.Conn, closed chan struct{}) {
 				var change link.Change
 				change, err = conn.Change(p)
 				changes = append(changes, change)
+			}
+			c.mu.Lock()
+			receives := c.receives
+			c.mu.Unlock()
+			if err == nil && receives != nil && !receives() {
+				_ = c.c.Close()
+				return
 			}
 			if err != nil || c.show(conn, p) != nil {
 				return
@@ -879,4 +889,30 @@ func TestASessionThatEndsAfterItsConfirmLeavesTheBusNothingToHandOutAgain(t *tes
 	if m, err := next.Consume(t.Context(), busclient.Read{Wait: 300 * time.Millisecond, Confirms: true}); m != nil || err != nil {
 		t.Errorf("the next reader is handed %+v, %v", m, err)
 	}
+}
+
+// A message whose connector ends before it is written, in a backend that dies
+// after that, is still the bus's: the next backend is handed it.
+func TestAMessageCutOffBeforeItIsWrittenOutlivesItsBackend(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	c := newSeat(t, d, "1ms").attach().ready()
+	pid := c.pid()
+	c.mu.Lock()
+	c.receives = func() bool { return false }
+	c.mu.Unlock()
+	only := d.send(t, protocol.Envelope{Body: "only"})
+	c.gone()
+	c.logged("#face@h: detached")
+	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	for syscall.Kill(pid, 0) == nil {
+		time.Sleep(time.Millisecond)
+	}
+	c.mu.Lock()
+	c.receives = nil
+	c.mu.Unlock()
+	c.attach().ready()
+	c.sees(only)
 }
