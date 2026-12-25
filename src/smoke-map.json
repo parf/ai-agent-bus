@@ -938,7 +938,7 @@
           "go",
           "test",
           "-count=1",
-          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestClaudesEnvironmentHasNoSecret|TestAFork|TestASessionsEnd)$",
+          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestClaudesEnvironmentHasNoSecret|TestAFork|TestASessionsEnd|TestScriptsRunTheLauncherThatIsAskedFor|TestLocksAreSharedWithTodaysLauncher)$",
           "./internal/launcher"
         ],
         "beside": true
@@ -1039,6 +1039,16 @@
           "launchers/ask-ai.test.ts",
           "-t",
           "^(?!.*(opens a new session|retries its))"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "-run=^(TestLauncherCommand|TestLauncherScriptsDefaultToOneThatIsThere)$",
+          "./cmd/agent-bus"
         ],
         "beside": true
       }

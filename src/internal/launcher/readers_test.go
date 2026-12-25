@@ -125,3 +125,14 @@ func TestNobodyReadsTheName(t *testing.T) {
 	quiet("taken over", false, 12)
 	stop()
 }
+
+func TestTheWayBackNamesNoMadeUpConversation(t *testing.T) {
+	h := &Held{Bindings: Bindings{runtime: "agy"}, Cwd: "/work", Session: MadeUp + "abc"}
+	if says := h.resuming(); says != "start `ab-agy` again in /work" {
+		t.Error("before the first bind:", says)
+	}
+	h.Session = "11111111-2222-3333-4444-555555555555"
+	if says := h.resuming(); !strings.Contains(says, "`ab-agy --conversation "+h.Session+"`") {
+		t.Error("after it:", says)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"strings"
 )
 
 // Runtime is what is different when a session is Claude's, Codex's, OpenCode's
@@ -17,7 +18,7 @@ type Runtime interface {
 	// Sessions are the directory's conversations, the newest first.
 	Sessions(ctx context.Context) ([]Session, error)
 	// New is a new conversation. When the runtime tells its ID only later, this
-	// one is made up, until Place.Rebind. For a reset old is the one that it
+	// one is made up and begins with MadeUp, until Place.Rebind. For a reset old is the one that it
 	// follows, which must be at rest before New returns; else old is "".
 	New(ctx context.Context, old string) (Session, error)
 	// Command is the program for the terminal: at the first start with all that
@@ -107,9 +108,16 @@ func called(runtime string) string {
 	return runtime
 }
 
+// MadeUp begins an ID that a runtime made up because its conversation has not told
+// of itself yet. The program knows no such conversation.
+const MadeUp = "new-"
+
 // resuming is what a person can do when this session cannot go on by itself.
 func (h *Held) resuming() string {
 	id := oneLine(h.conversation())
+	if strings.HasPrefix(id, MadeUp) {
+		return fmt.Sprintf("start `ab-%s` again in %s", h.Bindings.runtime, oneLine(h.Cwd))
+	}
 	how := "--resume " + id
 	switch h.Bindings.runtime {
 	case "codex":

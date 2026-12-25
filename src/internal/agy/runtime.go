@@ -96,7 +96,7 @@ func (r *Runtime) New(_ context.Context, old string) (launcher.Session, error) {
 	if old != "" {
 		return launcher.Session{}, errReset
 	}
-	r.made = "new-" + strings.ToLower(rand.Text())
+	r.made = launcher.MadeUp + strings.ToLower(rand.Text())
 	return launcher.Session{ID: r.made}, nil
 }
 
