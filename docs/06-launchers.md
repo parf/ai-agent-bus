@@ -428,7 +428,7 @@ An explicit override that cannot run is an error, not a fallback.
 
 Without the variable:
 
-- `ab-claude` starts `old`.
+- `ab-claude` starts `new` on Linux and `old` on a Mac.
 
 - `ab-codex` starts `old`.
 

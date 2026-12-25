@@ -10,7 +10,7 @@ import (
 // Which launcher each script runs without AB_LAUNCHER, but on a Mac always the old one.
 // The empty lines let each change alone, without a conflict with the others.
 var scriptDefault = map[string]string{
-	"claude": "old",
+	"claude": "new",
 
 	"codex": "old",
 
