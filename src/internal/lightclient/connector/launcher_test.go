@@ -135,8 +135,8 @@ func TestAMessageInHandWhenTheBackendGoes(t *testing.T) {
 	check(t, c.Deliver(1, []link.Change{change}, []byte(mail)))
 	gets(t, got, mail)
 	check(t, c.socket.Close())
-	open()
 	b, _ := f.accept()
+	open()      // only now: an answer before the connector sees the end counts, and is in its state
 	b.restore() // nothing of it: nobody has said that it arrived
 	f.handshake(b, true)
 	check(t, b.Deliver(1, []link.Change{change}, []byte(mail)))
