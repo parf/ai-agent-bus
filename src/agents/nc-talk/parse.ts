@@ -1,4 +1,4 @@
-// One parser for both forms of a call (docs/agents/talk.md#use-examples): text and JSON give the same
+// One parser for both forms of a call (docs/agents/nc-talk.md#use-examples): text and JSON give the same
 // call, and anything unknown or malformed is `help`, never a guess.
 //
 // Text: words are separated by any whitespace, and a tail (a post's text, a filter) is the original

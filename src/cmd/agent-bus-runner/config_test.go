@@ -143,8 +143,8 @@ func TestTheShippedAgentsLoad(t *testing.T) {
 		if in.Key == "telegram" && strings.Join(in.Agent.Tags, ",") != "messaging" {
 			t.Errorf("the shipped telegram agent's tags are %q, not [messaging]", in.Agent.Tags)
 		}
-		if in.Key == "talk" && strings.Join(in.Agent.Tags, ",") != "messaging" {
-			t.Errorf("the shipped talk agent's tags are %q, not [messaging]", in.Agent.Tags)
+		if in.Key == "nc-talk" && strings.Join(in.Agent.Tags, ",") != "messaging" {
+			t.Errorf("the shipped nc-talk agent's tags are %q, not [messaging]", in.Agent.Tags)
 		}
 	}
 }

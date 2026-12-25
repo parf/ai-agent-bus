@@ -11,7 +11,7 @@ const source = (name: string) => readFileSync(new URL(name, import.meta.url), "u
 test("the manifest, the parser and the handlers know the same methods and arguments", () => {
   const methods = Object.keys(manifest.methods).sort();
   expect(methods).toEqual(Object.keys(KEYS).sort());
-  const handlers = [...source("./talk.ts").matchAll(/case "([a-z.]+)":/g)].map(m => m[1]!);
+  const handlers = [...source("./nc-talk.ts").matchAll(/case "([a-z.]+)":/g)].map(m => m[1]!);
   expect([...handlers, "help"].sort()).toEqual(methods);
   const examples: Record<string, unknown> = { channel: "#fixture", text: "hello", id: "1", emoji: "👍", target: "#target@t" };
   for (const [name, method] of Object.entries(manifest.methods)) {

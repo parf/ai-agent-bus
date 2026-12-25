@@ -3,8 +3,8 @@
 on an assertion.
 
 Take the lock `slow` on `smoke-gate` first (.claude/docs/testing.md#the-gate-lock); --check needs none. Then:
-     python3 .ai-team/tests/talk-mutants.py [id ...]   (every fault, or those named; about 80 s for all)
-     python3 .ai-team/tests/talk-mutants.py --check    (each fault still finds its place in the code, and its test)
+     python3 .ai-team/tests/nc-talk-mutants.py [id ...]   (every fault, or those named; about 80 s for all)
+     python3 .ai-team/tests/nc-talk-mutants.py --check    (each fault still finds its place in the code, and its test)
 The tests must first pass on the code as it is, else every fault would look caught. The daemon they need is
 built for the run, and everything the run writes is in the checkout's tmp/ and removed after it.
 """
@@ -139,7 +139,7 @@ m('stored-warning-counts-read', 'receive.ts', '.filter(r => r.rank === 2).length
 m('redirect-followed', 'talkapi.ts', 'redirect: "manual"', 'redirect: "follow"', I, 'a redirect is an answer')
 m('write-again-5xx', 'talkapi.ts', '&& !first.maintenance && r.method === "GET"', '&& !first.maintenance', I, 'a read is asked again once')
 m('read-not-again-5xx', 'talkapi.ts', 'pauseMs: 30_000, reread: true }', 'pauseMs: 30_000, reread: false }', I, 'a read is asked again once')
-# --- a refused login is asked for twice, and then not until it changes (talkapi.ts, talk.ts, receive.ts)
+# --- a refused login is asked for twice, and then not until it changes (talkapi.ts, nc-talk.ts, receive.ts)
 TWICE, ALONE, ENDS, SAYS = 'tried twice in a day', 'one request alone tries', 'a login that ends in use', 'a refusal says when'
 m('login-every-minute', 'talkapi.ts', 'if (before && (before.last || Math.abs(Date.now() - before.at) < againMs)) throw before;', 'if (before && Math.abs(Date.now() - before.at) < againMs) throw before;', I, TWICE)
 m('login-once', 'talkapi.ts', 'if (before && (before.last || Math.abs(Date.now() - before.at) < againMs)) throw before;', 'if (before) throw before;', I, TWICE)
@@ -164,9 +164,9 @@ m('login-failure-counts', 'talkapi.ts', 'if (a.status === 401) throw this.refuse
 m('login-accepted-after-refusal', 'talkapi.ts', 'this.refused.delete(login); void this.stands(login);', 'void this.stands(login);', I, ENDS)
 m('login-text-swapped', 'talkapi.ts', 'UTC; ${last\n', 'UTC; ${!last\n', I, SAYS)
 m('login-text-now', 'talkapi.ts', '${new Date(at).toISOString()', '${new Date(0).toISOString()', I, SAYS)
-m('login-new-each-call', 'talk.ts', 'return known && sameLogin(known, now) ? known : (known = now);', 'return (known = now);', X, 'a changed login works')
-m('login-old-for-ever', 'talk.ts', 'return known && sameLogin(known, now) ? known : (known = now);', 'return (known ??= now);', X, 'a changed login works')
-m('login-old-for-receiving', 'talk.ts', 'if (session?.login === current) return session.me;', 'if (session) return session.me;', X, 'a changed login works')
+m('login-new-each-call', 'nc-talk.ts', 'return known && sameLogin(known, now) ? known : (known = now);', 'return (known = now);', X, 'a changed login works')
+m('login-old-for-ever', 'nc-talk.ts', 'return known && sameLogin(known, now) ? known : (known = now);', 'return (known ??= now);', X, 'a changed login works')
+m('login-old-for-receiving', 'nc-talk.ts', 'if (session?.login === current) return session.me;', 'if (session) return session.me;', X, 'a changed login works')
 # … over a restart as well: the refusal is stored, by the sum of the Secret and the server
 STORED, NONE, LATEST, NEVER = 'a stored refusal holds', 'what is stored is no refusal', 'of the login tried last', 'a login that never worked is refused twice'
 SAME = 'a.server === b.server && a.secret_sha === b.secret_sha'
@@ -174,7 +174,7 @@ m('secret-change-unseen', 'talkapi.ts', SAME, 'a.server === b.server', I, STORED
 m('server-change-unseen', 'talkapi.ts', SAME, 'a.secret_sha === b.secret_sha', I, STORED)
 m('secret-change-unseen-whole', 'talkapi.ts', SAME, 'a.server === b.server', X, 'a changed login works')
 m('server-change-unseen-whole', 'talkapi.ts', SAME, 'a.secret_sha === b.secret_sha', X, NEVER)
-m('secret-by-its-login', 'talk.ts', 'createHash("sha256").update(bytes)', 'createHash("sha256").update(`${user}:${password}`)', X, NEVER)
+m('secret-by-its-login', 'nc-talk.ts', 'createHash("sha256").update(bytes)', 'createHash("sha256").update(`${user}:${password}`)', X, NEVER)
 m('refusal-unheeded', 'talkapi.ts', 'this.refusal && sameLogin(this.refusal, login)', 'false', I, STORED)
 m('refusal-of-any-login', 'talkapi.ts', 'this.refusal && sameLogin(this.refusal, login)', 'this.refusal', I, STORED)
 m('refusal-second-is-first', 'talkapi.ts', 'new LoginRefused(this.refusal.at, this.refusal.last)', 'new LoginRefused(this.refusal.at, false)', I, STORED)
@@ -187,8 +187,8 @@ m('refusal-of-older-login', 'talkapi.ts', 'if (login !== this.tried || (!refused
 m('refusal-older-forgotten', 'talkapi.ts', 'this.refused.set(login, refused); void this.stands(login, refused);', 'void this.stands(login, refused);', I, LATEST)
 m('refusal-read-blindly', 'talkapi.ts', '&& typeof x.last === "boolean"\n', '\n', I, NONE)
 m('refusal-any-time', 'talkapi.ts', ' && !Number.isNaN(new Date(x.at).getTime())', '', I, NONE)
-m('refusal-not-saved', 'talk.ts', 'new Talk(stop.signal, () => receiver.save())', 'new Talk(stop.signal)', X, NEVER)
-m('refusal-not-handed-over', 'talk.ts', ' login: talk,', ' login: {},', X, NEVER)
+m('refusal-not-saved', 'nc-talk.ts', 'new Talk(stop.signal, () => receiver.save())', 'new Talk(stop.signal)', X, NEVER)
+m('refusal-not-handed-over', 'nc-talk.ts', ' login: talk,', ' login: {},', X, NEVER)
 AGAIN_UP, ALONE_THERE = 'a restart neither forgets a refused login', 'a login that never worked is stored without positions'
 m('refusal-not-loaded', 'receive.ts', 'this.deps.login.refusal = readRefusal(s.refused);', '', V, AGAIN_UP)
 m('refusal-not-stored', 'receive.ts', '...(refused ? { refused } : {}), ', '', V, AGAIN_UP)
@@ -270,7 +270,7 @@ m('old-talk-until-16', 'talkapi.ts', 'return version >= 16 ?', 'return version >
 m('old-talk-before-15', 'talkapi.ts', 'return version >= 16 ?', 'return version >= 15 ?', V, OLD)
 m('old-talk-any-number', 'talkapi.ts', '/^\\d{1,4}(?=\\.)/', '/\\d+/', V, OLD)
 m('nameless', 'talkapi.ts', '"user-agent": userAgent, ', '', I, NAMED)
-m('name-without-version', 'talkapi.ts', '`agent-bus-talk/${VERSION}`', '"agent-bus-talk"', I, NAMED)
+m('name-without-version', 'talkapi.ts', '`agent-bus-nc-talk/${VERSION}`', '"agent-bus-nc-talk"', I, NAMED)
 # --- strangers and a changed post (routing.ts)
 HOUR = 'strangers are told of a changed post once an hour'
 m('changed-notice-each-time', 'routing.ts', 'if (Date.now() < (this.tellAgain.get(room.token) ?? 0)) return;', '', R, HOUR)
@@ -288,7 +288,7 @@ m('http-prefix-host', 'config.ts', '/^127\\.\\d+\\.\\d+\\.\\d+$/', '/^127\\.\\d+
 m('login-in-address', 'config.ts', 'if (url.username || url.password) return', 'if (false) return', P, 'a safe way')
 m('users-any-kind', 'config.ts', '/^[^\\s/\\p{C}[\\]()"]+(?: +[^\\s/\\p{C}[\\]()"]+)*$/u', '/^[^\\s\\p{C}[\\]()"]+(?: +[^\\s\\p{C}[\\]()"]+)*$/u', P, 'only a user of the server|accepted whole')
 m('token-any', 'config.ts', '(s.startsWith("#") && isToken(s.slice(1)) ? s.slice(1) : undefined)', '(s.startsWith("#") ? s.slice(1) : undefined)', P, 'a conversation is an alias')
-# --- a conversation is written one way (config.ts, talk.ts, routing.ts)
+# --- a conversation is written one way (config.ts, nc-talk.ts, routing.ts)
 BARE, NAMES, ONEWAY = 'a conversation without # is refused', 'known by the names a person finds there', 'a conversation is written one way'
 m('bare-unsaid', 'config.ts', '  if (bare.length > 0) return `write a conversation with #, as channels shows it: ${bare.join(", ")}`;\n', '', P, BARE)
 m('bare-taken', 'config.ts', 'isToken(s.slice(1)) ? s.slice(1) : undefined)', 'isToken(s.slice(1)) ? s.slice(1) : isToken(s) ? s : undefined)', P, 'a conversation is an alias')
@@ -299,35 +299,35 @@ m('bare-first-alone', 'config.ts', '${bare.join(", ")}', '${bare[0]}', P, BARE)
 m('names-without-chats', 'config.ts', '...Object.keys(config.chats ?? {}).map(token => [token, `#${token}`] as const), ', '', P, NAMES)
 m('names-without-default', 'config.ts', '...(usual.ok ? [[usual.token, usual.named] as const] : []),', '', P, NAMES)
 m('names-without-aliases', 'config.ts', '    ...Object.entries(config.aliases).map(([alias, token]) => [token, `${alias} (#${token})`] as const),\n', '', P, NAMES)
-m('absent-unsaid', 'talk.ts', '  sayAbsent(config);\n', '', X, ONEWAY)
-m('absent-each-look', 'talk.ts', 'if (!absentThere.has(token)) ', '', X, ONEWAY)
-m('absent-though-there', 'talk.ts', '.filter(([token]) => !receiver.knows(token))', '', X, ONEWAY)
-m('post-answers-bare', 'talk.ts', 'token: `#${place.token}`, message_id', 'token: place.token, message_id', X, ONEWAY)
-m('read-answers-bare', 'talk.ts', 'token: `#${place.token}`, count', 'token: place.token, count', X, ONEWAY)
-m('channels-answers-bare', 'talk.ts', '({ token: `#${r.token}`, name', '({ token: r.token, name', X, ONEWAY)
-m('forwarded-tag-bare', 'talk.ts', '  tag: token => `#${token}`,\n', '', X, 'a subscription forwards matching')
-m('forwarded-bare', 'talk.ts', 'chat: `#${room.token}`, ...(room.title', 'chat: room.token, ...(room.title', X, 'a subscription forwards matching')
-m('refused-bare', 'talk.ts', '({ ...s, chat: `#${s.chat}` })', '({ ...s })', X, 'a stranger is told so')
+m('absent-unsaid', 'nc-talk.ts', '  sayAbsent(config);\n', '', X, ONEWAY)
+m('absent-each-look', 'nc-talk.ts', 'if (!absentThere.has(token)) ', '', X, ONEWAY)
+m('absent-though-there', 'nc-talk.ts', '.filter(([token]) => !receiver.knows(token))', '', X, ONEWAY)
+m('post-answers-bare', 'nc-talk.ts', 'token: `#${place.token}`, message_id', 'token: place.token, message_id', X, ONEWAY)
+m('read-answers-bare', 'nc-talk.ts', 'token: `#${place.token}`, count', 'token: place.token, count', X, ONEWAY)
+m('channels-answers-bare', 'nc-talk.ts', '({ token: `#${r.token}`, name', '({ token: r.token, name', X, ONEWAY)
+m('forwarded-tag-bare', 'nc-talk.ts', '  tag: token => `#${token}`,\n', '', X, 'a subscription forwards matching')
+m('forwarded-bare', 'nc-talk.ts', 'chat: `#${room.token}`, ...(room.title', 'chat: room.token, ...(room.title', X, 'a subscription forwards matching')
+m('refused-bare', 'nc-talk.ts', '({ ...s, chat: `#${s.chat}` })', '({ ...s })', X, 'a stranger is told so')
 m('notice-bare', 'routing.ts', 'conversation #${r.chat}, message', 'conversation ${r.chat}, message', R, 'a user who is not listed')
-# --- the whole agent (talk.ts)
-m('refused-for-all', 'talk.ts', 'if (!staff(e, name)) return fail("refused requires owner or maintainer");', '', X, 'a stranger is told so')
-m('env-as-login', 'talk.ts', 'const user = env.TALK_USER, password = env.TALK_APP_PASSWORD;', 'const user = env.TALK_USER ?? process.env.TALK_USER, password = env.TALK_APP_PASSWORD ?? process.env.TALK_APP_PASSWORD;', X, 'without its set-up')
-m('lost-is-unsent', 'talk.ts', 'e.reached ? "the message may have been posted, check with read" : "nothing was posted"', '"nothing was posted"', X, 'the methods read')
-m('read-short-is-last', 'talk.ts', 'if (a.given === undefined || a.given === before) break;', 'if (a.data.length < page || a.given === undefined) break;', X, 'the methods read')
-m('name-as-alias', 'talk.ts', '.join("")} ${JSON.stringify(r.name)} (', '.join("")} ${r.name} (', X, 'the methods read')
-m('other-server-listed', 'talk.ts', 'typeof r?.token === "string" && readable(r)', 'typeof r?.token === "string"', X, 'the methods read')
-m('post-not-polled', 'talk.ts', 'if (router.active().some(token => !receiver.expects(token))) receiver.refresh();', '', X, 'person.s Reply')
-m('read-lines-raw', 'talk.ts', '`${m.id} ${by(m)}: ${indented(m.text)}`', '`${m.id} ${by(m)}: ${m.text}`', X, 'the methods read')
-m('sub-anywhere', 'talk.ts', 'return rows.some(r => r.token === place.token) ? undefined : `the account is not in ${place.named}; add it to the conversation first`;', 'return undefined;', X, 'a subscription forwards')
-m('read-anywhere', 'talk.ts', 'why = await absent(who, place, deadline), found: TalkMessage[]', 'why = undefined, found: TalkMessage[]', X, 'the methods read')
-m('post-anywhere', 'talk.ts', 'if (why) return fail(why);\n  const tag =', 'const tag =', X, 'the methods read')
-m('users-anywhere', 'talk.ts', 'if (why) return fail(why);\n  const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants`', 'const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants`', X, 'the methods read')
+# --- the whole agent (nc-talk.ts)
+m('refused-for-all', 'nc-talk.ts', 'if (!staff(e, name)) return fail("refused requires owner or maintainer");', '', X, 'a stranger is told so')
+m('env-as-login', 'nc-talk.ts', 'const user = env.TALK_USER, password = env.TALK_APP_PASSWORD;', 'const user = env.TALK_USER ?? process.env.TALK_USER, password = env.TALK_APP_PASSWORD ?? process.env.TALK_APP_PASSWORD;', X, 'without its set-up')
+m('lost-is-unsent', 'nc-talk.ts', 'e.reached ? "the message may have been posted, check with read" : "nothing was posted"', '"nothing was posted"', X, 'the methods read')
+m('read-short-is-last', 'nc-talk.ts', 'if (a.given === undefined || a.given === before) break;', 'if (a.data.length < page || a.given === undefined) break;', X, 'the methods read')
+m('name-as-alias', 'nc-talk.ts', '.join("")} ${JSON.stringify(r.name)} (', '.join("")} ${r.name} (', X, 'the methods read')
+m('other-server-listed', 'nc-talk.ts', 'typeof r?.token === "string" && readable(r)', 'typeof r?.token === "string"', X, 'the methods read')
+m('post-not-polled', 'nc-talk.ts', 'if (router.active().some(token => !receiver.expects(token))) receiver.refresh();', '', X, 'person.s Reply')
+m('read-lines-raw', 'nc-talk.ts', '`${m.id} ${by(m)}: ${indented(m.text)}`', '`${m.id} ${by(m)}: ${m.text}`', X, 'the methods read')
+m('sub-anywhere', 'nc-talk.ts', 'return rows.some(r => r.token === place.token) ? undefined : `the account is not in ${place.named}; add it to the conversation first`;', 'return undefined;', X, 'a subscription forwards')
+m('read-anywhere', 'nc-talk.ts', 'why = await absent(who, place, deadline), found: TalkMessage[]', 'why = undefined, found: TalkMessage[]', X, 'the methods read')
+m('post-anywhere', 'nc-talk.ts', 'if (why) return fail(why);\n  const tag =', 'const tag =', X, 'the methods read')
+m('users-anywhere', 'nc-talk.ts', 'if (why) return fail(why);\n  const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants`', 'const a = await talk.call(who, { method: "GET", path: `${roomPath}/${place.token}/participants`', X, 'the methods read')
 m('turn-endless', 'receive.ts', 'if (!poll && pages === pagesAtOnce) return;', '', V, 'written to without end')
 m('turn-unordered', 'receive.ts', '.sort((a, b) => (this.turn.get(a.token) ?? 0) - (this.turn.get(b.token) ?? 0))', '', V, 'written to without end')
-m('unposted-if-parent-gone', 'talk.ts', 'if ("error" in posted && posted.noReply) posted = await', 'if (false) posted = await', X, 'person.s Reply')
-m('unconfigured-as-crash', 'talk.ts', 'e instanceof NotReady && e.unconfigured ? 78 : 1', '1', X, 'without its set-up')
-m('reply-not-waiting', 'talk.ts', 'if (m.reply_to) await Promise.all(posting);', '', X, 'quicker than the server')
-m('answers-not-waited-for', 'talk.ts', 'onReply: message => recorded(router.answer(message))', 'onReply: message => router.answer(message)', X, 'quicker than the server')
+m('unposted-if-parent-gone', 'nc-talk.ts', 'if ("error" in posted && posted.noReply) posted = await', 'if (false) posted = await', X, 'person.s Reply')
+m('unconfigured-as-crash', 'nc-talk.ts', 'e instanceof NotReady && e.unconfigured ? 78 : 1', '1', X, 'without its set-up')
+m('reply-not-waiting', 'nc-talk.ts', 'if (m.reply_to) await Promise.all(posting);', '', X, 'quicker than the server')
+m('answers-not-waited-for', 'nc-talk.ts', 'onReply: message => recorded(router.answer(message))', 'onReply: message => router.answer(message)', X, 'quicker than the server')
 # --- which kinds of events a subscription carries (../shared/subscription-port.ts)
 TAKES, FORM, REFUSED, DAMAGED = 'takes the kinds it names', 'one choice of kinds', 'an unknown kind', 'stored kinds are damaged'
 BY_NAME, LIST = 'offers no kinds refuses them by name', 'the list names the kinds'
@@ -469,17 +469,17 @@ m('end-of-a-left-one', 'receive.ts', 'if (spot.last === from && this.spots.get(t
 m('end-refusal-ends-turns', 'receive.ts', 'done = mine.then(() => {}, () => {});', 'done = mine.then(() => {}); done.catch(() => {});', V, NOTHING)
 m('end-not-waited-for', 'receive.ts', 'this.readers.add(reader);\n    return all;', 'return all;', V, STOPPED)
 
-# --- what is done besides writing: to whom (talk.ts)
+# --- what is done besides writing: to whom (nc-talk.ts)
 DONE = 'a subscription with kinds forwards'
-m('event-in-dropped', 'talk.ts', 'if (own(chats, room.token)?.handler === "drop") return;', '', X, DONE)
-m('event-by-token', 'talk.ts', 'Object.keys(aliases).find(alias => aliases[alias] === room.token) ??', '', X, DONE)
-m('event-by-title', 'talk.ts', '?? `#${room.token}`;\n  await tell', '?? room.title;\n  await tell', X, DONE)
-m('event-as-message', 'talk.ts', '"talk", { kind: e.kind }', '"talk"', X, DONE)
-m('kinds-unoffered', 'talk.ts', '  selectors: { kinds: KINDS },\n', '', X, DONE)
-m('kinds-left-out', 'talk.ts', 'undefined, undefined, undefined, call.kinds);', 'undefined, undefined, undefined);', X, DONE)
-m('kinds-from-before', 'talk.ts', "call.kinds?.some(kind => kind !== \"messages\") ? receiver.atEnd(place.token, deadline, add) : add()", 'add()', X, DONE)
-m('kinds-read-for-messages', 'talk.ts', 'call.kinds?.some(kind => kind !== "messages") ?', 'true ?', X, DONE)
-m('kinds-reason-unsaid', 'talk.ts', ' || error instanceof CannotRead', '', X, DONE)
+m('event-in-dropped', 'nc-talk.ts', 'if (own(chats, room.token)?.handler === "drop") return;', '', X, DONE)
+m('event-by-token', 'nc-talk.ts', 'Object.keys(aliases).find(alias => aliases[alias] === room.token) ??', '', X, DONE)
+m('event-by-title', 'nc-talk.ts', '?? `#${room.token}`;\n  await tell', '?? room.title;\n  await tell', X, DONE)
+m('event-as-message', 'nc-talk.ts', '"nc-talk", { kind: e.kind }', '"nc-talk"', X, DONE)
+m('kinds-unoffered', 'nc-talk.ts', '  selectors: { kinds: KINDS },\n', '', X, DONE)
+m('kinds-left-out', 'nc-talk.ts', 'undefined, undefined, undefined, call.kinds);', 'undefined, undefined, undefined);', X, DONE)
+m('kinds-from-before', 'nc-talk.ts', "call.kinds?.some(kind => kind !== \"messages\") ? receiver.atEnd(place.token, deadline, add) : add()", 'add()', X, DONE)
+m('kinds-read-for-messages', 'nc-talk.ts', 'call.kinds?.some(kind => kind !== "messages") ?', 'true ?', X, DONE)
+m('kinds-reason-unsaid', 'nc-talk.ts', ' || error instanceof CannotRead', '', X, DONE)
 
 # --- a reaction, an edit, a deletion: how they are typed (parse.ts)
 ONE = 'name one message by its id'
@@ -494,48 +494,48 @@ m('json-sub-id-a-number', 'parse.ts', 'm === "sub.delete" ? field<string>("id", 
 m('json-react-with-nothing', 'parse.ts', 'id === undefined || emoji === undefined ?', 'id === undefined ?', P, ONE)
 m('json-edit-to-nothing', 'parse.ts', 'id === undefined || text === undefined ?', 'id === undefined ?', P, ONE)
 
-# --- … whose post it is (routing.ts), asked before the server hears of it (talk.ts)
+# --- … whose post it is (routing.ts), asked before the server hears of it (nc-talk.ts)
 RECORD, OWN = 'on record as its session', 'only for the session.s own posts'
 m('posted-by-anyone', 'routing.ts', 'post?.to === session && post.until', 'post !== undefined && post.until', R, RECORD)
 m('posted-for-ever', 'routing.ts', 'post?.to === session && post.until > Date.now()', 'post?.to === session', R, RECORD)
 m('posted-anywhere', 'routing.ts', 'own(this.stored.posts, `${token}:${message}`)', 'Object.entries(this.stored.posts).find(([key]) => key.endsWith(`:${message}`))?.[1]', R, RECORD)
 m('posted-first-part-only', '../shared/router.ts', '        next.messages[`${route.chat}:${mid}`] = { to: message.from,', '        if (chunk === answerChunks(text)[0]) next.messages[`${route.chat}:${mid}`] = { to: message.from,', R, 'every part of a long answer')
 m('posted-for-ever-whole', 'routing.ts', 'post?.to === session && post.until > Date.now()', 'post?.to === session', X, 'a stop is quick')
-m('edit-unguarded', 'talk.ts', GUARD, GUARD.replace('!== "react"', '=== "delete"'), X, OWN)
-m('delete-unguarded', 'talk.ts', GUARD, GUARD.replace('!== "react"', '=== "edit"'), X, OWN)
-m('react-guarded', 'talk.ts', GUARD, GUARD.replace('call.method !== "react" && ', ''), X, OWN)
-m('guard-spares-the-owner', 'talk.ts', GUARD, GUARD.replace('!router', '!staff(e, name) && !router'), X, OWN)
-m('guard-after-a-request', 'talk.ts', GUARD, 'await absent(await login(cfg), place, deadline);\n  ' + GUARD, X, OWN)
-m('act-anywhere', 'talk.ts', 'if (why) return fail(why);\n  const request', 'const request', X, OWN)
-m('edit-answers-bare', 'talk.ts', '{ channel: named, token: `#${token}`, message_id', '{ channel: named, token, message_id', X, OWN)
-m('edit-without-tag', 'talk.ts', '`${call.text}\\n\\n#${await router.tag(e.from, cfg)}`', 'call.text', X, OWN)
+m('edit-unguarded', 'nc-talk.ts', GUARD, GUARD.replace('!== "react"', '=== "delete"'), X, OWN)
+m('delete-unguarded', 'nc-talk.ts', GUARD, GUARD.replace('!== "react"', '=== "edit"'), X, OWN)
+m('react-guarded', 'nc-talk.ts', GUARD, GUARD.replace('call.method !== "react" && ', ''), X, OWN)
+m('guard-spares-the-owner', 'nc-talk.ts', GUARD, GUARD.replace('!router', '!staff(e, name) && !router'), X, OWN)
+m('guard-after-a-request', 'nc-talk.ts', GUARD, 'await absent(await login(cfg), place, deadline);\n  ' + GUARD, X, OWN)
+m('act-anywhere', 'nc-talk.ts', 'if (why) return fail(why);\n  const request', 'const request', X, OWN)
+m('edit-answers-bare', 'nc-talk.ts', '{ channel: named, token: `#${token}`, message_id', '{ channel: named, token, message_id', X, OWN)
+m('edit-without-tag', 'nc-talk.ts', '`${call.text}\\n\\n#${await router.tag(e.from, cfg)}`', 'call.text', X, OWN)
 
-# --- … and what became of it (talk.ts)
+# --- … and what became of it (nc-talk.ts)
 ONCE = 'is sent once, and the answer says'
-m('act-202-refused', 'talk.ts', 'a.status > 299 || a.data === undefined', 'a.status > 201 || a.data === undefined', X, ONCE)
-m('act-any-200', 'talk.ts', 'a.status > 299 || a.data === undefined', 'a.status > 299', X, ONCE)
-m('act-lost-as-unsent', 'talk.ts', 'error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"', '"nothing was changed"', X, ONCE)
-m('act-unsent-as-lost', 'talk.ts', 'error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"', '"it may have been done all the same, and asking again does no harm"', X, ONCE)
-m('act-missing-unsaid', 'talk.ts', 'if (a.status === 404) return `there is no ${message} for the account (404)`;', '', X, ONCE)
-m('act-no-emoji-unsaid', 'talk.ts', 'a.status === 400 && method === "react"', 'false', X, OWN)
-m('act-every-400-is-age', 'talk.ts', '(method === "delete" || a.data?.error === "age")', 'true', X, ONCE)
-m('act-old-deletion-unsaid', 'talk.ts', '(method === "delete" || a.data?.error === "age")', 'a.data?.error === "age"', X, ONCE)
-m('act-one-age-for-both', 'talk.ts', 'method === "edit" ? 24 : 6', '24', X, ONCE)
-m('act-deleted-as-too-old-server', 'talk.ts', 'method === "edit" && a.data === undefined ?', 'method === "edit" ?', X, ONCE)
-m('act-old-server-unsaid', 'talk.ts', 'method === "edit" && a.data === undefined ?', 'false ?', X, ONCE)
+m('act-202-refused', 'nc-talk.ts', 'a.status > 299 || a.data === undefined', 'a.status > 201 || a.data === undefined', X, ONCE)
+m('act-any-200', 'nc-talk.ts', 'a.status > 299 || a.data === undefined', 'a.status > 299', X, ONCE)
+m('act-lost-as-unsent', 'nc-talk.ts', 'error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"', '"nothing was changed"', X, ONCE)
+m('act-unsent-as-lost', 'nc-talk.ts', 'error.reached ? "it may have been done all the same, and asking again does no harm" : "nothing was changed"', '"it may have been done all the same, and asking again does no harm"', X, ONCE)
+m('act-missing-unsaid', 'nc-talk.ts', 'if (a.status === 404) return `there is no ${message} for the account (404)`;', '', X, ONCE)
+m('act-no-emoji-unsaid', 'nc-talk.ts', 'a.status === 400 && method === "react"', 'false', X, OWN)
+m('act-every-400-is-age', 'nc-talk.ts', '(method === "delete" || a.data?.error === "age")', 'true', X, ONCE)
+m('act-old-deletion-unsaid', 'nc-talk.ts', '(method === "delete" || a.data?.error === "age")', 'a.data?.error === "age"', X, ONCE)
+m('act-one-age-for-both', 'nc-talk.ts', 'method === "edit" ? 24 : 6', '24', X, ONCE)
+m('act-deleted-as-too-old-server', 'nc-talk.ts', 'method === "edit" && a.data === undefined ?', 'method === "edit" ?', X, ONCE)
+m('act-old-server-unsaid', 'nc-talk.ts', 'method === "edit" && a.data === undefined ?', 'false ?', X, ONCE)
 m('act-again-5xx', 'talkapi.ts', '&& !first.maintenance && r.method === "GET"', '&& !first.maintenance && r.method !== "POST"', I, 'a read is asked again once')
 
 
 def tests(file):
     """The names of a file's tests. One of them is made for each way a message can come, a stop among them."""
-    text = (AGENTS / 'talk' / file).read_text().replace('${how}', 'after a stop')
+    text = (AGENTS / 'nc-talk' / file).read_text().replace('${how}', 'after a stop')
     return re.findall(r'\btest\(["`](.*?)["`], (?:async )?\(\)', text)
 
 
 def misplaced(faults):
     """What keeps a fault from being tried: its place is gone or not the only one, or its test is."""
     for id, file, old, new, test, name in faults:
-        found = (AGENTS / 'talk' / file).read_text().count(old)
+        found = (AGENTS / 'nc-talk' / file).read_text().count(old)
         if found != 1 or old == new:
             yield f'{id}: {file} has its place {found} times'
         for part in name.split('|'):
@@ -562,22 +562,22 @@ def broken(fault, scratch, env):
     id, file, old, new, test, name = fault
     root = scratch / id / 'src'
     (root / 'agents').mkdir(parents=True)
-    for d in ('talk', 'shared', 'telegram', 'slack'):
+    for d in ('nc-talk', 'shared', 'telegram', 'slack'):
         # What reaches a broken shared file through a link would get the checkout's own, so then all are copies.
-        if d == 'talk' or file.startswith('../shared/'):
+        if d == 'nc-talk' or file.startswith('../shared/'):
             shutil.copytree(AGENTS / d, root / 'agents' / d)
         else:
             (root / 'agents' / d).symlink_to(AGENTS / d)
     for d in ('clients', 'internal', 'testdata'):
         (root / d).symlink_to(TREE / 'src' / d)
-    p = root / 'agents/talk' / file
+    p = root / 'agents/nc-talk' / file
     p.write_text(p.read_text().replace(old, new))
     # The whole agent is started in "a person's Reply", which must then pass; the tests before it start their own.
     # The shared tests count at their end that every case of the vectors ran.
     first = {X: "a person's Reply", S: '^case '}.get(test)
     pattern = f'{first}|{name}' if first and not re.search(name, first) and name not in ('without its set-up', NEVER) else name
     start = time.monotonic()
-    out, code = bun(root / 'agents/talk', test, env, pattern)
+    out, code = bun(root / 'agents/nc-talk', test, env, pattern)
     failed = re.findall(r'^\(fail\) (.*?)(?: \[[\d.]+ms\])?$', out, re.M)
     asserted = re.search(r'error: expect\(|not in time: |nothing was thrown', out)
     crashed = re.search(r'SyntaxError|Cannot find module|is not defined|Export named|Unexpected ', out)
@@ -610,7 +610,7 @@ def main():
         env = {k: v for k, v in os.environ.items() if not k.startswith('AGENT_BUS_')} | {'SMOKE_BIN': str(scratch / 'bin')}
         with cf.ThreadPoolExecutor(8) as pool, cf.ThreadPoolExecutor(4) as few:
             files = sorted({x[4] for x in faults})
-            for file, (out, code) in zip(files, pool.map(lambda f: bun(AGENTS / 'talk', f, env), files)):
+            for file, (out, code) in zip(files, pool.map(lambda f: bun(AGENTS / 'nc-talk', f, env), files)):
                 if code:
                     sys.exit(f'{file} fails on the code as it is:\n{out[-3000:]}')
             missed = 0

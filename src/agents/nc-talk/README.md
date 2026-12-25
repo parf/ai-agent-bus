@@ -1,14 +1,14 @@
-# The Nextcloud Talk agent
+# The Nextcloud Talk (NC Talk) agent
 
 📌 **TL;DR:** The agent serves itself and long-polls one Nextcloud account's Talk conversations. It
 bundles the shared session router and subscription engine; positions and routes persist in its own KV.
-User instructions live in the [Talk guide](../../../docs/agents/talk.md).
+User instructions live in the [NC Talk guide](../../../docs/agents/nc-talk.md).
 
 ## Files
 
 | File | Holds |
 |---|---|
-| `talk.ts` | The start, the methods and the one way an answer leaves |
+| `nc-talk.ts` | The start, the methods and the one way an answer leaves |
 | `talkapi.ts` | One request: login header, deadline, retries, the stop after a refused login |
 | `receive.ts` | The list loop, long polls, positions, catch-up |
 | `message.ts` | Who wrote and what it says; everything in a message comes from strangers |

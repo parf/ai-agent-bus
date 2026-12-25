@@ -171,7 +171,7 @@ agent-bus config '#telegram/ann@node.example' '{"default":"@ann","aliases":{"@an
 
 ### Reply routing
 
-- Telegram, Slack and [Nextcloud Talk](talk.md#reply-routing) share this router.
+- Telegram, Slack and [Nextcloud Talk](nc-talk.md#reply-routing) share this router.
 - A message goes to the session you replied to, else the one whose tag you used, else the chat's or global default.
 
 <details>

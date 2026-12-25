@@ -23,7 +23,7 @@ test("every request names the agent and the version of the bus", async () => {
   const version = (await Bun.file(new URL("../../internal/version/VERSION", import.meta.url)).text()).trim();
   await talkCall(login, me);
   await talkCall(login, post);
-  expect(fake.requests.map(r => [r.method, r.agent])).toEqual([["GET", `agent-bus-talk/${version}`], ["POST", `agent-bus-talk/${version}`]]);
+  expect(fake.requests.map(r => [r.method, r.agent])).toEqual([["GET", `agent-bus-nc-talk/${version}`], ["POST", `agent-bus-nc-talk/${version}`]]);
 });
 
 test("a redirect is an answer: the login is never sent after it", async () => {

@@ -1,4 +1,4 @@
-// Receiving (docs/agents/talk.md#how-messages-arrive). One loop reads the list of conversations; the
+// Receiving (docs/agents/nc-talk.md#how-messages-arrive). One loop reads the list of conversations; the
 // active ones are long-polled as well, at most `max_polls` at a time, and any other is read when the
 // list shows something new in it. Each conversation has one position: the id the server gave last
 // (X-Chat-Last-Given), never the conversation's last message, which leaves out system messages.
@@ -50,7 +50,7 @@ export type ReceiverDeps = {
  *  undefined when it did not say. */
 export type PageEntry = (level: "alert" | "notice", text: string) => Promise<boolean | undefined>;
 /** An entry in the agent's own log on the bus, which its page shows. The error output of an agent that serves
- *  itself stays in the journal (docs/agents/talk.md#warnings-and-alerts). */
+ *  itself stays in the journal (docs/agents/nc-talk.md#warnings-and-alerts). */
 export const pageEntry = (bus: Pick<Bus, "call">, name: string): PageEntry => async (level, text) => {
   const r = await bus.call("#bus", JSON.stringify({ method: "write", log: name, level, text }), { timeout: 10_000 }).catch(() => undefined);
   return r?.kind === "answer" ? !r.message.body.startsWith("error:") : undefined;

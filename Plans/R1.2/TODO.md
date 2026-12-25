@@ -113,8 +113,8 @@ Owner-moved from R1 on 2026-10-30 ("move discord to 1.1"), then to R1.2 on 2026-
 
 ## Messaging agents
 
-- 🔨 T-150 Nextcloud Talk, `#talk/<instance>` (owner approved, 2026-12-23): an ordinary account and long polling, text only
-  - Built: v1, [the guide](../../docs/agents/talk.md#what-it-does); event kinds in the shared subscription rules, and [the agent's edits, deletions, reactions and members](../../docs/agents/talk.md#edits-reactions-and-members); `react` on any message, and [`edit` and `delete` on a session's own posts](../../docs/agents/talk.md#edit-or-delete-a-post)
+- 🔨 T-150 Nextcloud Talk (NC Talk), `#nc-talk/<instance>` (owner approved, 2026-12-23; T-152 renamed it from `#talk`, owner, 2026-12-24): an ordinary account and long polling, text only
+  - Built: v1, [the guide](../../docs/agents/nc-talk.md#what-it-does); event kinds in the shared subscription rules, and [the agent's edits, deletions, reactions and members](../../docs/agents/nc-talk.md#edits-reactions-and-members); `react` on any message, and [`edit` and `delete` on a session's own posts](../../docs/agents/nc-talk.md#edit-or-delete-a-post)
   - Not in scope: reactions to other people's messages as events, people who came by a public link, guests, files, calls
 - ⏳ B.27b Google Chat, moved from [R1 B.27](../R1.0-Release/TODO.md#bundled-agents) (owner, 2026-11-01: "we need corp acct. cant use personal")
   - Builds: the [Google Chat plan](google-chat.md#proposed-methods-for-approval); technical choices decided

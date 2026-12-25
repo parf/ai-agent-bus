@@ -15,14 +15,14 @@ import (
 // Compare actual parser/handler checks with both package-help forms. This pins
 // metadata to executable grammar, rather than keeping two expected method lists.
 func TestBundledMetadataHelpMatchesExecutableMethods(t *testing.T) {
-	for _, name := range []string{"slack", "telegram", "talk", "systemd", "git", "server-info", "logwatch", "debug", "tmux-sessions"} {
+	for _, name := range []string{"slack", "telegram", "nc-talk", "systemd", "git", "server-info", "logwatch", "debug", "tmux-sessions"} {
 		t.Run(name, func(t *testing.T) {
 			dir := filepath.Join("..", "..", "agents", name)
-			if name != "slack" && name != "telegram" && name != "talk" && name != "debug" {
+			if name != "slack" && name != "telegram" && name != "nc-talk" && name != "debug" {
 				dir = filepath.Join("..", "..", "agents", "standalone", name)
 			}
 			var command *exec.Cmd
-			if name == "slack" || name == "telegram" || name == "talk" {
+			if name == "slack" || name == "telegram" || name == "nc-talk" {
 				script := "import {KEYS} from " + "'" + filepath.ToSlash(filepath.Join(dir, "parse.ts")) + "'; console.log(JSON.stringify(Object.keys(KEYS).sort()))"
 				command = exec.Command("bun", "-e", script)
 			} else {

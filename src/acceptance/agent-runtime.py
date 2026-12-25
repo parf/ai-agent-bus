@@ -230,7 +230,7 @@ def check(root):
     output, _ = run(['python3', '-c', code, str(root / 'agents/debug/debug.py')], root)
     data = json.loads(output)
     assert 'selftest' in data['methods'] and data['version'] == own(root / 'agents/debug'), 'debug packaged handler/helper/version missing'
-    for agent in ('slack', 'telegram', 'talk'):
+    for agent in ('slack', 'telegram', 'nc-talk'):
         directory = root / 'agents' / agent
         manifest = json.loads((directory / 'agent.json').read_text())
         entry = directory / manifest['command'].removeprefix('./')

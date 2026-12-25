@@ -271,10 +271,10 @@
         "src/agents/slack/routing.ts"
       ]
     },
-    "agent_talk": {
+    "agent_nc_talk": {
       "tags": "L",
       "paths": [
-        "src/agents/talk/",
+        "src/agents/nc-talk/",
         "src/agents/telegram/group.ts",
         "src/agents/slack/daemon.ts",
         "src/agents/shared/asks.ts",
@@ -614,7 +614,7 @@
         "src/agents/sms-telnyx/package.sh",
         "src/agents/smtp/package.sh",
         "src/agents/telegram/package.sh",
-        "src/agents/talk/package.sh",
+        "src/agents/nc-talk/package.sh",
         "src/agents/transcribe/package.sh",
         "src/agents/voyage/package.sh",
         "src/agents/linear/package.sh",
@@ -1128,23 +1128,23 @@
         ]
       }
     ],
-    "agent_talk": [
+    "agent_nc_talk": [
       {
         "argv": [
           "bun",
           "test",
-          "agents/talk/parse.test.ts",
-          "agents/talk/api.test.ts",
-          "agents/talk/routing.test.ts",
-          "agents/talk/shape.test.ts",
-          "agents/talk/metadata.test.ts"
+          "agents/nc-talk/parse.test.ts",
+          "agents/nc-talk/api.test.ts",
+          "agents/nc-talk/routing.test.ts",
+          "agents/nc-talk/shape.test.ts",
+          "agents/nc-talk/metadata.test.ts"
         ]
       },
       {
         "argv": [
           "bun",
           "test",
-          "agents/talk/receive.test.ts",
+          "agents/nc-talk/receive.test.ts",
           "-t",
           "first start begins from now|long-polled from the id|read page by page|make a page short|goes on where it was|nothing is read before|never more polls|another server is never read|refused login is tried rarely|leads to the same"
         ],

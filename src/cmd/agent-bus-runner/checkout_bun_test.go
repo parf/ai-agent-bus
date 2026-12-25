@@ -31,8 +31,8 @@ func TestGitBundledTelegramAnswersWithTheDefaultSandbox(t *testing.T) {
 	checkoutBunAgent(t, "telegram")
 }
 
-func TestGitBundledTalkAnswersWithTheDefaultSandbox(t *testing.T) {
-	checkoutBunAgent(t, "talk")
+func TestGitBundledNCTalkAnswersWithTheDefaultSandbox(t *testing.T) {
+	checkoutBunAgent(t, "nc-talk")
 }
 
 func checkoutBunAgent(t *testing.T, agent string) {
@@ -49,7 +49,7 @@ func checkoutBunAgent(t *testing.T, agent string) {
 	src := filepath.Join(root, "src")
 	writeFile(t, filepath.Join(root, ".git"), "gitdir: fixture\n")
 	writeFile(t, filepath.Join(src, "go.mod"), "module fixture\n")
-	for _, path := range []string{"agents/slack", "agents/telegram", "agents/talk", "agents/shared", "clients/typescript/src", "internal/version"} {
+	for _, path := range []string{"agents/slack", "agents/telegram", "agents/nc-talk", "agents/shared", "clients/typescript/src", "internal/version"} {
 		if err := os.CopyFS(filepath.Join(src, path), os.DirFS(filepath.Join("..", "..", path))); err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func checkoutBunAgent(t *testing.T, agent string) {
 		expected = "@checkout_fixture (id 123)"
 	}
 	config := `{}`
-	if agent == "talk" {
+	if agent == "nc-talk" {
 		secret = "TALK_USER=checkout_fixture\nTALK_APP_PASSWORD=fixture\n"
 		config = `{"server":"` + provider + `"}`
 		expected = "checkout_fixture (Fixture) on " + provider + ": Nextcloud 35.0.4, Talk 25.0.10"

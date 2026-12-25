@@ -53,14 +53,14 @@ and it counts toward the subscription limit ([decision](../../../Plans/R1.0-Rele
 Persist only the current `sub.<id>` shape. Adapters refuse unsupported IDs,
 fields, journals and standalone counters before serving or forwarding; they
 never convert, guess, delete or replay that state. The TypeScript chat adapters
-(telegram, slack, talk) pass over one JSON key beside the rows, unread:
+(telegram, slack, nc-talk) pass over one JSON key beside the rows, unread:
 `notices`, set aside for what an agent writes on its own page. Current malformed
 filter values remain inert and visible, rather than becoming match-all.
 
 `SubscriptionError.code` is stable; prose is not the parity contract. Initial
 codes: `invalid_target`, `invalid_selector`, `invalid_filter`, `invalid_id`,
 `limit`, `not_found`, `not_author`, `admission_refused`, `admission_unavailable`,
-`store_unknown`. `#telegram`, `#slack` and `#talk` answer with the code alone, so
+`store_unknown`. `#telegram`, `#slack` and `#nc-talk` answer with the code alone, so
 one code is a whole sentence: `kinds= is not supported by this agent`, for a
 `sub add` that names kinds at an agent that offers none.
 State is reloaded after an uncertain KV mutation; no send is

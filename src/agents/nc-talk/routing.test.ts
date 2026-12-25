@@ -11,7 +11,7 @@ async function world(config: Config, matches: (m: TalkMessage) => boolean = () =
   const sent: Sent[] = [], said: { chat: string; reply: string; text: string }[] = [], forwarded: string[] = [], lines: string[] = [];
   let state: unknown, ids = 1000;
   const router = new TalkRouter({
-    self: "#talk/office", config: async () => config, get: async () => kept, set: async s => { state = structuredClone(s); }, log: l => lines.push(l),
+    self: "#nc-talk/office", config: async () => config, get: async () => kept, set: async s => { state = structuredClone(s); }, log: l => lines.push(l),
     send: async (route, body) => { sent.push({ ...route, body }); return `bus-${sent.length}`; },
     tell: async (chat, reply, text) => { said.push({ chat, reply, text }); return String(++ids); },
     forward: async m => { if (!matches(m)) return false; forwarded.push(m.text); return true; },
@@ -122,7 +122,7 @@ test("a session's answer returns as a Reply, and a Reply to that answer goes to 
   const w = await world(listed);
   await w.hear({ text: "go", reply_to: "50" });
   const { topic, tag } = Object.values(w.state().answers)[0] as any;
-  expect(topic).toBe("talk-router");
+  expect(topic).toBe("nc-talk-router");
   expect(await w.router.matchesReply({ topic, tag })).toBe(true);
   await w.router.answer({ message_id: "s1", from: "#a", topic, tag, body: "done" });
   expect(w.said).toEqual([{ chat: "team1234", reply: "101", text: "done\n\n#a" }]);
@@ -157,7 +157,7 @@ test("a post is on record as its session's own, whatever the session posted it f
   await w.router.answer({ message_id: "s1", from: "#a", topic, tag, body: "done" });
   await w.hear({ person: "bob", text: "hi", mentioned: true });
   expect(w.said.map(s => s.text)).toEqual(["done\n\n#a", "we do not know you"]);
-  expect([by("#a", "1001"), by("#a", "1002"), by("#talk/office", "1002")]).toEqual([true, false, false]);
+  expect([by("#a", "1001"), by("#a", "1002"), by("#nc-talk/office", "1002")]).toEqual([true, false, false]);
   // The next start knows it from what was stored, and it ends with the way back for a Reply.
   const next = await world(listed, () => false, JSON.stringify(w.state())), week = 7 * 24 * 3600 * 1000, now = Date.now;
   const after = (ms: number) => { try { Date.now = () => now() + ms; return next.router.postedBy("#a", "team1234", "50"); } finally { Date.now = now; } };

@@ -1,4 +1,4 @@
-// One request to a Nextcloud server's Talk API (docs/agents/talk.md#limits-and-errors).
+// One request to a Nextcloud server's Talk API (docs/agents/nc-talk.md#limits-and-errors).
 //
 // The address comes from Configuration and the login from the record's Secret, never from the
 // process environment, which is the runner's. The login travels in a header, so no error carries a
@@ -53,7 +53,7 @@ export class Stopped extends Error {
 }
 
 /** The name an administrator finds in the server's logs, with the version of the bus the agent was built with. */
-const userAgent = `agent-bus-talk/${VERSION}`;
+const userAgent = `agent-bus-nc-talk/${VERSION}`;
 // answer: for so long an answer is waited for. pause: for so long at most after a 429, before the second try.
 // reread: whether a read is asked again after a 5xx.
 const usual = { answerMs: 15_000, pauseMs: 30_000, reread: true };
@@ -132,7 +132,7 @@ const usualLogin: LoginTiming = { againMs: 60_000, answerMs: usual.answerMs, del
 /** The calls of one agent. Nextcloud counts every refused login against the whole address, and with it against
  *  everybody else behind that address. So one request alone tries a new login, for everybody who waits. A
  *  refused one is tried once more after a minute, and then, over a restart as well (`refusal`), no more until the
- *  Secret or the server changes. That makes a new login, which is another object (./talk.ts login). Only the last
+ *  Secret or the server changes. That makes a new login, which is another object (./nc-talk.ts login). Only the last
  *  refusal is kept, so a Secret from before is a new one too. */
 export class Talk {
   /** The refusal that stands for the login tried last. The receiver stores it, and gives it back at the start. */

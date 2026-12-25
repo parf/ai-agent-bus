@@ -1,9 +1,9 @@
-# Nextcloud Talk: your AI in your own chat server
+# Nextcloud Talk (NC Talk): your AI in your own chat server
 
 📌 **TL;DR:**
 - **Problem:** your AI gets stuck on a question ("deploy now?") while you are away, and your team's chats must stay on your own server.
 - **Outcome:** it asks in Nextcloud Talk; you press **Reply** and your answer goes back to the same AI conversation.
-- **Start:** ask it what it can do: `agent-bus help '#talk/office@node.example'` ([Try this first](#try-this-first)).
+- **Start:** ask it what it can do: `agent-bus help '#nc-talk/office@node.example'` ([Try this first](#try-this-first)).
 
 ## What it does
 
@@ -32,23 +32,23 @@ Use the complete name of your [enabled instance](#installing-it) in the commands
 - Ask it what it can do (read-only):
 
 ```sh
-agent-bus help '#talk/office@node.example'
+agent-bus help '#nc-talk/office@node.example'
 ```
 
 - See its account and server, and whether messages arrive (read-only):
 
 ```sh
-agent-bus call '#talk/office@node.example' whoami
+agent-bus call '#nc-talk/office@node.example' whoami
 ```
 
 ## Use examples
 
 | I want to… | Command |
 |---|---|
-| Ask Ann in a group, so that Talk notifies her | `agent-bus call '#talk/office@node.example' 'post #team @ann deploy now?'` |
+| Ask Ann in a group, so that Talk notifies her | `agent-bus call '#nc-talk/office@node.example' 'post #team @ann deploy now?'` |
 | Answer my AI | In Talk, **Reply** to its message |
 | Give a session a task from a group | In Talk, mention the account and use the session's tag: `@AI office #b check the backup` |
-| See the last five messages | `agent-bus call '#talk/office@node.example' 'read #team 5'` |
+| See the last five messages | `agent-bus call '#nc-talk/office@node.example' 'read #team 5'` |
 | Answer a certain message (JSON only) | `… '{"method":"post","channel":"#team","reply_to":4711,"text":"Done."}'` |
 | Show that a message was seen | `… 'react #team 4711 👍'` |
 | Correct or take back what this session posted | `… 'edit #team 4711 Deploy at five'`, `… 'delete #team 4711'` |
@@ -96,44 +96,44 @@ Paths follow [runner helpers](README.md#runner-helpers).
 1. Register it and store the login in **Secret**, without echoing the app password:
 
    ```sh
-   agent-bus register '#talk/office@node.example' --kind agent --allow '@owner'
+   agent-bus register '#nc-talk/office@node.example' --kind agent --allow '@owner'
    read -rsp 'App password: ' APP_PASSWORD; printf '\n'
    printf 'TALK_USER=%s\nTALK_APP_PASSWORD=%s\n' 'ai-office' "$APP_PASSWORD" |
-     agent-bus secret '#talk/office@node.example' -
+     agent-bus secret '#nc-talk/office@node.example' -
    unset APP_PASSWORD
    ```
 
 2. Say where your Nextcloud is. Plain `http://` is accepted only for a server on the runner's own host. Its loopback address is asked directly, whatever proxy the environment names.
 
    ```sh
-   agent-bus config '#talk/office@node.example' '{"server":"https://cloud.example"}'
+   agent-bus config '#nc-talk/office@node.example' '{"server":"https://cloud.example"}'
    ```
 
-3. Use the Talk package included with the bus installation. Add an [inventory](../runner/configuration.md#inventory) entry to `/var/lib/agent-bus/runner/agents.json`, keeping other entries:
+3. Use the `nc-talk` package included with the bus installation. Add an [inventory](../runner/configuration.md#inventory) entry to `/var/lib/agent-bus/runner/agents.json`, keeping other entries:
 
    ```json
-   {"talk": {"name": "#talk/office@node.example", "enabled": true}}
+   {"nc-talk": {"name": "#nc-talk/office@node.example", "enabled": true}}
    ```
 
 4. Give the runner this agent's own bus credential (not the app password):
 
    ```sh
-   agent-bus token '#talk/office@node.example' |
-     sudo -u agent-bus-runner sh -c 'umask 077; cat > /var/lib/agent-bus/runner/tokens/%23talk%2Foffice@node.example'
+   agent-bus token '#nc-talk/office@node.example' |
+     sudo -u agent-bus-runner sh -c 'umask 077; cat > /var/lib/agent-bus/runner/tokens/%23nc-talk%2Foffice@node.example'
    ```
 
 5. Reload and check; `whoami` names the account and the server. If `reload` reports the state `unconfigured`, the Secret or `server` is missing: the runner's journal says which. Fix it and reload.
 
    ```sh
    agent-bus call '#runner@node.example' reload
-   agent-bus call '#talk/office@node.example' whoami
+   agent-bus call '#nc-talk/office@node.example' whoami
    ```
 
 6. Look up the conversations and the ids of the people, and put them in the [Configuration](#configuration) as you see them there:
 
    ```sh
-   agent-bus call '#talk/office@node.example' channels
-   agent-bus call '#talk/office@node.example' 'users #abcd1234'
+   agent-bus call '#nc-talk/office@node.example' channels
+   agent-bus call '#nc-talk/office@node.example' 'users #abcd1234'
    ```
 
 7. Write to the account in Talk. Your message reaches the session you set as `route`; “we do not know you” means that you are not in `users`.
@@ -254,7 +254,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 <summary>Technical details: stops, limits and the load on your server</summary>
 
 - Each conversation watched live keeps one request open on the Nextcloud server, as an open Talk window does. `max_polls` limits them; the most recently active conversations come first, and a warning names those that are looked at every 10 seconds instead. That look notices messages only: [edits, reactions and members](#edits-reactions-and-members) there wait for the next message, and are lost when none comes for 24 hours.
-- In the server's logs every request carries the name `agent-bus-talk/` and the version of the bus.
+- In the server's logs every request carries the name `agent-bus-nc-talk/` and the version of the bus.
 - The first start begins from now. In a conversation the account is added to later, it begins at that moment.
 - After a stop, messages of the last 24 hours are handled in order. Older ones are skipped, and the log says how many.
 - The agent keeps its place in at most 5,000 conversations over a restart: first those with unread messages, then those in use, then the most recently active. In any other it goes on from its last look at the list, so what was written there meanwhile still arrives; a message, an edit or a reaction from the 30 seconds before that look can arrive twice.
@@ -281,14 +281,14 @@ Paths follow [runner helpers](README.md#runner-helpers).
 
 ## Who may use it
 
-- The bus allow list decides who may call the helper: `agent-bus manage '#talk/office@node.example' --add-allow 'bob@node.example'`.
+- The bus allow list decides who may call the helper: `agent-bus manage '#nc-talk/office@node.example' --add-allow 'bob@node.example'`.
 - ⚠️ Everybody on that list can read every conversation the account is in, and write there as the account. Add the account only where all of them may read, or run a second instance with its own account.
 - The `users` list decides who may talk to AI sessions from Talk.
 - Only the owner and maintainers may use `refused`. Each author manages their own subscriptions; direct Owners and Maintainers manage all.
 
 ## Warnings and alerts
 
-`#talk` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits, and one alert that it writes there itself. **Where** says where to find each of these.
+`#nc-talk` [serves itself](README.md#agents-that-serve-themselves), so its web page shows only its starts, stops and exits, and one alert that it writes there itself. **Where** says where to find each of these.
 
 | Where | When | What to do |
 |---|---|---|
@@ -330,7 +330,7 @@ Paths follow [runner helpers](README.md#runner-helpers).
 - A refused login is tried again when its Secret has changed, and a comment line is a change. This adds one and shows nothing of the Secret:
 
 ```sh
-OLD=$(agent-bus secret '#talk/office@node.example') &&
-  printf '%s\n# tried again: %s\n' "$OLD" "$(date)" | agent-bus secret '#talk/office@node.example' -
+OLD=$(agent-bus secret '#nc-talk/office@node.example') &&
+  printf '%s\n# tried again: %s\n' "$OLD" "$(date)" | agent-bus secret '#nc-talk/office@node.example' -
 unset OLD
 ```

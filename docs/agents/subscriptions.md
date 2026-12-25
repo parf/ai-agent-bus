@@ -18,7 +18,7 @@ Each helper decides only what a subscription watches:
 | [Logwatch](logwatch.md#what-it-does) | new lines from its log sources |
 | [Slack](slack.md#what-it-does) | messages in one channel, optionally from chosen authors, that @mention or reply under chosen people |
 | [Telegram](telegram.md#reply-routing) | messages in one chat |
-| [Nextcloud Talk](talk.md#reply-routing) | messages in one conversation, those of bots and guests too, and optionally its [edits, deletions, reactions and members](talk.md#edits-reactions-and-members) |
+| [Nextcloud Talk](nc-talk.md#reply-routing) | messages in one conversation, those of bots and guests too, and optionally its [edits, deletions, reactions and members](nc-talk.md#edits-reactions-and-members) |
 
 ## How to use it
 
@@ -60,7 +60,7 @@ The author's reach to the helper itself, the source, is checked again before eac
 | Source checked | Helpers |
 |---|---|
 | At `sub add` only | [`#bus`](bus.md#agent-logs), [`#eventlog`](eventlog.md), [`#logwatch`](logwatch.md#what-it-does) |
-| At `sub add` and before every send | [`#imap`](imap.md#what-it-does): its source is a mailbox, and an author whose reach to it is removed must stop receiving its mail; [`#slack`](slack.md#what-it-does), [`#telegram`](telegram.md#reply-routing) and [`#talk`](talk.md#reply-routing), whose shared TypeScript helper asks before every send |
+| At `sub add` and before every send | [`#imap`](imap.md#what-it-does): its source is a mailbox, and an author whose reach to it is removed must stop receiving its mail; [`#slack`](slack.md#what-it-does), [`#telegram`](telegram.md#reply-routing) and [`#talk`](nc-talk.md#reply-routing), whose shared TypeScript helper asks before every send |
 
 `#eventlog` also checks the application role when the subscription is created. Every helper checks that the target admits the forwarding sender before each send.
 
@@ -69,9 +69,9 @@ The author's reach to the helper itself, the source, is checked again before eac
 Every helper follows the shared behaviour and differs only where this table
 says. Telegram and Nextcloud Talk work like Slack.
 
-| Rule | [IMAP](imap.md#what-it-does) | [Logwatch](logwatch.md#what-it-does) | [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing), [Nextcloud Talk](talk.md#reply-routing) |
+| Rule | [IMAP](imap.md#what-it-does) | [Logwatch](logwatch.md#what-it-does) | [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing), [Nextcloud Talk](nc-talk.md#reply-routing) |
 |---|---|---|---|
-| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors, and `mentions=<names>` / `thread-reply=<names>` (ORed, then ANDed with `from=` and the filter), and Nextcloud Talk [`kinds=`](talk.md#edits-reactions-and-members), before the filter |
+| Calls | `sub add <target> [from=<sender>,…] [/regex/]`, matched on sender and subject; `from=` keeps only mail from the listed addresses or whole domains | `sub add <target> [filter]` | `sub add <channel or chat> <target> [filter]`; Slack also takes `from=` authors, and `mentions=<names>` / `thread-reply=<names>` (ORed, then ANDed with `from=` and the filter), and Nextcloud Talk [`kinds=`](nc-talk.md#edits-reactions-and-members), before the filter |
 | Delivery | each copy is tagged with its subscription id; the mail body is fetched once for all of them | every matching arrival is sent, repeated lines included | one copy per match |
 | Start | from the mailbox's next message at `sub add` | from now; history read at start is not sent | from now; Telegram and Nextcloud Talk after a restart still send what arrived while they were down |
 | Listing | shows the first UID in place of a selector, and `from=` with its `rejected` count when set | the shared row | adds the channel, and the reason for an invalid filter |

@@ -1,4 +1,4 @@
-// The instance's Configuration (docs/agents/talk.md#configuration), read as its own record:
+// The instance's Configuration (docs/agents/nc-talk.md#configuration), read as its own record:
 //
 //   { "server": "https://cloud.example", "default": "#team", "aliases": { "#team": "#abcd1234" } }
 //

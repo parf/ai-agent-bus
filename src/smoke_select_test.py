@@ -72,7 +72,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.whole('src/agents/shared/mail.py'), ({'agent_smtp', 'agent_imap'}, {'agent_pack'}))
         self.assertEqual(self.whole('src/agents/debug/debug.py'), ({'agent_debug'}, {'agent_pack'}))
         # Slack's fake daemon also serves the tests of the other chat agents.
-        chat = {'agent_slack', 'agent_discord', 'agent_telegram', 'agent_talk'}
+        chat = {'agent_slack', 'agent_discord', 'agent_telegram', 'agent_nc_talk'}
         self.assertEqual(self.whole('src/agents/slack/daemon.ts'), (chat, {'agent_pack'}))
         # The shared file's own tests stay a fast check beside the agents'.
         self.assertEqual(self.whole('src/agents/shared/change_sync.py'), ({'agent_filescan', 'agent_dbsync'}, {'agent_pack', 'agent_subscriptions'}))
@@ -121,7 +121,7 @@ class Selection(unittest.TestCase):
                       config['fast']['agent_pack'])
 
     def test_a_packager_or_the_bump_script_changing_runs_the_test_of_what_the_bump_counts(self):
-        for path in ('src/agents/talk/package.sh', 'src/agents/standalone/tmux-sessions/package.sh', 'src/agents/package-tree.sh',
+        for path in ('src/agents/nc-talk/package.sh', 'src/agents/standalone/tmux-sessions/package.sh', 'src/agents/package-tree.sh',
                      'src/agents/package.sh', '.ai-team/deploy-bump.sh', '.ai-team/tests/deploy-bump-ship-test.py'):
             with self.subTest(path=path):
                 self.assertEqual(self.plan([path], 'fast')['checks']['agent_pack'], 'fast')

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Subscriptions, SubscriptionError, type Row } from "../../agents/shared/subscriptions.ts";
 import { makeHandler } from "../server.ts";
 
-const IMAP = "#imap/work@fixture", SLACK = "#slack/work@fixture", DISCORD = "#discord/work@fixture", TALK = "#talk/work@fixture";
+const IMAP = "#imap/work@fixture", SLACK = "#slack/work@fixture", DISCORD = "#discord/work@fixture", TALK = "#nc-talk/work@fixture";
 const BARE = "#bare@fixture", LEGACY = "#legacy@fixture", BUS = "#bus";
 const alice = "aaaaaaaa", maintainer = "bbbbbbbb", empty = "cccccccc";
 const principal: Record<string, string> = { [alice]: "alice@fixture", [maintainer]: "maintainer@fixture", [empty]: "empty@fixture" };

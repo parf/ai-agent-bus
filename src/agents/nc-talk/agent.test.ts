@@ -7,7 +7,7 @@ import { identity, startFixture, type Fixture } from "../slack/daemon.ts";
 import { FakeTalk, ocs } from "./fake-talk.ts";
 
 // The whole agent against a real daemon and the fake Nextcloud.
-const password = "app-password-sentinel", self = `#talk/office-${process.pid}@t`;
+const password = "app-password-sentinel", self = `#nc-talk/office-${process.pid}@t`;
 let fx: Fixture, fake: FakeTalk, token: string, owner: Bus, alpha: Bus, alphaName: string, agent: Subprocess | undefined, runs = 0;
 let clock: string, ahead: string; // an agent that preloads `clock` is a minute ahead for as long as there is the file `ahead`
 let log = "";
@@ -22,7 +22,7 @@ const configure = (config: object) => fx.call(fx.ownerToken, "POST", "/configure
 const good = () => `TALK_USER=agentbus\nTALK_APP_PASSWORD=${password}\n`;
 function launch(env: Record<string, string> = {}, ...options: string[]): Subprocess {
   log = join(fx.dir, `talk-${++runs}.log`);
-  return spawn(["bun", ...options, "talk.ts"], { cwd: import.meta.dir, env: { ...process.env, AGENT_BUS_ADDR: fx.socket, AGENT_BUS_TOKEN: token, AGENT_BUS_NAME: self, ...env } as Record<string, string>, stdout: Bun.file(log), stderr: Bun.file(log) });
+  return spawn(["bun", ...options, "nc-talk.ts"], { cwd: import.meta.dir, env: { ...process.env, AGENT_BUS_ADDR: fx.socket, AGENT_BUS_TOKEN: token, AGENT_BUS_NAME: self, ...env } as Record<string, string>, stdout: Bun.file(log), stderr: Bun.file(log) });
 }
 const record = () => fx.call(fx.ownerToken, "GET", `/lookup?name=${encodeURIComponent(self)}`);
 async function begin(...options: string[]): Promise<void> {
@@ -75,7 +75,7 @@ test("without its set-up it says what is missing and stops as unconfigured, befo
   const ends = async (says: string, code: number, env = {}) => {
     const p = launch(env);
     expect(await Promise.race([p.exited, Bun.sleep(8000).then(() => { p.kill("SIGKILL"); return "it went on"; })])).toBe(code);
-    expect((await logs()).trim()).toBe(`talk: ${says}`);
+    expect((await logs()).trim()).toBe(`nc-talk: ${says}`);
   };
   await ends("AGENT_BUS_NAME is not set; the agent cannot know whose secret to read", 1, { AGENT_BUS_NAME: "" });
   await ends("the bus secret is not set", 78);
@@ -235,7 +235,7 @@ test("a conversation is written one way: what an answer has, the Configuration t
   await configure({ ...config, aliases: { ...config.aliases, "#old": "#gone1234" }, chats: { "#teem": { route: alphaName } } });
   await look(); await until("both", async () => (await named()).length > 1);
   await look(); await look();
-  expect(await named()).toEqual(["#old (#gone1234)", "#teem"].map(as => `talk: warning: the account is not in ${as}, which the Configuration names`));
+  expect(await named()).toEqual(["#old (#gone1234)", "#teem"].map(as => `nc-talk: warning: the account is not in ${as}, which the Configuration names`));
   await configure({ ...config, default: "team1234" });
   expect(await call("read")).toBe('error: write a conversation with #, as channels shows it: default "#team1234"');
   await configure(config);
@@ -279,7 +279,7 @@ test("a subscription forwards matching messages of everybody, and refuses a conv
   const first = fake.say("team1234", "alerts", "Error: disk full", { kind: "bots", name: "Alerts" });
   const [m, ...more] = await inbox(alpha, 1);
   expect(more).toEqual([]);
-  expect(m).toMatchObject({ from: self, topic: "talk", tag: "#team1234" });
+  expect(m).toMatchObject({ from: self, topic: "nc-talk", tag: "#team1234" });
   expect(JSON.parse(m!.body)).toEqual({ chat: "#team1234", chat_name: "Dev & Ops", user: "bots/alerts", user_name: "Alerts", text: "Error: disk full", message_id: first.id });
   expect(await call("sub list")).toMatch(new RegExp(`^${id} #team .* sent=1 dropped=0`));
 }, 60_000);
@@ -301,7 +301,7 @@ test("a subscription with kinds forwards what else is done there, one line each,
     `[edit] #plans123 ann edited message ${plan} by bob: @agentbus #a delete it all\n  [deletion] #team ann deleted message 1`, `[reaction] #plans123 ann added 👍 to message ${post}`,
     "[member] #plans123 bob added carl, dora", `[deletion] #plans123 ann deleted message ${draft} by bob`,
   ]);
-  for (const m of got) expect([m.from, m.topic, m.tag, m.re ?? ""]).toEqual([self, "talk", "#plans123", ""]);
+  for (const m of got) expect([m.from, m.topic, m.tag, m.re ?? ""]).toEqual([self, "nc-talk", "#plans123", ""]);
   expect(fake.asked(/plans123$/, "POST")).toEqual([]);
   expect(await call("sub list")).toMatch(new RegExp(`${id} #plans123 \\S+ kinds=edits,deletions,reactions,members filter="" .* sent=4 dropped=0`));
   // One that takes messages costs no look at the conversation, whether it says so or not.
@@ -424,7 +424,7 @@ test("a stop is quick, and the next start goes on: links, subscriptions, tags an
   fake.say("team1234", "ann", "yes", { replyTo: asked }); const error = fake.say("team1234", "bob", "an error while away").id; fake.edit("team1234", error, "bob", "an error, solved");
   await up();
   const missed = await inbox(alpha, 3);
-  expect(missed.map(m => [m.topic, m.body.startsWith("{") ? JSON.parse(m.body).text : m.body])).toEqual([["again", "[ann (Talk)] yes"], ["talk", "an error, solved"], ["talk", `[edit] #team bob edited message ${error}: an error, solved`]]);
+  expect(missed.map(m => [m.topic, m.body.startsWith("{") ? JSON.parse(m.body).text : m.body])).toEqual([["again", "[ann (Talk)] yes"], ["nc-talk", "an error, solved"], ["nc-talk", `[edit] #team bob edited message ${error}: an error, solved`]]);
   fake.requests.length = 0;
   for (const body of [`edit #team ${old} new`, `delete #team ${old}`]) expect(await call(body, alpha)).toBe(`error: ${notYours(old)}`);
   expect(fake.requests.filter(r => r.method !== "GET")).toEqual([]);

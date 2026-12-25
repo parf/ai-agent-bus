@@ -448,7 +448,7 @@ test("the notice follows an alert that the bus perhaps took, and not one that it
 });
 
 test("the bus took an entry when it answers so, refused it when it answers an error, and said nothing otherwise", async () => {
-  const written = (answer: () => unknown) => pageEntry({ call: async () => answer() } as any, "#talk/test@node")("alert", "stopped");
+  const written = (answer: () => unknown) => pageEntry({ call: async () => answer() } as any, "#nc-talk/test@node")("alert", "stopped");
   expect(await written(() => ({ kind: "answer", message: { body: "ok" } }))).toBe(true);
   expect(await written(() => ({ kind: "answer", message: { body: "error: the log is not yours" } }))).toBe(false);
   expect(await written(() => ({ kind: "timeout" }))).toBeUndefined();
@@ -1254,7 +1254,7 @@ for (const how of ["by a held poll", "from the list", "after a stop"]) test(`a m
   const note = (line: string) => [...outcome].find(([token]) => line.includes(token))![1].push(line);
   let ids = 9000;
   const router = new TalkRouter({
-    self: "#talk/office", config: async () => config, get: async () => undefined, set: async () => {}, log: line => logged.push(line),
+    self: "#nc-talk/office", config: async () => config, get: async () => undefined, set: async () => {}, log: line => logged.push(line),
     send: async (route, body) => { note(`${[route.to, route.topic, route.tag, route.re].filter(Boolean).join(" ")}: ${body.replace(/(conversation #\w+),.*/, "$1")}`); return "sent"; },
     tell: async (chat, _, text) => { note(`answer in ${chat}: ${text}`); return String(++ids); },
     forward: async m => { if (!m.text.includes("error")) return false; note(`forward: ${m.person}: ${m.text}`); return true; },

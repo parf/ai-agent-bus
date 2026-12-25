@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// The Nextcloud Talk agent (docs/agents/talk.md): one process that serves itself over the bus and puts
-// one Nextcloud account's conversations behind #talk/<instance>@<realm>.
+// The Nextcloud Talk agent (docs/agents/nc-talk.md): one process that serves itself over the bus and puts
+// one Nextcloud account's conversations behind #nc-talk/<instance>@<realm>.
 //
 // The Secret and the Configuration are read for each call, so a change reaches the next one without a
 // restart, and a call never mixes two of them. Each call has one deadline, its caller's. Every method
@@ -26,7 +26,7 @@ import { TalkRouter } from "./routing.ts";
 import { capabilitiesPath, chatPath, DeadlinePassed, LoginRefused, mePath, messagePath, NoAnswer, noTalk, reactionPath, roomPath, sameLogin, signedIn, Talk, whyNoList, whyNot, type Answer, type Login, type Request } from "./talkapi.ts";
 
 loopbackDirect(); // a Nextcloud on the runner's own host is asked directly, whatever proxy the environment names
-const log = (line: string): void => console.error(`talk: ${line}`);
+const log = (line: string): void => console.error(`nc-talk: ${line}`);
 const name = (process.env.AGENT_BUS_NAME ?? "").trim().toLowerCase();
 if (!name) {
   log("AGENT_BUS_NAME is not set; the agent cannot know whose secret to read");
@@ -109,14 +109,14 @@ async function forward(m: TalkMessage, room: Room): Promise<boolean> {
     chat: `#${room.token}`, ...(room.title ? { chat_name: room.title } : {}), user: m.person, ...(m.name ? { user_name: m.name } : {}),
     text: m.text, message_id: Number(m.id), ...(m.reply_to ? { reply_to: Number(m.reply_to) } : {}),
   });
-  return (await subscriptions.deliver(room.token, m.person, m.text, body, "talk")).matched > 0;
+  return (await subscriptions.deliver(room.token, m.person, m.text, body, "nc-talk")).matched > 0;
 }
 /** What was done there besides writing is for subscriptions alone: it is no Reply, and nobody gets an answer to it. */
 async function happened(e: TalkEvent, room: Room): Promise<void> {
   const { aliases, chats } = await configuration();
   if (own(chats, room.token)?.handler === "drop") return;
   const where = Object.keys(aliases).find(alias => aliases[alias] === room.token) ?? `#${room.token}`;
-  await tell(e, where, (line, seen) => subscriptions.deliver(room.token, e.person, seen, line, "talk", { kind: e.kind }));
+  await tell(e, where, (line, seen) => subscriptions.deliver(room.token, e.person, seen, line, "nc-talk", { kind: e.kind }));
 }
 
 /** Post once; the id of the new message, or why there is none. */

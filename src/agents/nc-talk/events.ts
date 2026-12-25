@@ -1,4 +1,4 @@
-// What was done in a conversation, besides writing (docs/agents/talk.md#edits-reactions-and-members): a message was
+// What was done in a conversation, besides writing (docs/agents/nc-talk.md#edits-reactions-and-members): a message was
 // edited or deleted, somebody reacted to a post of the account, people came or went. Talk writes each as a row of its
 // own kind. The sentence in such a row is translated and not used, only its kind and its ids are.
 //

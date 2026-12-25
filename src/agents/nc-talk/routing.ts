@@ -1,4 +1,4 @@
-// Which session hears a message (docs/agents/talk.md#reply-routing). The order is the shared router's:
+// Which session hears a message (docs/agents/nc-talk.md#reply-routing). The order is the shared router's:
 // a Reply to a session's post, a leading tag, subscriptions, the conversation's route, the default one.
 //
 // A Talk account sees everything said in its conversations, so the router gets only what is meant for
@@ -34,7 +34,7 @@ export class TalkRouter extends Router<string> {
   constructor(private readonly talk: Deps) {
     const origin = new WeakMap<Incoming<string>, { m: TalkMessage; room: Room }>(), stored: { posts: Posts } = { posts: {} };
     super({
-      ...talk, platform: { label: "Talk", name: "Talk", topic: "talk-router" }, refusedNotice,
+      ...talk, platform: { label: "Talk", name: "Talk", topic: "nc-talk-router" }, refusedNotice,
       fallback: async message => { const o = origin.get(message); return o ? talk.forward(o.m, o.room) : false; },
       get: async () => {
         const raw = await talk.get();

@@ -113,7 +113,7 @@ SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages pro
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename light_client face_tests web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
-  agent_slack agent_telegram agent_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
+  agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
   case " ${SHARDS[*]} " in
     *" $SHARD "*) ;;
@@ -143,7 +143,7 @@ if [ -n "$SHARD" ] && ! smoke_shard_has_daemon "$SHARD"; then unset PORT; fi
 
 if [ -n "${SMOKE_TEST_PATTERN:-}" ]; then
   case "$SHARD" in
-    agent_slack|agent_telegram|agent_talk|agent_discord) echo "FILTERED mutant shard [$SHARD]: $SMOKE_TEST_PATTERN" ;;
+    agent_slack|agent_telegram|agent_nc_talk|agent_discord) echo "FILTERED mutant shard [$SHARD]: $SMOKE_TEST_PATTERN" ;;
     *) echo "SMOKE_TEST_PATTERN is only for a Bun agent mutant shard, never a full gate" >&2; exit 2 ;;
   esac
 fi

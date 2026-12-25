@@ -27,7 +27,7 @@ someone reads them) or an **agent** directly, which may be an AI session.
 
 | Source | Forwards |
 |---|---|
-| [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing), [Nextcloud Talk](talk.md#reply-routing) | Replies, tags and matching channel messages to sessions |
+| [Slack](slack.md#what-it-does), [Telegram](telegram.md#reply-routing), [Nextcloud Talk](nc-talk.md#reply-routing) | Replies, tags and matching channel messages to sessions |
 | [Logwatch](logwatch.md#what-it-does) | Matching log lines to subscribers |
 | [IMAP](imap.md#what-it-does) | Future-mail subscriptions or one manual `publish` to its configured target ([who may subscribe](imap.md#who-may-use-it)) |
 | [Fetch](fetch.md#what-it-does) | A page as readable text or Markdown, or a raw `curl` request, scoped by instance site lists |
@@ -78,6 +78,7 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#imap`](imap.md) — Read your mail from a private cache without giving callers the mailbox password. Sync, list, search and read mail, set Seen status, and subscribe an agent to new mail. Start with sync, then list.
 - [`#linear`](linear.md) — Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.
 - [`#logwatch`](logwatch.md) — Find useful events without reading every host log. Review retained lines, search them or forward new matches. Start with sources and tail; marks and retained history are lost on restart.
+- [`#nc-talk`](nc-talk.md) — Put your AI in your Nextcloud Talk (NC Talk) conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.
 - [`#qdrant`](qdrant.md) — Search and manage a Qdrant vector store without holding its key. Call the Qdrant API within your read, write or admin role. Start with request GET /collections.
 - [`#rag`](rag.md) — Store namespaced documents and retrieve evidence by keyword, meaning or both. Start with free capabilities, then configure prompts and upsert records with their source path.
 - [`#say`](say.md) — Make sound on this machine's speakers, for the person sitting at it. Play a named sound or an audio file, or speak text in a Deepgram or local voice. Start with sounds, then play a name; devices picks the speaker.
@@ -86,7 +87,6 @@ A subscription forwards each new mail by itself; nothing is forwarded until some
 - [`#sms-telnyx`](sms.md) — Send one text message without handing callers the Telnyx key. The body is {to,text} or \<to> \<text>. An unknown result is never retried; start with send.
 - [`#smtp`](smtp.md) — Send an email through a configured account without handing callers its password. Submit one message and learn whether it was accepted, partly accepted, refused or unknown; TLS is verified. Start with send.
 - [`#systemd`](systemd.md) — Find service failures and control the services this instance permits. Inspect status and logs, then start, stop or reload a selected unit. Start with failed or status; changes stay within the configured scope and require the appropriate role.
-- [`#talk`](talk.md) — Put your AI in your Nextcloud Talk conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.
 - [`#telegram`](telegram.md) — Put your AI in your Telegram chats. Post and read messages, and route replies to the right session. Start with whoami, then post.
 - [`#tmux-sessions`](tmux-sessions.md) — Organize long-running work in named terminal windows. Inspect configured windows and start, stop or restart them together or separately. Start with list; each window runs its configured command in one tmux session.
 - [`#transcribe`](transcribe.md) — Turn speech into text without giving callers the Deepgram key. Send a link to an audio file, or the audio itself as base64. Start with transcribe and an https link.
@@ -104,7 +104,7 @@ An **agent** is a small helper with a name, such as `#systemd@node.example`. The
 | [Bus](bus.md) | Inside the daemon; nothing to install | Any bus caller, with their own authority |
 | [Slack](slack.md) | Runner; Slack app and tokens | Admin installs; people and AIs use it |
 | [Telegram](telegram.md) | Runner; a Telegram bot token | Admin installs; listed people and AIs use it |
-| [Nextcloud Talk](talk.md) | Runner; a Nextcloud account of its own | Admin installs; listed people and AIs use it |
+| [Nextcloud Talk](nc-talk.md) | Runner; a Nextcloud account of its own | Admin installs; listed people and AIs use it |
 | [Systemd](systemd.md) | Own service; root to manage units | Admin installs, or a [dedicated instance](systemd.md#dedicated-instances) per team; permitted operators and AIs |
 | [Git](git.md) | Own service; an account that reads the code | Admin installs; permitted developers and AIs |
 | [Server-info](server-info.md) | Own service; normally no root | Admin installs; permitted people and AIs read it |
@@ -217,7 +217,7 @@ Each agent keeps a short record of what went wrong, at three levels, for its Own
 
 Old entries expire. Agents with their own Linux service, and `#bus`, get no runner entries. Each agent's page lists its own under **Warnings and alerts**.
 
-- `#dbsync`, `#debug`, `#discord`, `#filescan`, `#logwatch`, `#rag`, `#slack`, `#talk`, `#telegram` and `#webhook` carry out a request even when its sender can't be told, and their log in the journal says `could not send`.
+- `#dbsync`, `#debug`, `#discord`, `#filescan`, `#logwatch`, `#nc-talk`, `#rag`, `#slack`, `#telegram` and `#webhook` carry out a request even when its sender can't be told, and their log in the journal says `could not send`.
 - A request that got no answer may have been carried out: check before you send it again.
 
 ### Agents that serve themselves

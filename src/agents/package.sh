@@ -7,7 +7,7 @@ mkdir -p "$dest/agents"
 dest=$(realpath "$dest")
 "$here/slack/package.sh" "$dest/agents/slack"
 "$here/telegram/package.sh" "$dest/agents/telegram"
-"$here/talk/package.sh" "$dest/agents/talk"
+"$here/nc-talk/package.sh" "$dest/agents/nc-talk"
 "$here/ai/package.sh" "$dest/agents/ai"
 "$here/voyage/package.sh" "$dest/agents/voyage"
 "$here/bedrock/package.sh" "$dest/agents/bedrock"
