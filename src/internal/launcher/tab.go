@@ -73,7 +73,8 @@ type Tab struct {
 	chosen, env, bus, dir      string
 	state                      string
 	deaf                       bool
-	shown                      string // the last title written
+	shown                      string // the last title written, or "" when it may be gone
+	ran                        bool   // a program has run under it
 	later                      *time.Timer
 	closed                     bool
 	changed                    chan struct{} // of one place
@@ -176,10 +177,19 @@ func (t *Tab) set(change func()) {
 	}
 }
 
-// Again is for a program that starts now, and set does the same after every event:
-// Claude writes its title at its start and when that changes, which nobody tells the
-// launcher. It never answers one of the launcher's, so the two cannot go on in turns.
-func (t *Tab) Again() { t.set(func() {}) }
+// Again is for a program that starts now. The one before it may have cleared the title
+// as it ended, as OpenCode does with its own turned off, so the title is written whatever
+// it was. Where it is shared, set does the same after every event: Claude writes its title
+// at its start and when that changes, which nobody tells the launcher. It never answers
+// one of the launcher's, so the two cannot go on in turns.
+func (t *Tab) Again() {
+	t.set(func() {
+		if t.ran {
+			t.shown = ""
+		}
+		t.ran = true
+	})
+}
 
 // again writes the title after each of the waits, instead of what was still to come.
 // The caller has t.mu.
@@ -220,8 +230,8 @@ func words(of ...string) string {
 	return strings.Join(slices.DeleteFunc(of, func(s string) bool { return s == "" }), " ")
 }
 
-// show writes the title when it is another one, and has the commands follow. One that
-// is shared it writes always. The caller has t.mu, or is alone.
+// show writes the title when it is another one or may be gone, and has the commands
+// follow. One that is shared it writes always. The caller has t.mu, or is alone.
 func (t *Tab) show() {
 	title := words(t.glyph(), t.mark(), t.labels().Current)
 	changed := title != t.shown

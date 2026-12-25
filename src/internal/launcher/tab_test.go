@@ -281,5 +281,11 @@ func TestTheLaunchersTitleIsTheLastInHerdr(t *testing.T) {
 		if got := wrote(); len(got) != 2 {
 			t.Errorf("%s has the title to itself: %q", what, got)
 		}
+		alone.Again() // the program before it may have cleared the title
+		alone.State(MarkNone)
+		time.Sleep(50 * time.Millisecond)
+		if got := wrote(); len(got) != 3 || got[2] != got[1] {
+			t.Errorf("%s starts again: %q", what, got)
+		}
 	}
 }

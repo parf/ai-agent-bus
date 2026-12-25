@@ -226,6 +226,35 @@ func TestNobodyReadsOnATerminal(t *testing.T) {
 	s.left()
 }
 
+// A program may clear the terminal's title as it ends, as OpenCode does: the next one
+// starts under the launcher's again, after a reset and after a crash.
+func TestTheTitleAfterAProgramThatClearsIt(t *testing.T) {
+	t.Parallel()
+	const program = `trap 'printf "\033]0;\007"; exit 3' TERM USR1; while :; do sleep 0.05; done`
+	s := newOffice(t).whole(t).open("go", program, "", "TERM=xterm", "RUN_RESTART=1")
+	titles := regexp.MustCompile("\x1b\\]0;[^\a]*\a")
+	pid := s.up("up")
+	for _, end := range []string{"a reset", "a crash"} {
+		before := len(s.said())
+		if end == "a reset" {
+			s.reset("")
+		} else {
+			syscall.Kill(pid, syscall.SIGUSR1)
+		}
+		pid = s.again(pid)
+		var got []string
+		for end := time.Now().Add(5 * time.Second); (len(got) == 0 || got[len(got)-1] == "\x1b]0;\a") && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			got = titles.FindAllString(s.said()[before:], -1)
+		}
+		if !slices.Contains(got, "\x1b]0;\a") || got[len(got)-1] != "\x1b]0;✴️ mine\a" {
+			t.Errorf("titles after %s: %q, want the launcher's last", end, got)
+		}
+	}
+	s.cmd.Process.Signal(syscall.SIGTERM)
+	s.code()
+	s.left()
+}
+
 // When the new conversation cannot be made, the old one goes on, and the person
 // is told so.
 func TestAResetThatFails(t *testing.T) {
