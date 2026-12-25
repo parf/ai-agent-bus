@@ -10,6 +10,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
 
 // heldBody lets a test act between a request's authentication, which reads
@@ -266,5 +267,69 @@ func TestRequestsNoTokenMadeAreNotCheckedAgain(t *testing.T) {
 	w = postAfter(s.Handler(), "/enrol", stray, `{"name":"person@vouched"}`, func() {})
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"nonce"`) {
 		t.Errorf("a key login was refused: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// withStore is withAgent on a bus that keeps KV values.
+func withStore(t *testing.T) (*core.Bus, *Server, func(string) string) {
+	t.Helper()
+	b := core.New()
+	if err := b.Persistence(memory.NewState()); err != nil {
+		t.Fatal(err)
+	}
+	s, tok := serverFor(t, b, "admin@h")
+	known(t, b, "alice@h")
+	reg := httptest.NewRequest("POST", "/register", strings.NewReader(`{"kind":"agent","name":"#svc@h"}`))
+	reg.Header.Set(HeaderToken, tok("alice@h"))
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, reg)
+	if w.Code != 200 {
+		t.Fatalf("register: %d %s", w.Code, w.Body.String())
+	}
+	return b, s, tok
+}
+
+func kvValueOf(b *core.Bus, name string) string {
+	v, err := b.KVGet("alice@h", "#svc@h", ports.KVString, name)
+	if err != nil {
+		return ""
+	}
+	return string(v.Bytes)
+}
+
+// A KV write whose body arrives after two rotations of the caller's token is
+// refused and writes nothing; one under way during a single rotation is made.
+func TestAStalledKVWriteOnACredentialRetiredMeanwhileWritesNothing(t *testing.T) {
+	b, s, tok := withStore(t)
+	w := postAfter(s.Handler(), "/kv/set", tok("admin@h"), `{"record":"#svc@h","name":"k","value":"stalled"}`, func() { rotateTwice(t, s, "admin@h") })
+	if w.Code != http.StatusUnauthorized || kvValueOf(b, "k") != "" {
+		t.Errorf("a KV write on a token retired meanwhile: %d %s, stored %q", w.Code, w.Body.String(), kvValueOf(b, "k"))
+	}
+	w = postAfter(s.Handler(), "/kv/set", tok("admin@h"), `{"record":"#svc@h","name":"k","value":"once"}`, func() {
+		if _, err := s.tokens.Rotate("admin@h"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if w.Code != 200 || kvValueOf(b, "k") != "once" {
+		t.Errorf("a KV write under way during one rotation: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// On the socket, a request an owned agent's token made is checked again too:
+// refused after two rotations of that token, made after one.
+func TestAStalledSocketRequestOnAnAgentsRetiredTokenIsRefused(t *testing.T) {
+	b, s, tok := withStore(t)
+	alice, _ := protocol.ParseName("alice@h")
+	w := postAfter(s.HandlerFor(alice), "/kv/set", tok("#svc@h"), `{"record":"#svc@h","name":"a","value":"stalled"}`, func() { rotateTwice(t, s, "#svc@h") })
+	if w.Code != http.StatusUnauthorized || kvValueOf(b, "a") != "" {
+		t.Errorf("a socket request on an agent token retired meanwhile: %d %s, stored %q", w.Code, w.Body.String(), kvValueOf(b, "a"))
+	}
+	w = postAfter(s.HandlerFor(alice), "/kv/set", tok("#svc@h"), `{"record":"#svc@h","name":"a","value":"once"}`, func() {
+		if _, err := s.tokens.Rotate("#svc@h"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if w.Code != 200 || kvValueOf(b, "a") != "once" {
+		t.Errorf("a socket request under way during one rotation: %d %s", w.Code, w.Body.String())
 	}
 }
