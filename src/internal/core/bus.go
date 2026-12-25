@@ -164,6 +164,8 @@ type inbox struct {
 
 	queue   []protocol.Envelope
 	waiters []*waiter
+	// kept is the message its confirming reader was handed last (kept.go).
+	kept *keptMessage
 	// Reader transitions are recorded under the delivery lock.
 	zeroReadersSince time.Time
 	readerChanged    chan struct{}
@@ -2259,6 +2261,9 @@ func (b *Bus) ConsumeAs(ctx context.Context, caller, name, topic, tag string, fi
 type Delivery struct {
 	protocol.Envelope
 	inbox *inbox
+	// Again says that this message was handed out before and not confirmed
+	// (kept.go).
+	Again bool
 }
 
 // ConsumeAddressed is ConsumeAs that may also take only the messages sent to
@@ -2316,6 +2321,12 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 
 	host, _ := ctx.Value(hostKey{}).(string)
 	now := time.Now()
+	if !filtered {
+		if e, again := b.fromKept(in, ctx, share, now); again {
+			b.unlock()
+			return Delivery{e, in, true}, nil
+		}
+	}
 	for i, e := range in.queue {
 		// A reply kept for its caller's filtered reader stays queued past
 		// an unfiltered one (reply_hold.go).
@@ -2331,8 +2342,11 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 			if host != "" {
 				in.noteHost(host, time.Now())
 			}
+			if _, asks := confirming(ctx); asks && !filtered && !share {
+				in.kept = &keptMessage{e, now}
+			}
 			b.unlock()
-			return Delivery{e, in}, nil
+			return Delivery{Envelope: e, inbox: in}, nil
 		}
 	}
 	// A reader that cancelled is no reader: its waiter must not make this one
@@ -2376,7 +2390,11 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	if call != nil {
 		return b.waitCallReply(ctx, in, w, call)
 	}
-	return b.waitReply(ctx, in, w)
+	d, err := b.waitReply(ctx, in, w)
+	if err == nil {
+		b.keep(ctx, d, filtered, share)
+	}
+	return d, err
 }
 
 func (b *Bus) waitReply(ctx context.Context, in *inbox, w *waiter) (Delivery, error) {
@@ -2397,7 +2415,7 @@ func (b *Bus) waitReply(ctx context.Context, in *inbox, w *waiter) (Delivery, er
 // handed returns a cancelled poll's message to its inbox in arrival order.
 // A wait that merely timed out still has its reader and keeps the message.
 func (b *Bus) handed(in *inbox, w *waiter, e protocol.Envelope, ctx context.Context) (Delivery, error) {
-	d := Delivery{e, in}
+	d := Delivery{Envelope: e, inbox: in}
 	if !w.gone() {
 		return d, nil
 	}
@@ -2419,6 +2437,12 @@ func (b *Bus) Requeue(d Delivery) {
 	in, e := d.inbox, d.Envelope
 	if in == nil || in.name == "" || e.ID == "" {
 		return
+	}
+	if d.Again {
+		return // it is still kept, and handed out again at the next read
+	}
+	if in.kept != nil && in.kept.ID == e.ID {
+		b.unkeep(in)
 	}
 	in.out--
 	now := time.Now()

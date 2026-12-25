@@ -1057,8 +1057,28 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		}
 		asksOnly = true
 	}
+	// `confirm` is a reader that confirms: its value is the message its
+	// session has, and `take=none` confirms that alone
+	// (docs/04-messaging.md#confirmed-hand-over).
+	if q.Has("take") {
+		if q.Get("take") != "none" || !q.Has("confirm") {
+			s.bus.RecordRefusal(inbox)
+			s.reply(w, nil, fmt.Errorf("%w: take=none goes with confirm, and take has no other value", core.ErrBadName))
+			return
+		}
+		if err := s.bus.Confirm(caller.String(), inbox, q.Get("confirm")); err != nil {
+			s.bus.RecordRefusal(inbox)
+			s.reply(w, nil, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), wait)
 	defer cancel()
+	if q.Has("confirm") {
+		ctx = core.WithConfirm(ctx, q.Get("confirm"))
+	}
 	if host != "" {
 		ctx = core.WithHost(ctx, host)
 	}
@@ -1098,8 +1118,14 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if delivery.Again {
+		w.Header().Set(AgainHeader, "1")
+	}
 	s.reply(w, delivery.Envelope, err)
 }
+
+// AgainHeader marks a message that its confirming reader was handed before.
+const AgainHeader = "Agent-Bus-Again"
 
 // codes is the one place a refusal becomes a status. A handler that decides
 // this for itself is a handler that will disagree with the next one, and the

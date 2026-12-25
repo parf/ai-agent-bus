@@ -58,6 +58,11 @@ type Read struct {
 	Said                    string        // a wait as its caller wrote it, for the daemon to judge; it goes before Wait
 	Share, AsksOnly         bool
 	Call                    string // the id of the accepted message whose answer is awaited
+	// Confirms is a reader whose last message the bus keeps until a later read
+	// names it in Confirm, and hands out again otherwise
+	// (docs/04-messaging.md#confirmed-hand-over).
+	Confirms bool
+	Confirm  string
 }
 
 func (r Read) query() url.Values {
@@ -78,6 +83,9 @@ func (r Read) query() url.Values {
 	if r.AsksOnly {
 		q.Set("asks", "only")
 	}
+	if r.Confirms {
+		q.Set("confirm", r.Confirm)
+	}
 	return q
 }
 
@@ -85,6 +93,8 @@ func (r Read) query() url.Values {
 type Message struct {
 	protocol.Envelope
 	Raw json.RawMessage
+	// Again is a message that a confirming reader was handed before.
+	Again bool
 }
 
 const letGo = 5 * time.Second // for the daemon to answer a read that was given up
@@ -152,11 +162,38 @@ func (c *Client) Consume(ctx context.Context, r Read) (*Message, error) {
 	if resp.StatusCode >= 300 {
 		return nil, c.refusal(HideInternal(data, resp.StatusCode), resp.StatusCode)
 	}
-	m := &Message{Raw: data}
+	m := &Message{Raw: data, Again: resp.Header.Get("Agent-Bus-Again") == "1"}
 	if err := json.Unmarshal(data, &m.Envelope); err != nil {
 		return nil, c.failed(fmt.Errorf("the daemon sent something that is not an envelope: %w", err))
 	}
 	return m, nil
+}
+
+// Confirm tells the bus that this reader's session has message id, and takes
+// nothing: a confirming reader that ends says so last.
+func (c *Client) Confirm(ctx context.Context, inbox, id string) error {
+	q := url.Values{"confirm": {id}, "take": {"none"}}
+	if inbox != "" {
+		q.Set("inbox", inbox)
+	}
+	if err := c.Ready(ctx); err != nil {
+		return c.failed(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", c.url("/consume", q), nil)
+	if err != nil {
+		return c.failed(err)
+	}
+	c.sign(req)
+	resp, err := c.poll.Do(req)
+	if err != nil {
+		return c.failed(Unreachable{err})
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		return c.refusal(HideInternal(data, resp.StatusCode), resp.StatusCode)
+	}
+	return nil
 }
 
 // closeWrite tells the other end that nothing more comes, and leaves the way

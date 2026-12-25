@@ -42,13 +42,13 @@ func (b *Bus) snapshot() ports.Snapshot {
 	for name, in := range b.inboxes {
 		// A blocked reader is not state: its connection died with the
 		// process, so it is not saved and not counted.
-		if in.in == 0 && in.out == 0 && len(in.queue) == 0 {
+		if in.in == 0 && in.out == 0 && len(in.queue) == 0 && in.kept == nil {
 			continue
 		}
 		s.Queues = append(s.Queues, ports.Queue{
 			Name: name, In: in.in, Out: in.out,
 			Dropped: in.dropped, Expired: in.expired,
-			Messages: append([]protocol.Envelope(nil), in.queue...),
+			Messages: in.saved(),
 			Activity: in.act.Save(in.totals()),
 		})
 	}
@@ -171,7 +171,7 @@ func (b *Bus) dirtyQueues(names []string) ([]ports.Queue, map[string]queueMark) 
 		qs = append(qs, ports.Queue{
 			Name: name, In: in.in, Out: in.out,
 			Dropped: in.dropped, Expired: in.expired,
-			Messages: append([]protocol.Envelope(nil), in.queue...),
+			Messages: in.saved(),
 			Activity: b.queueActivity(in),
 		})
 		marks[name] = m
