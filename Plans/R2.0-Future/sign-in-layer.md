@@ -37,6 +37,21 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 - **New people:** someone in the connected LDAP directory appears on the bus by themselves; for the other providers an administrator's rule decides [who gets in](../R1.2/oauth-login.md#who-gets-in).
 - **For the reverse direction,** offer OIDC first. An LDAP server is worth building only for a named program that can use nothing else.
 
+## Groups from LDAP
+
+Owner, 2026-12-25.
+
+- **The LDAP group itself:** the daemon Owner owns it, and only LDAP changes its members.
+- **Its mirror:** an administrator may create a bus group that mirrors it and name people as its [Maintainers](../../docs/01-identity-and-authority.md#record-authority), so that the head of a department manages the group on the bus without rights in LDAP.
+
+Example: LDAP has `developers`. The administrator creates `@developers` on the bus and makes the head of development its Maintainer.
+
+**Proposed way:** the mirror is an ordinary bus group with the LDAP group as a member, since [groups may contain groups](../../docs/01-identity-and-authority.md#groups).
+
+- People who join or leave in LDAP appear and disappear in the mirror by themselves.
+- The Maintainer adds others next to them, such as a contractor who is not in LDAP.
+- Someone who came from LDAP is removed in LDAP, not in the mirror.
+
 ## The bus as a sign-in system
 
 The mirror of outside sign-in, approved by the owner on 2026-12-25.
@@ -80,7 +95,5 @@ How a person proves who they are:
 ## Not yet decided
 
 - A script or service that runs on the person's own token, not an agent's: refusing that token when sign-in is closed stops it, and keeping the token leaves the person a way in.
-- Whether outside groups become bus groups.
 - The order. The owner agreed on 2026-12-25 to outside sign-in in R1.2, then the bus as a sign-in system, then LDAP with the daily check and handover. The reason above, given right after, speaks for the bus as a sign-in system first; not confirmed.
 - Whether these programs must still work without the bus, and what sign-in they have then.
-- Who owns a group that comes from LDAP. Proposed: the daemon Owner owns it, and only LDAP changes its members.
