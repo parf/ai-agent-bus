@@ -104,3 +104,20 @@ func TestCommands(t *testing.T) {
 		}
 	}
 }
+
+func TestPlain(t *testing.T) {
+	for args, want := range map[string]string{
+		"--dir x -m y":      "--continue -m y -- one",
+		"-c":                "--continue -- one",
+		"--session=ses_1 a": "--session ses_1 a -- one",
+	} {
+		own, err := ParseArgs(strings.Fields(args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := Plain("/bin/opencode", "/work", own, []string{"--", "one"}, []string{"A=b", "AGENT_BUS_TOKEN=x", "AB_TAB_TITLE=y"})
+		if got := strings.Join(cmd.Args[1:], " "); got != want || cmd.Dir != "/work" || strings.Join(cmd.Env, " ") != "A=b PWD=/work" {
+			t.Errorf("%s: %s in %s with %q", args, got, cmd.Dir, cmd.Env)
+		}
+	}
+}

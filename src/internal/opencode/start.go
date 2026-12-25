@@ -64,6 +64,28 @@ func ParseArgs(args []string) (a Args, err error) {
 	return a, nil
 }
 
+// personal is the person's environment for a program in dir, without the settings of
+// a launcher that this one was started under.
+func personal(env []string, dir string) []string {
+	env = slices.DeleteFunc(slices.Clone(env), func(set string) bool {
+		return strings.HasPrefix(set, "AGENT_BUS_") || strings.HasPrefix(set, "AB_TAB_TITLE=")
+	})
+	return append(env, "PWD="+dir)
+}
+
+// Plain is OpenCode where there is no bus: by itself, without a server of the
+// launcher's, in the conversation asked for or else the newest of dir. prompt is what
+// stands from "--" on.
+func Plain(program, dir string, own Args, prompt, env []string) *exec.Cmd {
+	which := []string{"--continue"}
+	if own.Session != "" {
+		which = []string{"--session", own.Session}
+	}
+	cmd := exec.Command(program, slices.Concat(which, own.Rest, prompt)...)
+	cmd.Dir, cmd.Env = dir, personal(env, dir)
+	return cmd
+}
+
 // Terminal is the command of the terminal program, in the conversation id of the
 // server at url. rest is Args.Rest and the first prompt, or what is left of them
 // after a reset.
