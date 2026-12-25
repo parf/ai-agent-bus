@@ -7,6 +7,12 @@ import (
 	"testing"
 )
 
+func TestNoOwnerIsNotOurs(t *testing.T) {
+	if descends(nil, nil, os.Getpid()) {
+		t.Error("a listener whose owner cannot be seen is this program's")
+	}
+}
+
 func TestListensAsksTheKernel(t *testing.T) {
 	for _, tc := range []struct{ on, asked string }{{"127.0.0.1:0", "127.0.0.1"}, {"[::1]:0", "::1"}, {"[::]:0", "127.0.0.1"}} {
 		l, err := net.Listen("tcp", tc.on)

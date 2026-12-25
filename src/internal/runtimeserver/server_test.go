@@ -37,6 +37,8 @@ func standIn(kind string, args []string) {
 		}
 		return c
 	}
+	told := make(chan os.Signal, 1) // the test, once the start is over
+	signal.Notify(told, syscall.SIGUSR1)
 	switch kind {
 	case "ends":
 		fmt.Println("no such setting")
@@ -50,7 +52,7 @@ func standIn(kind string, args []string) {
 		c := child("silent")
 		fmt.Println("pid", c.Process.Pid)
 		listen("127.0.0.1:0")
-		time.Sleep(200 * time.Millisecond)
+		<-told
 		os.Exit(0)
 	case "slow": // says nothing yet, and has started something
 		fmt.Println("pid", child("silent").Process.Pid)
@@ -62,7 +64,7 @@ func standIn(kind string, args []string) {
 		listen("127.0.0.1:0")
 	case "closes":
 		l := listen("127.0.0.1:0")
-		time.Sleep(300 * time.Millisecond)
+		<-told
 		l.Close()
 	default:
 		listen("127.0.0.1:0")
@@ -113,6 +115,7 @@ func TestServerRunsUntilItIsStopped(t *testing.T) {
 				t.Fatal(err)
 			}
 			if group, err := syscall.Getpgid(s.cmd.Process.Pid); err != nil || group != s.cmd.Process.Pid {
+				s.cmd.Process.Kill() // Stop could not end it
 				t.Fatalf("its group is %d: Ctrl-C would reach it (%v)", group, err)
 			}
 			var both sync.WaitGroup
@@ -133,6 +136,7 @@ func TestServerRunsUntilItIsStopped(t *testing.T) {
 
 func TestServerThatEndsTakesItsGroupAlong(t *testing.T) {
 	s := start(t, "leaves")
+	s.cmd.Process.Signal(syscall.SIGUSR1)
 	select {
 	case <-s.Done():
 	case <-time.After(5 * time.Second):
@@ -214,6 +218,7 @@ func TestStartThatIsStopped(t *testing.T) {
 
 func TestCheckNoticesAClosedPort(t *testing.T) {
 	s := start(t, "closes")
+	s.cmd.Process.Signal(syscall.SIGUSR1)
 	for end := time.Now().Add(5 * time.Second); s.Check() == nil; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("a password may still go to a port that nobody has")

@@ -26,6 +26,7 @@ func TestMain(m *testing.M) {
 }
 
 func serve() {
+	time.AfterFunc(time.Minute, func() { os.Exit(3) }) // also when nobody ends it
 	if want := Serve("")[1:]; !slices.Equal(os.Args[1:], want) {
 		fmt.Printf("no such arguments: %q\n", os.Args[1:])
 		os.Exit(2)
@@ -159,6 +160,7 @@ func TestRuntimeEnds(t *testing.T) {
 func TestOpenFails(t *testing.T) {
 	t.Setenv("STAND_IN", "old") // OpenCode 1 has another server
 	r, place := closed(t)
+	defer r.Close()
 	ctx, cancel := context.WithTimeoutCause(t.Context(), 700*time.Millisecond, fmt.Errorf("not ready"))
 	defer cancel()
 	err := r.Open(ctx, place)
