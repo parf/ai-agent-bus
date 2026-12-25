@@ -13,7 +13,7 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | macOS sandbox (MAC.3) | [Plan](macos-sandbox.md#mac3-sandbox), moved from R1.1 on 2026-12-05; [task](TODO.md#macos-sandbox) |
 | Runner hardening (M.14) | [Proposal](runner-hardening.md#runner-hardening-proposal), moved from R1.1 on 2026-11-06; [acceptance](TODO.md#runner-hardening) |
 | Google Chat | [Agent plan](google-chat.md#google-chat-agent-b27b); corporate account required |
-| Agent runtimes | [Agent runtimes](services.md#agent-runtimes) |
+| Agent runtimes | [Agent runtimes](services.md#agent-runtimes); [Hermes on the bus](hermes-bridge.md#hermes-on-the-bus), owner 2026-12-25 |
 | Declared record state | [Down and retired](records.md#down-and-retired) |
 | Short names | [Bare names everywhere](short-names.md#short-names), owner 2026-12-09; [task](TODO.md#short-names) |
 | Record lifetime | [Record lifetime](records.md#how-long-a-record-lives) |

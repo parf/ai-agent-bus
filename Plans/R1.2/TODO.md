@@ -42,6 +42,17 @@ The no-daemon-change criterion applies to catalogue entries; whether the whole s
 - ☐ MAC.3 [macOS sandbox](macos-sandbox.md#mac3-sandbox), moved from R1.1 on 2026-12-05.
   - Acceptance: mirrors the Linux profiles; a mutant that lets a denied access through fails the owning assertion.
 
+## Hermes bridge
+
+- ☐ HRM [Hermes on the bus](hermes-bridge.md#hermes-on-the-bus), owner, 2026-12-25: the Hermes part of the [agent runtimes](services.md#agent-runtimes) row above.
+  - Depends: [Q483, Q484, Q485](QUESTIONS.md#hermes-on-the-bus); a Hermes of its own in a sandbox.
+  - Acceptance, Hermes to bus: a real Hermes, set up by configuration alone, calls one allowed agent and gets its answer; a second agent that does not admit it refuses. Give Hermes the grant and the refusal check fails.
+  - Acceptance, bus to Hermes, against a loopback fake of its API: a task returns its answer to the sender; a failed run, the time limit and a stop are each reported as such; a caller outside the ACL is refused before any request; the API key is in no answer and no log. After a connection lost in mid-run, exactly one run exists and the sender gets its result or "unknown".
+  - Acceptance, approvals: a waiting run says so; the owner's answer reaches that run only; anybody else's is refused; without an answer the run is stopped.
+  - Acceptance, loops: Hermes to bus to Hermes ends with a refusal that says why.
+  - Mutants: send a run again after a lost connection, let a second caller approve, drop the loop check: each fails its own check.
+  - Live: one task each way with the real Hermes; its model costs money, so the owner approves each paid run.
+
 ## Read-only service secrets
 
 - ✅ SSR1 [Read-only service secrets](service-secrets.md#the-gap): a universal reader level: people read a record's Secret and Configuration (services first in mind) without changing them, the same rule for every kind; owner, 2026-12-05, "think through"; granted as an ACL role `user(secrets)` / `@group(secrets)` (owner, 2026-12-14). Owner, 2026-12-14: "do it right now; then test; release", docs updated with it. Reads are not logged in this cut (writes stay audited as today); read logging stays with Q73.

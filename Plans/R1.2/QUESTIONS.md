@@ -326,3 +326,25 @@ The T-49 setup gives mdhouse its own stack on the user-account runner ([№Q353]
 - ✅ Q477 → [№Q477](resolved.md#Q477)
 
 - ✅ Q478 → [№Q478](resolved.md#Q478)
+
+## Hermes on the bus
+
+[Plan](hermes-bridge.md#hermes-on-the-bus). Recommendations are marked 🌟.
+
+<a id="Q483"></a>
+
+- ❓ Q483 Which model and account does Hermes use, and how much may it spend?
+  - Why: every task to Hermes is a paid model run, and people in its chats can start one too
+  - Options: a key of its own with a monthly limit 🌟 · a model through a bus agent, so the spend is counted here · a local model
+
+<a id="Q484"></a>
+
+- ❓ Q484 How is a task recognized that came from Hermes and is on its way back to it?
+  - Why: with both directions on, two AIs can call each other without end, and the [runtimes plan](services.md#agent-runtimes) leaves loops to the caller
+  - Options: `#hermes/<profile>` refuses Hermes' own bus name and has a limit of runs at a time; it catches the direct loop, not one through a third agent 🌟 for the first version · a hop count kept by the bus for every message; it catches all of them and is a daemon change
+
+<a id="Q485"></a>
+
+- ❓ Q485 Where does Hermes run?
+  - Why: it can run commands on its host, and strangers may write in its chats
+  - Options: an own container on the development node 🌟 · an own virtual machine · the owner's workstation, under a user of its own
