@@ -48,7 +48,7 @@ func (s *Server) lockArgs(w http.ResponseWriter, r *http.Request) (record, name 
 	}
 	d, err := time.ParseDuration(in.TTL)
 	if err != nil || d <= 0 || d > 24*time.Hour {
-		s.reply(w, nil, core.ErrTTL)
+		s.reply(w, nil, fmt.Errorf("%w, at most 24h", core.ErrTTL))
 		return "", "", 0, false
 	}
 	return in.Record, in.Name, d, true
@@ -84,7 +84,7 @@ func (s *Server) lockTake(w http.ResponseWriter, r *http.Request, caller protoco
 	if v := r.URL.Query().Get("wait"); v != "" {
 		d, err := time.ParseDuration(v)
 		if err != nil || d < 0 || d > maxLockWait {
-			s.reply(w, nil, core.ErrWait)
+			s.reply(w, nil, fmt.Errorf("%w, at most %ds", core.ErrWait, int(maxLockWait.Seconds())))
 			return
 		}
 		wait = d

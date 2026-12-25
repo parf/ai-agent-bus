@@ -196,12 +196,12 @@ func TestLockGatesAndClamps(t *testing.T) {
 	if code, _ := take(s, alice, "/extend", `{"record":"ops@h","name":"none","ttl":"1m"}`); code != http.StatusNotFound {
 		t.Fatalf("extending what nobody holds: %d", code)
 	}
-	// The clamps.
-	if code, _ := take(s, alice, "/try-lock", `{"record":"ops@h","name":"x","ttl":"25h"}`); code != http.StatusBadRequest {
-		t.Fatalf("a 25h ttl was not refused: %d", code)
+	// The clamps, each refusal naming its limit.
+	if code, body := take(s, alice, "/try-lock", `{"record":"ops@h","name":"x","ttl":"25h"}`); code != http.StatusBadRequest || !strings.Contains(body, "a ttl is a duration, like 30s, at most 24h") {
+		t.Fatalf("a 25h ttl: %d %s", code, body)
 	}
-	if code, _ := take(s, alice, "/lock?wait=61s", `{"record":"ops@h","name":"x","ttl":"1m"}`); code != http.StatusBadRequest {
-		t.Fatalf("a 61s wait was not refused: %d", code)
+	if code, body := take(s, alice, "/lock?wait=61s", `{"record":"ops@h","name":"x","ttl":"1m"}`); code != http.StatusBadRequest || !strings.Contains(body, "a wait is a duration, like 30s, at most 60s") {
+		t.Fatalf("a 61s wait: %d %s", code, body)
 	}
 }
 

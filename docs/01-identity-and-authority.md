@@ -398,7 +398,7 @@ Use a record's [key-value store](03-records-kv.md#key-value-store) for durable s
 
 | Verb | |
 |---|---|
-| `lock <record> <name> --ttl` | take it; waits until granted or the caller's `--wait` runs out (default 30s, at most 60s). Waiters are granted in the order they began waiting, a release or expiry handing the lock to the oldest. Re-taking your own lock is refused at once — use extend |
+| `lock <record> <name> --ttl` | take it; waits until granted or the caller's `--wait` runs out (default 30s, at most 60s). A ttl is at most 24h. Waiters are granted in the order they began waiting, a release or expiry handing the lock to the oldest. Re-taking your own lock is refused at once — use extend |
 | `try-lock <record> <name> --ttl` | the same, granted or refused now; a refusal names the holder |
 | `extend <record> <name> --ttl` | the holder sets a fresh ttl from now; anyone else is refused, and a lock nobody holds is not extended |
 | `release <record> <name>` | the holder gives it back before the ttl; anyone else is refused |
