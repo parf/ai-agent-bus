@@ -28,13 +28,14 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 
 - **No forced sign-in, ever.** Owner, 2026-12-25: people set up their services, and those must not stop working while the person is with the company; "for us this is critical". A sign-in has no end date, and every check runs without the person.
 - **Daily check, proposed by the owner:** only Users that came from an outside system are checked once a day, whether they are still active there. The bus is a secondary system, so an instant reaction is not needed.
-- **The check must also stop the token.** Bus tokens [never expire](../../docs/02-access.md#token-lifetime), so refusing a new sign-in alone leaves the old token working. The existing [inactive User](../../docs/01-identity-and-authority.md#user-states) state does this: it refuses all the person's tokens and their agents, and an administrator can undo it.
+- **The check must also stop the token.** Bus tokens [never expire](../../docs/02-access.md#token-lifetime), so refusing a new sign-in alone leaves the old token working. The existing [inactive User](../../docs/01-identity-and-authority.md#user-states) state refuses all the person's tokens, and an administrator can undo it.
+- **The person is turned off at once; their services keep running until handed over.** Owner, 2026-12-25, "for now". This is new work: today an [inactive User](../../docs/01-identity-and-authority.md#user-states) makes every record they own inactive too, so services others rely on would stop.
+- **Handing over means replacing one person with another.** A transfer already [keeps the service's tokens working](../../docs/01-identity-and-authority.md#ownership), but it moves one record at a time. Moving everything a person owns in one step is part of this work. Personal records and groups named after the person need their own rule.
 - **An unanswered check is not a "left" answer:** a directory that is down must not lock everybody out.
 - **Where a daily check is possible:** LDAP can be asked about anyone. OIDC has no standard question "is this person still active", so each provider needs its own silent way; where there is none, an administrator turns the person off.
 
 ## Not yet decided
 
 - How an outside account becomes a bus User: [Q475](../R1.2/QUESTIONS.md#open-questions).
-- What happens to the services of a person who left. An [inactive User](../../docs/01-identity-and-authority.md#user-states) makes every record they own inactive too, so services others rely on stop at once; a transfer to another person [keeps their tokens working](../../docs/01-identity-and-authority.md#record-authority). Either the check turns the person off at once, or it warns an administrator first so the services can be handed over.
 - Whether outside groups become bus groups.
 - Which release takes the layer.
