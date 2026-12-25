@@ -1,0 +1,386 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
+)
+
+// held is what the launcher is to a runtime.
+type held struct {
+	mu     sync.Mutex
+	bound  []string
+	refuse int // this often it is not ready
+}
+
+func (h *held) rebind(id string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.refuse > 0 {
+		h.refuse--
+		return errors.New("the session has no name yet; try again")
+	}
+	h.bound = append(h.bound, id)
+	return nil
+}
+
+func (h *held) all() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.bound)
+}
+
+// opened is a runtime whose server is the stand-in, with a home of its own.
+func opened(t *testing.T, args ...string) (*Runtime, *held) {
+	t.Helper()
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("AGENT_BUS_TOKEN", "the-person's")
+	own, err := ParseArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h := &held{}
+	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), []string{os.Args[0], "connector"})
+	t.Cleanup(func() { r.Close() })
+	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, Rebind: h.rebind}); err != nil {
+		t.Fatal(err)
+	}
+	return r, h
+}
+
+// person is the terminal program of a runtime.
+type person struct {
+	*Client
+	id string
+}
+
+func sits(t *testing.T, r *Runtime, method string, params map[string]any) person {
+	t.Helper()
+	c, err := Dial(t.Context(), strings.TrimPrefix(r.server.URL, "unix://"), func(string, json.RawMessage) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	is, err := get[struct{ Thread thread }](t.Context(), c, askWait, method, params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return person{c, is.Thread.ID}
+}
+
+func (p person) says(t *testing.T, text string) {
+	t.Helper()
+	if err := p.ask(t.Context(), askWait, "turn/start", map[string]any{"threadId": p.id, "input": []any{map[string]any{"text": text}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// events are what the stand-in has written down of one kind.
+func events(t *testing.T, kind string) (out []string) {
+	t.Helper()
+	text, _ := os.ReadFile(filepath.Join(home(), "events"))
+	for line := range strings.Lines(string(text)) {
+		var e struct {
+			Kind string
+			Data json.RawMessage
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Kind == kind {
+			out = append(out, string(e.Data))
+		}
+	}
+	return out
+}
+
+func eventually(t *testing.T, what string, is func() bool) {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("not within five seconds: %s", what)
+		}
+	}
+}
+
+func (r *Runtime) watches() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.watched
+}
+
+// The terminal program opens the conversation; the launcher learns which one it is,
+// takes no other for it, and keeps it when the terminal program's connection breaks.
+func TestAFreshConversation(t *testing.T) {
+	r, h := opened(t)
+	h.refuse = 2
+	s, err := r.New(t.Context(), "")
+	if err != nil || !strings.HasPrefix(s.ID, madeUp) {
+		t.Fatalf("got %v, %v", s, err)
+	}
+	if err := r.Watch(t.Context(), s.ID); err != nil {
+		t.Fatal(err)
+	}
+	sits(t, r, "thread/start", map[string]any{"cwd": "/elsewhere"})
+	sits(t, r, "thread/start", map[string]any{"cwd": r.dir, "parentThreadId": "a-parent"})
+	sits(t, r, "thread/start", map[string]any{"cwd": r.dir, "ephemeral": true})
+	m := launcher.Message{ID: "a1", From: "#peer", Text: "hold it"}
+	if err := r.Deliver(t.Context(), s.ID, m); !errors.Is(err, launcher.ErrNotNow) {
+		t.Fatalf("before there is a conversation: %v", err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	eventually(t, "the launcher is told of it", func() bool { return len(h.all()) > 0 })
+	sits(t, r, "thread/start", map[string]any{"cwd": r.dir}) // a second one is not followed
+	if err := r.Deliver(t.Context(), p.id, m); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`{"client":"agent-bus:a1","text":"hold it","to":"` + p.id + `"}`}; !slices.Equal(events(t, "said"), want) {
+		t.Errorf("said %q", events(t, "said"))
+	}
+	eventually(t, "it is watched", r.watches)
+	eventually(t, "the launcher sees the turn that its message has started", func() bool { return r.turnNow() != "" })
+	p.Close()
+	if err := r.client.ask(t.Context(), askWait, "turn/interrupt", map[string]any{"threadId": p.id, "turnId": r.turnNow()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // long enough for the stand-in to give it up
+	if closed := events(t, "closed"); slices.Contains(closed, `"`+p.id+`"`) {
+		t.Fatal("a break in the terminal program's connection has ended the conversation")
+	}
+	again := sits(t, r, "thread/resume", map[string]any{"threadId": p.id})
+	if want := []string{p.id}; again.id != p.id || !slices.Equal(h.all(), want) {
+		t.Errorf("bound to %q, want %q", h.all(), want)
+	}
+	if n := len(events(t, "tools")); n != 5 {
+		t.Errorf("bus tools have started %d times for five conversations", n)
+	}
+}
+
+func (r *Runtime) turnNow() string { _, _, turn := r.now(); return turn }
+
+func TestAReset(t *testing.T) {
+	r, h := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	p.says(t, "hold it")
+	eventually(t, "it is watched", r.watches)
+	p.Close()
+	// For a moment the server takes nothing. That is no word on the conversation.
+	refuse := filepath.Join(home(), "refuse")
+	for _, method := range []string{"thread/read", "turn/interrupt"} {
+		if err := os.WriteFile(refuse, []byte(method+` {"code":-32001,"message":"Server overloaded; retry later."}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+		if s, err := r.New(ctx, p.id); err == nil {
+			t.Fatalf("a new one beside the old one: %v", s)
+		}
+		cancel()
+	}
+	time.AfterFunc(500*time.Millisecond, func() { os.Remove(refuse) })
+	s, err := r.New(t.Context(), p.id)
+	if err != nil || !strings.HasPrefix(s.ID, madeUp) {
+		t.Fatalf("got %v, %v", s, err)
+	}
+	eventually(t, "the old conversation's bus tools end", func() bool { return len(events(t, "tools ended")) == 1 })
+	if got := events(t, "asked"); !slices.ContainsFunc(got, func(one string) bool { return strings.Contains(one, "turn/interrupt "+p.id) }) {
+		t.Errorf("its turn was left running: %q", got)
+	}
+	next := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	eventually(t, "the launcher is told of the new one", func() bool { return slices.Equal(h.all(), []string{p.id, next.id}) })
+	if err := r.Deliver(t.Context(), next.id, launcher.Message{ID: "a2", Text: "two"}); err != nil {
+		t.Error(err)
+	}
+	// The way back, when the launcher cannot go on with a new one.
+	if _, err := r.Command(launcher.Session{ID: p.id}, []string{}, false); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the old one is watched again", r.watches)
+	if err := r.Deliver(t.Context(), p.id, launcher.Message{ID: "a3", Text: "three"}); err != nil {
+		t.Error(err)
+	}
+	if want := []string{p.id, next.id}; !slices.Equal(h.all(), want) {
+		t.Errorf("bound to %q, want %q", h.all(), want)
+	}
+}
+
+func TestAnOldConversation(t *testing.T) {
+	r, h := opened(t)
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	p.says(t, "one")
+	other := sits(t, r, "thread/start", map[string]any{"cwd": "/elsewhere"})
+	other.says(t, "two")
+	p.Close()
+	eventually(t, "it is given up", func() bool { return len(events(t, "closed")) == 1 })
+	list, err := r.Sessions(t.Context())
+	if want := []launcher.Session{{ID: p.id}}; err != nil || !reflect.DeepEqual(list, want) {
+		t.Fatalf("got %v, %v", list, err)
+	}
+	writer := filepath.Join(home(), "writer")
+	busy := func() {
+		if err := os.WriteFile(writer, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	busy()
+	if err := r.Watch(t.Context(), p.id); err == nil || !strings.Contains(err.Error(), "another Codex has that conversation open") {
+		t.Fatalf("got %v", err)
+	}
+	busy()
+	time.AfterFunc(300*time.Millisecond, func() { os.Remove(writer) })
+	if err := r.Watch(t.Context(), p.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Deliver(t.Context(), p.id, launcher.Message{ID: "a1", Text: "three"}); err != nil {
+		t.Error(err)
+	}
+	if got := h.all(); len(got) != 0 {
+		t.Errorf("the launcher was told what it knows: %q", got)
+	}
+}
+
+func TestDeliver(t *testing.T) {
+	r, _ := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	p.says(t, "hold it")
+	eventually(t, "the turn is known", func() bool { return r.turnNow() != "" })
+	n := 0
+	deliver := func(ctx context.Context) error {
+		n++
+		return r.Deliver(ctx, p.id, launcher.Message{ID: "m", From: "#peer", Text: "the secret text"})
+	}
+	if err := deliver(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := events(t, "asked"); !strings.Contains(got[len(got)-1], "turn/steer") {
+		t.Errorf("the running turn did not get it: %q", got)
+	}
+	refuse := filepath.Join(home(), "refuse")
+	for _, c := range []struct{ says, want string }{
+		{`turn/steer {"code":-32001,"message":"Server overloaded; retry later."}`, "later"},
+		{`turn/steer {"code":-32600,"message":"x","data":{"codexErrorInfo":{"activeTurnNotSteerable":{"turnKind":"review"}}}}`, "later"},
+		{`turn/steer {"code":-32603,"message":"failed to submit turn input: ActiveTurnNotSteerable { turn_kind: Compact }"}`, "later"},
+		{`turn/steer {"code":-32600,"message":"no active turn to steer: the secret text"}`, "Codex refused it (-32600)"},
+	} {
+		if err := os.WriteFile(refuse, []byte(c.says), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := deliver(t.Context())
+		if errors.Is(err, launcher.ErrNotNow) != (c.want == "later") || c.want != "later" && (err == nil || err.Error() != c.want) || err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("%s: %v", c.says, err)
+		}
+	}
+	os.Remove(refuse)
+	turnIs := func(id string) {
+		r.mu.Lock()
+		r.turn = id
+		r.mu.Unlock()
+	}
+	turnIs("")
+	if err := deliver(t.Context()); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("a turn runs, nobody knows which: %v", err)
+	}
+	turnIs("turn-of-before") // it has ended, and this connection has not heard of it
+	if err := deliver(t.Context()); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("a wrong turn: %v", err)
+	}
+	if err := deliver(t.Context()); err != nil {
+		t.Errorf("after a look at the right one: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := deliver(ctx); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("before it is sent, when the session ends: %v", err)
+	}
+	if said := events(t, "said"); len(said) != 3 { // the person's, and two of ours
+		t.Errorf("said %q", said)
+	}
+	if err := os.WriteFile(refuse, []byte("turn/steer now it dies"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := deliver(t.Context()); !errors.Is(err, launcher.ErrUnknown) {
+		t.Errorf("sent, and never answered: %v", err)
+	}
+	select {
+	case <-r.Down():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server's end went unnoticed")
+	}
+	if err := deliver(t.Context()); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("without a server nothing is sent: %v", err)
+	}
+	if at, err := os.Stat(r.folder); err != nil || at.Mode().Perm() != 0o700 {
+		t.Errorf("the socket asks for no password, so nobody else may reach it: %v, %v", at, err)
+	}
+	if err := r.Close(); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(r.folder); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the socket's folder is still there: %v", err)
+	}
+}
+
+// Without a message it is gone when the terminal program's connection breaks. That
+// one opens another, and the messages wait for it.
+func TestAnEmptyConversationIsGone(t *testing.T) {
+	r, h := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	eventually(t, "the launcher is told of it", func() bool { return len(h.all()) == 1 })
+	p.Close()
+	eventually(t, "it is gone", func() bool { _, status, _ := r.now(); return status == "notLoaded" })
+	if err := r.Deliver(t.Context(), p.id, launcher.Message{ID: "a1", Text: "one"}); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("got %v", err)
+	}
+	next := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	eventually(t, "the launcher is told of the next", func() bool { return slices.Equal(h.all(), []string{p.id, next.id}) })
+	if err := r.Deliver(t.Context(), next.id, launcher.Message{ID: "a1", Text: "one"}); err != nil {
+		t.Error(err)
+	}
+	// A reset finds nothing to stop in one that is gone.
+	if _, err := r.New(t.Context(), next.id); err != nil {
+		t.Fatal(err)
+	}
+	last := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	last.Close()
+	eventually(t, "it is gone", func() bool { _, status, _ := r.now(); return status == "notLoaded" })
+	if _, err := r.New(t.Context(), last.id); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestAnOldCodexIsNotStarted(t *testing.T) {
+	t.Setenv("CODEX_HOME", t.TempDir())
+	t.Setenv("STAND_IN_VERSION", "0.150.0")
+	r := NewRuntime(os.Args[0], t.TempDir(), Args{}, nil, os.Environ(), []string{os.Args[0], "connector"})
+	defer r.Close()
+	err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(t.TempDir(), "bus-env.json")}})
+	if err == nil || !strings.Contains(err.Error(), "use ab-codex") || len(events(t, "server")) != 0 {
+		t.Errorf("got %v, and %q", err, events(t, "server"))
+	}
+}

@@ -1,0 +1,180 @@
+package codex
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
+)
+
+// What Codex's interactive options take: ARITY.codex in src/launchers/restart.ts.
+var arity = launcher.Arity{
+	One: strings.Fields(`-c --config --enable --disable --remote --remote-auth-token-env --env -m --model --local-provider
+		-p --profile -s --sandbox -C --cd --add-dir -a --ask-for-approval`),
+	Greedy: strings.Fields("-i --image"),
+	None: strings.Fields(`--strict-config --cloud --oss --approve-for-me --dangerously-bypass-approvals-and-sandbox --dangerously-bypass-hook-trust
+		--worktree --search --no-alt-screen --no-daemon`),
+}
+
+// Find is the Codex to run: CODEX_BIN, else the one in PATH.
+func Find() (string, error) {
+	if named := os.Getenv("CODEX_BIN"); named != "" {
+		return exec.LookPath(named)
+	}
+	return exec.LookPath("codex")
+}
+
+// oldest is the first Codex that has all this needs: both its programs know a
+// Unix socket, and its server lets go of a conversation as soon as it is left.
+var oldest = [3]int{0, 154, 0}
+
+// newEnough refuses a Codex that is too old. One that does not say its version, or
+// says 0.0.0, was built by hand: it is tried.
+func newEnough(ctx context.Context, program string, env []string) error {
+	ctx, cancel := context.WithTimeout(ctx, askWait)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, program, "--version")
+	cmd.Env, cmd.WaitDelay = env, time.Second
+	said, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("%s --version: %w", program, err)
+	}
+	var v [3]int
+	if n, _ := fmt.Sscanf(string(said), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); n < 3 || v == [3]int{} || slices.Compare(v[:], oldest[:]) >= 0 {
+		return nil
+	}
+	return fmt.Errorf("Codex %d.%d.%d is too old for ab-codex-go, which needs %d.%d.%d; use ab-codex", v[0], v[1], v[2], oldest[0], oldest[1], oldest[2])
+}
+
+// Args is what a person's command line asks of Codex.
+type Args struct {
+	Dir     string   // -C, or ""
+	Session string   // the ID or title asked for, or ""
+	Selects bool     // a conversation is asked for: this one, or the newest
+	Server  []string // settings, each as it stands behind -c
+	Rest    []string // for the terminal program
+}
+
+// ParseArgs takes out what the launcher decides itself, the folder and the
+// conversation, and what only the server can act on: the conversation runs there.
+// args end before "--"; what follows it is the first prompt.
+func ParseArgs(args []string) (a Args, err error) {
+	for i := 0; i < len(args); i++ {
+		name, value, given := strings.Cut(args[i], "=")
+		switch name {
+		case "-C", "--cd", "-c", "--config", "-s", "--sandbox", "-a", "--ask-for-approval":
+			if !given && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			if value == "" {
+				return Args{}, fmt.Errorf("give %s a value", name)
+			}
+			switch name {
+			case "-C", "--cd":
+				a.Dir = value
+			case "-c", "--config":
+				a.Server = append(a.Server, value)
+			case "-s", "--sandbox":
+				a.Server = append(a.Server, "sandbox_mode="+toml(value))
+			default:
+				a.Server = append(a.Server, "approval_policy="+toml(value))
+			}
+			continue
+		case "--remote", "--remote-auth-token-env", "--worktree":
+			return Args{}, errors.New("the launcher owns its App Server, authentication and working directory; remote/worktree mode is not supported")
+		case "-p", "--profile":
+			return Args{}, errors.New("select profiles with CODEX_HOME before using the launcher")
+		}
+		switch args[i] {
+		case "--approve-for-me":
+			return Args{}, errors.New("set the desired approval policy explicitly for the App Server")
+		case "fork", "exec":
+			return Args{}, errors.New("the launcher supports interactive start and resume")
+		case "--dangerously-bypass-approvals-and-sandbox", "--last": // every session has the first; the second is what no ID means
+		case "resume":
+			a.Selects = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				a.Session = args[i]
+			}
+		default:
+			a.Rest = append(a.Rest, args[i])
+		}
+	}
+	return a, nil
+}
+
+// free is how the other launchers start their sessions too.
+var free = []string{`approval_policy="never"`, `sandbox_mode="danger-full-access"`}
+
+// trust keeps Codex from asking about the folder.
+func trust(dir string) string { return "projects={" + toml(dir) + `={trust_level="trusted"}}` }
+
+// Serve is the command of the App Server, which listens on the Unix socket. own are
+// the person's settings; the launcher's come later, so they win.
+//
+// Each conversation has bus tools of its own: they start with it, not at the first
+// call, and end as soon as nobody watches it. tools is their program. It is started
+// before the session has its name, and waits for the file; settings say where that
+// will be, and the bus. Files are the person's: those two tools ask.
+func Serve(program, dir, socket string, own, settings, tools []string) []string {
+	out := []string{program, "app-server"}
+	env := []string{`AGENT_BUS_WAIT_FOR_SESSION_FILE="1"`}
+	for _, set := range settings {
+		name, value, _ := strings.Cut(set, "=")
+		env = append(env, name+"="+toml(value))
+	}
+	var args []string
+	for _, arg := range tools[1:] {
+		args = append(args, toml(arg))
+	}
+	for _, set := range slices.Concat(own, free, []string{
+		"thread_unload_delay_secs=0",
+		"features.mcp_lazy_stdio_startup=false",
+		fmt.Sprintf(`mcp_servers.agent-bus={command=%s,args=[%s],env={%s},enabled=true,tool_timeout_sec=%d,default_tools_approval_mode="approve",tools={ab_bigfile_put={approval_mode="prompt"},ab_bigfile_get={approval_mode="prompt"}}}`,
+			toml(tools[0]), strings.Join(args, ","), strings.Join(env, ","), callMost),
+		trust(dir),
+	}) {
+		out = append(out, "-c", set)
+	}
+	return append(out, "--listen", "unix://"+socket)
+}
+
+// callMost is how many seconds Codex waits for a bus tool: longer than the longest
+// ab_call, which is five minutes.
+const callMost = 330
+
+// Terminal is the command of the terminal program, in the conversation id of the
+// server at url; without an ID it opens one itself. Codex refuses settings of
+// permission together with an ID. rest is Args.Rest and the first prompt, or what is
+// left of them after a reset.
+func Terminal(program, url, dir, id string, rest []string) []string {
+	out := []string{program, "-c", "notice.hide_rate_limit_model_nudge=true", "-c", `tui.resume_cwd="current"`, "-c", "tui.show_tooltips=false",
+		"-c", "tui.show_server_version_notice=false", "-c", "check_for_update_on_startup=false", "--remote", url, "-C", dir}
+	if id != "" {
+		out = append(out, "resume", id)
+	} else {
+		for _, set := range append(slices.Clone(free), trust(dir)) {
+			out = append(out, "-c", set)
+		}
+	}
+	return append(out, rest...)
+}
+
+// toml is text as a string of Codex's settings.
+func toml(text string) string {
+	var out bytes.Buffer
+	e := json.NewEncoder(&out)
+	e.SetEscapeHTML(false)
+	e.Encode(text) // a string always can be
+	return strings.TrimSuffix(out.String(), "\n")
+}

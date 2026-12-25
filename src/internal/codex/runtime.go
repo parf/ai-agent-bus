@@ -1,0 +1,436 @@
+package codex
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
+	"github.com/parf/ai-agent-bus/internal/runtimeserver"
+)
+
+const (
+	restWait  = 10 * time.Second       // for the end of a turn that is stopped
+	busyWait  = 2 * time.Second        // for another Codex that is letting go of a conversation
+	lookEvery = 200 * time.Millisecond // while something is waited for
+)
+
+// madeUp begins the ID of a conversation that the terminal program has yet to
+// open. Codex's own IDs are UUIDs.
+const madeUp = "new-"
+
+// Runtime is Codex as a launcher.Runtime. Codex gives a conversation up as soon as
+// nobody watches it; the launcher does from the first moment that Codex lets it,
+// so that a break in the terminal program's connection ends nothing.
+type Runtime struct {
+	program, dir string
+	own          Args
+	args         []string // for the terminal program, with "--" and the first prompt
+	env, tools   []string
+	folder       string // the socket's
+	server       *runtimeserver.Server
+	client       *Client
+	rebind       func(id string) error
+	woken        chan struct{} // follow has something to do
+	steps        sync.Mutex    // for what takes several requests about the conversation
+
+	mu      sync.Mutex
+	opening bool   // the terminal program opens a conversation itself
+	id      string // the session's conversation, "" until Codex has told it
+	bound   bool   // the launcher has been told it
+	watched bool   // by this connection
+	status  string // as Codex calls it: idle, active, notLoaded, systemError
+	turn    string // that runs in it, if Codex has told it
+}
+
+// thread is a conversation, as Codex describes it.
+type thread struct {
+	ID, Name, Cwd string
+	Parent        string `json:"parentThreadId"` // of a helper that the model has started
+	Ephemeral     bool
+	Status        struct{ Type string }
+}
+
+type turn struct{ ID, Status string }
+
+// NewRuntime is for one start in dir. program is Codex; own is its command line and
+// prompt is what stands from "--" on; tools is the command of the session's bus
+// tools. env is the person's, of which the launcher's own settings are left out.
+func NewRuntime(program, dir string, own Args, prompt, env, tools []string) *Runtime {
+	env = slices.DeleteFunc(slices.Clone(env), func(set string) bool {
+		return strings.HasPrefix(set, "AGENT_BUS_") || strings.HasPrefix(set, "AB_TAB_TITLE=")
+	})
+	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: append(env, "PWD="+dir), tools: tools,
+		woken: make(chan struct{}, 1)}
+}
+
+func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
+	log := ""
+	for _, set := range place.Settings {
+		if file, ok := strings.CutPrefix(set, "AGENT_BUS_SESSION_FILE="); ok {
+			log = filepath.Join(filepath.Dir(file), "app-server.log")
+		}
+	}
+	if log == "" {
+		return errors.New("no place for the session's file") // a mistake of the launcher's
+	}
+	if err := newEnough(ctx, r.program, r.env); err != nil {
+		return err
+	}
+	// Not beside the log: a socket's path has to be short.
+	folder, err := os.MkdirTemp("", "ab-codex-")
+	if err != nil {
+		return err
+	}
+	r.folder, r.rebind = folder, place.Rebind
+	socket := filepath.Join(folder, "s")
+	r.server, err = runtimeserver.Start(ctx, runtimeserver.Options{Name: "Codex App Server", Command: Serve(r.program, r.dir, socket, r.own.Server, place.Settings, r.tools),
+		Env: slices.Concat(r.env, place.Settings), Dir: r.dir, Log: log, Socket: socket})
+	if err != nil {
+		return err
+	}
+	if r.client, err = Dial(ctx, socket, r.told); err != nil {
+		return r.server.Failed(err)
+	}
+	go r.follow()
+	return nil
+}
+
+func (r *Runtime) Sessions(ctx context.Context) ([]launcher.Session, error) {
+	list, err := get[struct{ Data []thread }](ctx, r.client, askWait, "thread/list", map[string]any{
+		"cwd": r.dir, "limit": 100, "sortKey": "recency_at", "sortDirection": "desc", "archived": false,
+	})
+	var out []launcher.Session
+	for _, t := range list.Data {
+		if filepath.Clean(t.Cwd) == r.dir {
+			out = append(out, launcher.Session{ID: t.ID, Title: t.Name})
+		}
+	}
+	return out, err
+}
+
+// New is a conversation that the terminal program opens: Codex saves none before
+// its first message, so nobody else could open one for it. The old one's turn runs
+// in the server and would go on; its bus tools end when the launcher lets go too.
+func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error) {
+	r.steps.Lock()
+	defer r.steps.Unlock()
+	if id, _, _ := r.now(); old != "" && id != "" {
+		if err := r.leave(ctx, id); err != nil {
+			return launcher.Session{}, err
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opening, r.id, r.bound, r.watched, r.status, r.turn = true, "", false, false, "", ""
+	return launcher.Session{ID: madeUp + rand.Text()}, nil
+}
+
+func (r *Runtime) now() (id, status, turn string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.id, r.status, r.turn
+}
+
+func (r *Runtime) leave(ctx context.Context, id string) error {
+	ctx, cancel := context.WithTimeoutCause(ctx, restWait, errors.New("the old conversation did not stop"))
+	defer cancel()
+	stopped := map[string]bool{}
+	var no *Refused
+	for {
+		is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": id})
+		if errors.As(err, &no) && no.Code != overloaded {
+			return nil // without a message it ended with the terminal program
+		} else if err != nil {
+			return err
+		}
+		turns, err := r.running(ctx, id)
+		if err != nil && !errors.As(err, &no) { // it refuses that of a conversation without a message
+			return err
+		}
+		if status := is.Thread.Status.Type; len(turns) == 0 && (status == "idle" || status == "notLoaded") {
+			break
+		}
+		for _, t := range turns {
+			if stopped[t] {
+				continue
+			}
+			err := r.client.ask(ctx, askWait, "turn/interrupt", map[string]any{"threadId": id, "turnId": t}, nil)
+			if stopped[t] = err == nil; err != nil && !errors.As(err, &no) { // it may have ended by itself
+				return err
+			}
+		}
+		select {
+		case <-time.After(lookEvery):
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	}
+	return r.client.ask(ctx, askWait, "thread/unsubscribe", map[string]any{"threadId": id}, nil)
+}
+
+// overloaded is what the server answers when it takes no request at the moment.
+const overloaded = -32001
+
+// running are the turns of a conversation that have not ended, one at most as a
+// rule. Only the newest are looked at: a long history would be a long message.
+func (r *Runtime) running(ctx context.Context, id string) (turns []string, err error) {
+	list, err := get[struct{ Data []turn }](ctx, r.client, askWait, "thread/turns/list", map[string]any{"threadId": id, "limit": 5, "sortDirection": "desc", "itemsView": "notLoaded"})
+	for _, t := range list.Data {
+		if !slices.Contains([]string{"completed", "failed", "aborted", "interrupted"}, t.Status) {
+			turns = append(turns, t.ID)
+		}
+	}
+	return turns, err
+}
+
+func (r *Runtime) Command(session launcher.Session, settings []string, first bool) (*exec.Cmd, error) {
+	args := r.args
+	if !first {
+		var err error
+		if args, err = arity.WithoutPrompt(args); err != nil {
+			return nil, err
+		}
+	}
+	id := session.ID
+	if strings.HasPrefix(id, madeUp) {
+		id = ""
+	} else if settings != nil {
+		r.keep(id)
+	}
+	command := Terminal(r.program, r.server.URL, r.dir, id, args)
+	cmd := exec.Command(command[0], command[1:]...)
+	cmd.Dir, cmd.Env = r.dir, slices.Concat(r.env, settings)
+	return cmd, nil
+}
+
+// keep makes id the session's conversation, when it is not yet: after a reset that
+// failed, the old one goes on.
+func (r *Runtime) keep(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.id != id {
+		r.opening, r.id, r.bound, r.watched, r.status, r.turn = false, id, true, false, "", ""
+		r.wake()
+	}
+}
+
+// Watch opens an old conversation for the launcher too. It comes before the
+// session takes its name: only one Codex at a time may write to a conversation, and
+// one that has just been left may need a moment.
+func (r *Runtime) Watch(ctx context.Context, id string) error {
+	if strings.HasPrefix(id, madeUp) {
+		return nil
+	}
+	r.steps.Lock()
+	defer r.steps.Unlock()
+	r.keep(id)
+	for end := time.Now().Add(busyWait); ; {
+		err := r.watch(ctx, id)
+		var no *Refused
+		if !errors.As(err, &no) || !strings.HasSuffix(no.Says, "already has an active writer") {
+			return err
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("another Codex has that conversation open; end it first: %w", err)
+		}
+		select {
+		case <-time.After(lookEvery):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (r *Runtime) watch(ctx context.Context, id string) error {
+	err := r.client.ask(ctx, openWait, "thread/resume", map[string]any{"threadId": id, "excludeTurns": true}, func(answer json.RawMessage) {
+		var is struct{ Thread thread }
+		json.Unmarshal(answer, &is)
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.id == id {
+			r.watched, r.status, r.turn = true, is.Thread.Status.Type, ""
+		}
+	})
+	if err != nil {
+		return err
+	}
+	return r.look(ctx, id)
+}
+
+// look finds the turn that runs, for which there is no word when it began before
+// this connection watched.
+func (r *Runtime) look(ctx context.Context, id string) error {
+	turns, err := r.running(ctx, id)
+	if err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.id == id && r.status == "active" && len(turns) > 0 {
+		r.turn = turns[0]
+	}
+	return nil
+}
+
+// told is what the server says by itself. Every connection hears which
+// conversations begin and what state they are in, and only one that watches hears
+// of the turns.
+func (r *Runtime) told(method string, params json.RawMessage) {
+	var p struct {
+		ThreadID string
+		Thread   thread
+		Status   struct{ Type string }
+		Turn     turn
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if method == "thread/started" {
+		if r.opening && p.Thread.Parent == "" && !p.Thread.Ephemeral && filepath.Clean(p.Thread.Cwd) == r.dir {
+			r.opening, r.id, r.bound, r.watched, r.status, r.turn = false, p.Thread.ID, false, false, p.Thread.Status.Type, ""
+			r.wake()
+		}
+		return
+	}
+	if p.ThreadID == "" || p.ThreadID != r.id {
+		return
+	}
+	switch method {
+	case "thread/status/changed":
+		if r.status = p.Status.Type; r.status != "active" {
+			r.turn = ""
+		}
+		r.wake()
+	case "turn/started":
+		r.turn = p.Turn.ID
+	case "turn/completed":
+		if r.turn == p.Turn.ID {
+			r.turn = ""
+		}
+	case "thread/closed":
+		// One without a message is gone with it, and the terminal program opens another.
+		r.opening, r.watched = !r.watched, false
+	}
+}
+
+func (r *Runtime) wake() {
+	select {
+	case r.woken <- struct{}{}:
+	default:
+	}
+}
+
+// follow tells the launcher which conversation the terminal program has opened, and
+// watches it.
+func (r *Runtime) follow() {
+	again := time.NewTimer(0)
+	defer again.Stop()
+	for {
+		select {
+		case <-r.client.Done():
+			return
+		case <-r.woken:
+		case <-again.C:
+		}
+		if !r.settle() {
+			again.Reset(lookEvery)
+		}
+	}
+}
+
+// settle says whether there is nothing to do until the server tells something. A
+// conversation can be watched once it has a message, so from its first turn on.
+func (r *Runtime) settle() bool {
+	r.steps.Lock()
+	defer r.steps.Unlock()
+	r.mu.Lock()
+	id, bound, watched := r.id, r.bound, r.watched
+	r.mu.Unlock()
+	if id != "" && !bound {
+		if r.rebind(id) != nil {
+			return false // the launcher is not ready for it
+		}
+		r.mu.Lock()
+		r.bound = r.id == id
+		r.mu.Unlock()
+	}
+	if id == "" || watched || r.watch(context.Background(), id) == nil {
+		return true
+	}
+	_, status, _ := r.now()
+	return status != "active"
+}
+
+// Deliver gives a running turn the message, or begins one with it. Once it is sent,
+// the answer is waited for even if the session is ending: without one, nobody could
+// tell whether the message is there.
+func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Message) error {
+	later := func(why any) error { return fmt.Errorf("%w: %v", launcher.ErrNotNow, why) }
+	id, status, turn := r.now()
+	switch {
+	case id != session:
+		return later("Codex has not opened the conversation yet")
+	case status == "notLoaded":
+		return later("Codex has closed the conversation")
+	case status == "active" && turn == "":
+		return later("the running turn is not known yet")
+	case ctx.Err() != nil:
+		return later(ctx.Err())
+	}
+	method, params := "turn/start", map[string]any{"threadId": id, "clientUserMessageId": "agent-bus:" + m.ID,
+		"input": []any{map[string]any{"type": "text", "text": m.Text, "text_elements": []any{}}}}
+	if turn != "" {
+		method, params["expectedTurnId"] = "turn/steer", turn
+	}
+	err := r.client.ask(context.WithoutCancel(ctx), askWait, method, params, nil)
+	var no *Refused
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, errNoAnswer):
+		return fmt.Errorf("%w: %w", launcher.ErrUnknown, err)
+	case !errors.As(err, &no):
+		return later(err)
+	case no.Code == overloaded, strings.Contains(no.data+no.Says, "ctiveTurnNotSteerable"): // the second is a /compact or a /review
+		return later("Codex is busy")
+	case turn != "":
+		// Perhaps that turn has ended. What the server says now is decisive.
+		if r.watch(ctx, id) == nil {
+			if _, _, is := r.now(); is != turn {
+				return later("another turn runs now")
+			}
+		}
+	}
+	return fmt.Errorf("Codex refused it (%d)", no.Code) // its own words may quote the message
+}
+
+// Tools end with their conversation, as soon as nobody watches it.
+func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsEnd }
+
+// Down is closed when the connection ends, and it does with the server.
+func (r *Runtime) Down() <-chan struct{} { return r.client.Done() }
+
+func (r *Runtime) Close() error {
+	if r.client != nil {
+		r.client.Close()
+	}
+	if r.server != nil {
+		r.server.Stop()
+	}
+	if r.folder == "" {
+		return nil
+	}
+	return os.RemoveAll(r.folder)
+}
