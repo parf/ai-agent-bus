@@ -128,6 +128,9 @@
     "mcp_rpc": {
       "tags": "JK"
     },
+    "launcher_go": {
+      "tags": "J"
+    },
     "mcp_smoke": {
       "tags": "EJ"
     },
@@ -935,29 +938,6 @@
     "mcp_rpc": [
       {
         "argv": [
-          "go",
-          "test",
-          "-count=1",
-          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestClaudesEnvironmentHasNoSecret|TestAFork|TestASessionsEnd|TestScriptsRunTheLauncherThatIsAskedFor|TestLocksAreSharedWithTodaysLauncher)$",
-          "./internal/launcher"
-        ],
-        "beside": true
-      },
-      {
-        "argv": [
-          "go",
-          "test",
-          "-count=1",
-          "./internal/codex",
-          "./internal/opencode",
-          "./internal/runtimeserver",
-          "./internal/launcher/abcodex",
-          "./internal/launcher/abopencode"
-        ],
-        "beside": true
-      },
-      {
-        "argv": [
           "bun",
           "test",
           "launchers/agy.test.ts",
@@ -1051,6 +1031,31 @@
           "^(?!.*(opens a new session|retries its|answers a panel question|leaves Codex's questions))"
         ],
         "beside": true
+      }
+    ],
+    "launcher_go": [
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestClaudesEnvironmentHasNoSecret|TestAFork|TestASessionsEnd|TestScriptsRunTheLauncherThatIsAskedFor|TestLocksAreSharedWithTodaysLauncher)$",
+          "./internal/launcher"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./internal/codex",
+          "./internal/opencode",
+          "./internal/runtimeserver",
+          "./internal/launcher/abcodex",
+          "./internal/launcher/abopencode"
+        ],
+        "beside": true
       },
       {
         "argv": [
@@ -1059,6 +1064,17 @@
           "-count=1",
           "-run=^(TestLauncherCommand|TestLauncherScriptsDefaultToOneThatIsThere)$",
           "./cmd/agent-bus"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./internal/agy",
+          "./internal/launcher/abagy",
+          "./internal/launcher/abclaude"
         ],
         "beside": true
       }
@@ -1112,8 +1128,16 @@
         "argv": [
           "bun",
           "test",
+          "test/ask-ai.test.ts"
+        ],
+        "cwd": "web",
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
           "test/unit.test.ts",
-          "test/ask-ai.test.ts",
           "test/ask-ai-controls.test.ts",
           "test/ask-ai-history.test.ts",
           "test/ask-ai-jobs.test.ts"
@@ -1859,7 +1883,8 @@
           "./cmd/agent-bus-runner",
           "-run",
           "^TestEveryBundledManifestPassesRunnerReload$"
-        ]
+        ],
+        "beside": true
       }
     ],
     "agent_guide": [

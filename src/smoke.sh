@@ -111,7 +111,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename light_client face_tests web_ts runner_web samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename launcher_go light_client face_tests web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
@@ -4048,6 +4048,15 @@ mcp_push() { mcp_face "claude push" mcp_push_body; }
 mcp_codex() { mcp_face "codex adapter" mcp_codex_body; }
 mcp_launcher() { mcp_face "installed launcher" mcp_launcher_body; }
 mcp_rename() { mcp_face "coordinated launcher rename" mcp_rename_body; }
+# go_unit has these under -race; here a landing gets their fast part with a clock of its own.
+launcher_go() {
+    sec "the Go launchers"
+    local out=$D/launcher-go.out rc
+    go test -count=1 -timeout 200s ./internal/launcher/... ./internal/agy ./internal/codex ./internal/opencode ./internal/runtimeserver >"$out" 2>&1
+    rc=$?
+    ok_exit "the Go launchers' own tests" "$rc"
+    [ "$rc" -eq 0 ] || go_failure_text <"$out"
+}
 # The checks of the MCP face again, against the Go client. Its own Go tests run in
 # go_unit. Each session waits before its first read, so this takes far longer
 # than the same file in face_tests.
