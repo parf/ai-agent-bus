@@ -285,6 +285,29 @@ func TestWhatTheLogSaysOfAMessageThatIsGivenUp(t *testing.T) {
 	}
 }
 
+// The bus hears that a message is done with only where nobody may be shown it again. One
+// that nobody came back for in time, or that a leaving backend has, it hands out again.
+func TestAMessageThatIsGivenUpStaysOnTheBus(t *testing.T) {
+	by := link.Attach{Attachment: "next", ControlAddr: "http://127.0.0.1:1", Control: link.NewSecret("k")}
+	for _, c := range []struct {
+		what string
+		h    held
+		end  func(*Backend)
+		owed string
+	}{
+		{"nobody came back for it", held{}, (*Backend).expire, ""},
+		{"the backend leaves", held{}, func(b *Backend) { b.leave(nil) }, ""},
+		{"brought twice", held{again: true, sent: true, by: by}, func(b *Backend) { b.passOn(&Session{attach: by}) }, "m"},
+	} {
+		b, of := New(Options{Log: new(syncLog)}), holder{attachment: "old"}
+		c.h.id, c.h.kept = "m", true
+		b.held[of] = &c.h
+		if c.end(b); len(b.held) != 0 || b.owed[of.identity] != c.owed {
+			t.Errorf("%s: in hand: %v; done with: %q", c.what, b.held, b.owed[of.identity])
+		}
+	}
+}
+
 // A launcher that hands messages on knows what its earlier bus tools brought it, so its
 // next ones bring it without a word. Another launcher does not know it.
 func TestOnlyAnotherLauncherIsToldThatAMessageMayNotBeNew(t *testing.T) {
