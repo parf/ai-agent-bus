@@ -97,7 +97,7 @@ fi
 for p in "${progs[@]}" "${scripts[@]}"; do
     ln -sfn "$src/$p" "$bindir/$p"
 done
-# Checkout launchers run their TypeScript sources; links keep edits live.
+# Links keep edits of the scripts and of the TypeScript launchers live.
 for p in "${launchers[@]}"; do
     ln -sfn "$src/launchers/$p" "$bindir/$p"
 done

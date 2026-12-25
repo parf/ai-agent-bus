@@ -8,11 +8,15 @@ import (
 )
 
 // Which launcher each script runs without AB_LAUNCHER, but on a Mac always the old one.
+// The empty lines let each change alone, without a conflict with the others.
 var scriptDefault = map[string]string{
-	"claude":   "old",
-	"codex":    "old",
+	"claude": "old",
+
+	"codex": "old",
+
 	"opencode": "old",
-	"agy":      "old",
+
+	"agy": "old",
 }
 
 // The scripts src/launchers/ab-* in a release tree and in a checkout, both of stand-in
@@ -73,14 +77,17 @@ func TestScriptsRunTheLauncherThatIsAskedFor(t *testing.T) {
 		older := map[string]string{
 			"release":  "release/agent-bus-ts <launcher> <" + runtime + ">" + args,
 			"checkout": "bun <" + top + "/checkout/launchers/launcher.ts> <" + runtime + ">" + args,
+			"bare":     "bare/agent-bus-ts <launcher> <" + runtime + ">" + args,
+			"blocked":  "blocked/agent-bus-ts <launcher> <" + runtime + ">" + args,
 		}
 		newer := func(tree string) string { return tree + "/agent-bus <launcher> <" + runtime + ">" + args }
-		unset := map[string]string{"release": older["release"], "checkout": older["checkout"]}
-		if standard == "new" {
-			unset = map[string]string{"release": newer("release"), "checkout": newer("checkout")}
-		}
 		no := func(tree string) string {
 			return script + ": " + top + "/" + tree + "/agent-bus is missing or not executable; AB_LAUNCHER=old " + script + " starts without it\n"
+		}
+		unset, without := older, 7 // without: the exit code where agent-bus cannot be run
+		if standard == "new" {
+			unset = map[string]string{"release": newer("release"), "checkout": newer("checkout"), "bare": no("bare"), "blocked": no("blocked")}
+			without = 1
 		}
 		for _, c := range []struct {
 			path, system, choice string
@@ -96,10 +103,16 @@ func TestScriptsRunTheLauncherThatIsAskedFor(t *testing.T) {
 			{"checkout/launchers/", "Linux", "new", 7, newer("checkout")},
 			{"bin/", "Linux", "new", 7, newer("release")},
 			{"bin/", "Linux", "old", 7, older["release"]},
+			{"bin/", "Linux", "-", 7, unset["release"]},
+			{"bare/launchers/", "Linux", "-", without, unset["bare"]}, // no other launcher than the script's own, unasked
+			{"blocked/launchers/", "Linux", "-", without, unset["blocked"]},
 			{"bare/launchers/", "Linux", "new", 1, no("bare")},
 			{"blocked/launchers/", "Linux", "new", 1, no("blocked")},
 			{"release/launchers/", "Linux", "go", 1, script + ": AB_LAUNCHER is old or new, not 'go'\n"},
 			{"release/launchers/", "Darwin", "-", 7, older["release"]},
+			{"release/launchers/", "Darwin", "", 7, older["release"]},
+			{"checkout/launchers/", "Darwin", "-", 7, older["checkout"]},
+			{"bare/launchers/", "Darwin", "-", 7, older["bare"]},
 			{"release/launchers/", "Darwin", "old", 7, older["release"]},
 			{"release/launchers/", "Darwin", "new", 1, script + ": AB_LAUNCHER=new does not work on macOS yet\n"},
 			{"release/launchers/", "Darwin", "go", 1, script + ": AB_LAUNCHER is old or new, not 'go'\n"},

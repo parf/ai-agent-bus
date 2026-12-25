@@ -87,6 +87,7 @@ or an operation.
 - Packagers at `src/agents/<name>/package.sh` replace their public code directory as a whole, removing files the package no longer ships.
 - Keep cursors, caches and other runtime state in the runner’s work directory, outside `agent.d`. A failed build leaves the previous code tree intact.
 - A landed change to the Go launchers (`agent-bus launcher`) is live only after the CLI is built and deployed; the TypeScript launchers run from the checkout, so theirs reaches the next session at once.
+- The `ab-*` scripts run from the checkout too. Land `AB_LAUNCHER_DEFAULT=new` in one only when the installed `agent-bus` already has that launcher: from the landing on, each start uses it.
 - After rolling a checkout back, build the runner and restart it: an Ask AI session started from an older `launcher.ts` than the runner drops its connection when a question is stopped.
 - Reload the runner after packaging an enabled agent. A running process may otherwise fail when it imports a file from the replaced tree.
 - A forced kill or power loss between the two directory moves can leave the installed directory missing. The previous tree remains in a sibling `<name>.old.XXXXXX/previous` directory; restore it to the agent’s installed path before reloading.

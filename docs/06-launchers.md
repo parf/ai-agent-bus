@@ -387,7 +387,7 @@ settings even when an interactive shell function hides a system executable.
 An explicit override that cannot run is an error, not a fallback.
 
 - Run the installed `ab-claude`, `ab-codex`, `ab-opencode` or `ab-agy`.
-- Bun and the selected runtime must be installed.
+- The selected runtime must be installed. In a checkout, the [`old` launcher](#which-launcher-starts) also needs Bun.
 - Local socket discovery needs no environment setup; explicit addresses and tokens use the [face environment](../src/mcp/README.md#environment).
 
 - The launcher registers the session as its owner, obtains the session's own token and passes only that credential to its tools.
@@ -397,19 +397,40 @@ An explicit override that cannot run is an error, not a fallback.
 - A plain Claude session without launcher identity has no bus face to serve.
 - Per-runtime executable overrides and state paths are described by each launcher's help output.
 
+- The launcher owns its local App Server; attaching to another server and worktree creation are unsupported.
+- After an uncatchable launcher kill, stale lock directories may need removal from its state directory after checking the recorded PID is dead.
+- Resuming the same saved session binding from copied state on different hosts is not coordinated by the local session locks; default state stays on its launching host.
+
+### Which launcher starts
+
 `AB_LAUNCHER` chooses the launcher for one start, for example `AB_LAUNCHER=new ab-claude`:
 
 | Value | What starts |
 |---|---|
-| `old`, or not set | The usual launcher |
-| `new` | The launcher inside `agent-bus`, from the same installation. On Linux only; a Mac refuses it. Ask AI always uses the old one |
+| `old` | The TypeScript launcher |
+| `new` | The launcher inside `agent-bus`, from the same installation. On Linux only; a Mac refuses it |
 
-- Both use the same names and sessions. To go back, start the session again with `AB_LAUNCHER=old`.
+Without the variable:
+
+- `ab-claude` starts `old`.
+
+- `ab-codex` starts `old`.
+
+- `ab-opencode` starts `old`.
+
+- `ab-agy` starts `old`.
+
+Ask AI always uses `old`.
+
+- Both use the same names and sessions. To change over, or to go back, start the session again with the other value.
 - Programs started inside the session inherit the variable.
+- `new` never falls back to `old` by itself. When `agent-bus` is missing or older than the launcher, the start stops.
 
-- The launcher owns its local App Server; attaching to another server and worktree creation are unsupported.
-- After an uncatchable launcher kill, stale lock directories may need removal from its state directory after checking the recorded PID is dead.
-- Resuming the same saved session binding from copied state on different hosts is not coordinated by the local session locks; default state stays on its launching host.
+`new` always uses the [light client](#light-client), so that client's limits hold for every session. It refuses to start, and names `AB_LAUNCHER=old`, when:
+
+- the way to a bus on another host goes through an HTTP proxy
+- an `https` bus needs `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`, and no `AGENT_BUS_TLS_FINGERPRINT` is set
+- Codex is older than 0.154.0
 
 ## Claude channel plugin
 
@@ -503,16 +524,20 @@ Claude Code does not tell the plugin whether the session listens to its channel.
 
 ## Light client
 
-By default each Claude session runs a full bus client of its own. With `AGENT_BUS_LIGHT=1`
-the session runs a small connector instead, and one background process of your account serves all such sessions of the same release.
+With the light client a session runs a small connector instead of a full bus client of its own, and one background process of your account serves all such sessions of the same release.
+
+- The [`new` launcher](#which-launcher-starts) always uses it.
+- The `old` launcher uses the full client. `ab-claude` takes the light one with `AGENT_BUS_LIGHT=1`:
 
 ```sh
-AGENT_BUS_LIGHT=1 ab-claude
+AB_LAUNCHER=old AGENT_BUS_LIGHT=1 ab-claude
 ```
+
+For `AGENT_BUS_LIGHT`:
 
 - It counts for this one start. Without it nothing changes, and an `ab-claude` started inside the session does not get it. A plain `claude` started there does.
 - It needs `1` as the value, `agent-bus` on `PATH` in the launcher's own version, and an installed plugin that knows it. Otherwise the launcher says so and uses the usual client.
-- Only `ab-claude` takes it. An Ask AI session always uses the usual client.
+- No other launcher takes it. An Ask AI session always uses the usual client.
 - If the connector cannot start or stops, the launcher [says so in the terminal](#runtime-isolation-and-recovery).
 - To go back, restart the session without the variable.
 
