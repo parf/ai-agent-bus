@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.37 — 2026-12-25
+
+Breaking: #talk is renamed #nc-talk, shown as Nextcloud Talk (NC Talk), with no alias; its forwarded messages carry the topic nc-talk. Existing instances move with agent-busd rename-record, plus a hand rename of their runner token file and agents.json entry. Its Configuration now wants `#` in front of every conversation.
+
 ## 1.0.36 — 2026-12-25
 
 A script agent no longer runs its script on an answer. `#talk`, `#slack`, `#telegram` and `#discord` mark their notices about a Reply that was not passed on as answers.

@@ -3,6 +3,12 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.31 — 2026-12-25
+
+- Rotating a token signs that name out of the web page.
+- `agent-busd rename-record '<old>=<new>'` renames agent records while the daemon is stopped; everything stored with the record and every name pointing at it moves along ([rename an agent record](docs/administration.md#rename-an-agent-record)).
+- Breaking: `#talk` is renamed `#nc-talk` (Nextcloud Talk). If you run a `talk` agent, move it with `agent-busd rename-record`, rename its runner token file and `agents.json` entry, and add `#` in front of every conversation in its Configuration (`#abcd1234`); [the admin guide](docs/administration.md#rename-an-agent-record) has the steps.
+
 ## 1.1.30 — 2026-12-25
 
 - A script agent, under `agent-bus run` or a runner, no longer runs its script on an answer: the answer is taken off the inbox and logged. A chat Reply still runs it.

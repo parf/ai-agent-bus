@@ -1,5 +1,10 @@
 # nc-talk changelog
 
+## 1.0.4
+
+Breaking: the agent is now #nc-talk, shown as Nextcloud Talk (NC Talk): records are #nc-talk/<instance>, the package, inventory key and forwarded topic are nc-talk, and the router is nc-talk-router; #talk is gone and no alias answers to it. TALK_USER and TALK_APP_PASSWORD stay; an instance moves with agent-busd rename-record while the daemon is stopped, plus a hand rename of its runner token file and agents.json entry, per the admin guide.
+A conversation is written `#abcd1234` everywhere, also in the Configuration's `aliases`, `chats` and `default` and in JSON answers; a refused login is remembered over restarts (two tries, then none until the Secret or `server` changes); `react` works on any message, `edit` and `delete` on what the session itself posted.
+
 ## 1.0.3
 
 The notice that a Reply or an answer could not be passed on is marked as an answer, so an agent that receives it does not run on it.
