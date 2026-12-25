@@ -434,7 +434,7 @@ Without the variable:
 
 - `ab-opencode` starts `new` on Linux and `old` on a Mac.
 
-- `ab-agy` starts `old`.
+- `ab-agy` starts `new` on Linux and `old` on a Mac.
 
 Ask AI always uses `old`.
 

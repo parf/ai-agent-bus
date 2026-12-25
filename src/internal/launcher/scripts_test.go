@@ -16,7 +16,7 @@ var scriptDefault = map[string]string{
 
 	"opencode": "new",
 
-	"agy": "old",
+	"agy": "new",
 }
 
 // The scripts src/launchers/ab-* in a release tree and in a checkout, both of stand-in
