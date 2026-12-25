@@ -46,6 +46,14 @@ func serve() {
 	dir, _ := os.Getwd()
 	fmt.Printf("in %s with %q\nserver listening on http://%s\n", dir, os.Environ(), l.Addr())
 	http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/event" {
+			for r.Context().Err() == nil {
+				fmt.Fprint(w, `data: {"type":"form.replied","data":{"sessionID":"ses_1"}}`+"\n\n"+`data: {"type":"permission.asked","data":{"sessionID":"ses_2"}}`+"\n\n")
+				w.(http.Flusher).Flush()
+				time.Sleep(50 * time.Millisecond)
+			}
+			return
+		}
 		fmt.Println("asked", r.Method, r.URL.Path)
 		f.ServeHTTP(w, r)
 	}))
@@ -73,7 +81,7 @@ func closed(t *testing.T, args ...string) (*Runtime, launcher.Place) {
 	}
 	env := append(os.Environ(), "AGENT_BUS_TOKEN=the-person's", "AGENT_BUS_NAME=#outer", "AB_TAB_TITLE=x")
 	return NewRuntime(os.Args[0], dir, args, env, []string{"/bin/agent-bus", "connector"}),
-		launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}}
+		launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, State: func(string) {}}
 }
 
 func asked(t *testing.T, log string) (out []string) {

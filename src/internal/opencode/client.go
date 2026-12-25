@@ -135,6 +135,10 @@ func (c *Client) Title(ctx context.Context, id string) (string, error) {
 	return s.Title, err
 }
 
+func (c *Client) SetTitle(ctx context.Context, id, title string) error {
+	return c.ask(ctx, askWait, http.MethodPatch, of(id), map[string]string{"title": title}, nil)
+}
+
 // Prompt puts text into a session. OpenCode saves it and answers at once; the
 // text waits there until the running turn has ended. It may be sent again: OpenCode
 // adds nothing for an ID that the session has, and refuses one that another has.

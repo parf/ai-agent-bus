@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
 	"github.com/parf/ai-agent-bus/internal/runtimeserver"
@@ -31,16 +33,17 @@ type Runtime struct {
 	password     string
 	server       *runtimeserver.Server
 	client       *Client
+	unwatch      context.CancelFunc
+
+	mu sync.Mutex
+	id string // the conversation in the terminal program
 }
 
 // NewRuntime is for one start in dir. program is OpenCode's; args are Args.Rest
 // and the first prompt behind "--"; tools is the command of the session's bus
 // tools. env is the person's, of which the launcher's own settings are left out.
 func NewRuntime(program, dir string, args, env, tools []string) *Runtime {
-	env = slices.DeleteFunc(slices.Clone(env), func(set string) bool {
-		return strings.HasPrefix(set, "AGENT_BUS_") || strings.HasPrefix(set, "AB_TAB_TITLE=")
-	})
-	return &Runtime{program: program, dir: dir, args: args, env: append(env, "PWD="+dir), tools: tools, password: rand.Text()}
+	return &Runtime{program: program, dir: dir, args: args, env: personal(env, dir), tools: tools, password: rand.Text()}
 }
 
 func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
@@ -66,7 +69,20 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 		return server.Failed(err)
 	}
 	r.server, r.client = server, client
+	watching, stop := context.WithCancel(context.Background())
+	r.unwatch = stop
+	go client.Watch(watching, func(kind, session string) {
+		if mark, changes := marker(kind); changes && session != "" && session == r.now() {
+			place.State(mark)
+		}
+	}, func() { place.State(launcher.MarkNone) })
 	return nil
+}
+
+func (r *Runtime) now() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.id
 }
 
 func (r *Runtime) Sessions(ctx context.Context) ([]launcher.Session, error) {
@@ -98,6 +114,11 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 			return nil, err
 		}
 	}
+	if settings != nil { // it is started, and not only asked for
+		r.mu.Lock()
+		r.id = session.ID
+		r.mu.Unlock()
+	}
 	command := Terminal(r.program, r.server.URL, session.ID, args)
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir, cmd.Env = r.dir, TerminalEnv(slices.Concat(r.env, settings), r.password)
@@ -120,6 +141,33 @@ func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Messag
 	return err
 }
 
+var _ launcher.Titled = (*Runtime)(nil)
+
+// madeUp is what OpenCode calls a conversation that has no title.
+var madeUp = regexp.MustCompile(`^(New|Child) session - \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
+
+// Title is the person's, or the one that OpenCode takes from their first words.
+func (r *Runtime) Title(ctx context.Context, conversation string) (string, error) {
+	title, err := r.client.Title(ctx, conversation)
+	if madeUp.MatchString(title) {
+		title = ""
+	}
+	return title, soon(err)
+}
+
+func (r *Runtime) SetTitle(ctx context.Context, conversation, title string) error {
+	return soon(r.client.SetTitle(ctx, conversation, title))
+}
+
+// soon has everything asked again but what OpenCode has refused.
+func soon(err error) error {
+	var no *Refused
+	if err == nil || errors.As(err, &no) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", launcher.ErrNotNow, err)
+}
+
 // Tools belong to the server, which goes on after a reset.
 func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsServe }
 
@@ -127,6 +175,7 @@ func (r *Runtime) Down() <-chan struct{} { return r.server.Done() }
 
 func (r *Runtime) Close() error {
 	if r.server != nil {
+		r.unwatch()
 		r.server.Stop()
 	}
 	return nil
