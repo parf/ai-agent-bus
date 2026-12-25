@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -262,6 +263,38 @@ func TestALateWatch(t *testing.T) {
 	if len(left) != 1 {
 		t.Error("the old one is still watched")
 	}
+}
+
+func TestLostTools(t *testing.T) {
+	r, _ := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	tools := func() (all []struct {
+		Of  string
+		Pid int
+	}) {
+		for _, one := range events(t, "tools") {
+			all = append(all, struct {
+				Of  string
+				Pid int
+			}{})
+			if err := json.Unmarshal([]byte(one), &all[len(all)-1]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return all
+	}
+	eventually(t, "it has bus tools", func() bool { return len(tools()) == 1 })
+	if err := syscall.Kill(tools()[0].Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "they have ended", func() bool { return len(events(t, "tools ended")) == 1 })
+	if err := r.StartTools(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "they are there again", func() bool { all := tools(); return len(all) == 2 && all[1].Of == p.id })
 }
 
 // The model's commands have the server's environment, and call the bus with it.

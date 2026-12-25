@@ -248,6 +248,14 @@ func (r *Runtime) lost(id string) bool {
 	return r.id == id && r.gone
 }
 
+var _ launcher.ToolStarter = (*Runtime)(nil)
+
+// StartTools has Codex start again what has ended, in every conversation that is
+// open. It does so at once, also between two turns.
+func (r *Runtime) StartTools(ctx context.Context) error {
+	return r.client.ask(ctx, askWait, "config/mcpServer/reload", nil, nil)
+}
+
 // keep makes id the session's conversation, when it is not yet: after a reset that
 // failed, the old one goes on.
 func (r *Runtime) keep(id string) {

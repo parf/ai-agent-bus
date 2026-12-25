@@ -302,6 +302,13 @@ func (s *server) answer(c *client, m sent) (result any, no *fault, then func()) 
 		s.load(t, c)
 		s.save()
 		return map[string]any{"thread": t.shown()}, nil, func() { s.tell(t, true, "thread/started", map[string]any{"thread": t.shown()}) }
+	case "config/mcpServer/reload":
+		for _, t := range s.all {
+			if t.loaded && t.stdin == nil {
+				s.begin(t)
+			}
+		}
+		return map[string]any{}, nil, nil
 	case "thread/loaded/list":
 		ids := []string{}
 		for _, t := range s.all {
@@ -586,6 +593,11 @@ func (s *server) begin(t *conversation) {
 	go func() {
 		cmd.Process.Wait()
 		note("tools ended", map[string]any{"of": t.ID, "pid": cmd.Process.Pid})
+		s.mu.Lock()
+		if t.stdin == stdin {
+			t.stdin, t.call = nil, nil
+		}
+		s.mu.Unlock()
 	}()
 }
 
