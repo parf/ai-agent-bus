@@ -78,6 +78,7 @@ func (b *Bus) keep(ctx context.Context, d Delivery, filtered, share bool) {
 	defer b.unlock()
 	if d.inbox.name != "" {
 		d.inbox.kept = &keptMessage{d.Envelope, time.Now()}
+		b.unflushed(d.inbox.name) // a flush since the hand-over wrote the queue without it
 	}
 }
 
@@ -85,7 +86,14 @@ func (b *Bus) keep(ctx context.Context, d Delivery, filtered, share bool) {
 // without it. Caller holds b.mu.
 func (b *Bus) unkeep(in *inbox) {
 	in.kept = nil
-	delete(b.flushed, in.name)
+	b.unflushed(in.name)
+}
+
+// unflushed has the next flush write name's queue, also when one that is
+// writing now ends after this: a kept message moves no counter. Caller holds b.mu.
+func (b *Bus) unflushed(name string) {
+	delete(b.flushed, name)
+	b.overtake(name)
 }
 
 // requeueAt puts e back where its arrival puts it. Caller holds b.mu.

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/store/memory"
 	"github.com/parf/ai-agent-bus/internal/store/sqlite"
 )
 
@@ -245,4 +246,95 @@ func TestAKeptMessageAndAFullQueue(t *testing.T) {
 	two := confirmed(t, b, "#svc@h", one.ID)
 	wants(t, "next", two, "two", false)
 	wants(t, "last", confirmed(t, b, "#svc@h", two.ID), "three", false)
+}
+
+func flushedBus(t *testing.T, st *slowSave) *Bus {
+	t.Helper()
+	b := newBusWith(t, "#svc@h", "#peer@h")
+	if err := b.Persistence(st); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func storedBodies(t *testing.T, st *slowSave) (out []string) {
+	t.Helper()
+	s, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range s.Queues {
+		if q.Name == "#svc@h" {
+			for _, m := range q.Messages {
+				out = append(out, m.Body)
+			}
+		}
+	}
+	return out
+}
+
+// A message confirmed while a flush is writing is gone from the store after
+// the next flush. (#ab-w2b's reproduction.)
+func TestAMessageConfirmedDuringAFlushLeavesTheStore(t *testing.T) {
+	st := &slowSave{State: memory.NewState(), entered: make(chan struct{}), release: make(chan struct{})}
+	b := flushedBus(t, st)
+	sends(t, b, "#svc@h", "one")
+	one := confirmed(t, b, "#svc@h", "")
+	done := make(chan error, 1)
+	go func() { done <- b.FlushQueues(false) }()
+	<-st.entered
+	if err := b.Confirm("#svc@h", "#svc@h", one.ID); err != nil {
+		t.Fatal(err)
+	}
+	close(st.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := b.FlushQueues(true); err != nil {
+		t.Fatal(err)
+	}
+	if q := storedBodies(t, st); len(q) != 0 {
+		t.Fatalf("after a clean stop the store still queues the confirmed %q", q)
+	}
+}
+
+// A message handed to a waiting reader is in the store as kept, also when a
+// flush came between the hand-over and the keep. (#ab-w2b's reproduction.)
+func TestAKeptMessageIsStoredWhenAFlushCameBeforeTheKeep(t *testing.T) {
+	lost := 0
+	const n = 300
+	for range n {
+		st := &slowSave{State: memory.NewState(), entered: make(chan struct{}), release: make(chan struct{})}
+		close(st.release)
+		b := flushedBus(t, st)
+		got := make(chan Delivery, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(WithConfirm(context.Background(), ""), 3*time.Second)
+			defer cancel()
+			d, _ := b.ConsumeAddressed(ctx, "#svc@h", "#svc@h", "", "", "", false, false)
+			got <- d
+		}()
+		for waiting := false; !waiting; time.Sleep(10 * time.Microsecond) {
+			b.mu.Lock()
+			in := b.inboxes["#svc@h"]
+			waiting = in != nil && len(in.waiters) > 0
+			b.mu.Unlock()
+		}
+		sends(t, b, "#svc@h", "one")
+		if err := b.FlushQueues(false); err != nil {
+			t.Fatal(err)
+		}
+		if d := <-got; d.Body != "one" {
+			t.Fatalf("handed %q", d.Body)
+		}
+		if err := b.FlushQueues(true); err != nil {
+			t.Fatal(err)
+		}
+		if len(storedBodies(t, st)) != 1 {
+			lost++
+		}
+	}
+	if lost > 0 {
+		t.Fatalf("%d of %d: kept, unconfirmed, and not in the store after a clean stop", lost, n)
+	}
 }

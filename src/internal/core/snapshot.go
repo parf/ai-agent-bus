@@ -71,10 +71,12 @@ func (b *Bus) Persistence(st ports.Store) error {
 	return nil
 }
 
-// queueMark is what a queue's counters were when it was last saved. Every
-// change to a queue's contents moves one of them — a delivery moves in, a
-// read out, a loss dropped or expired — and every change to its activity one
-// of those or refused, so an unchanged mark is an unchanged queue. A ring
+// queueMark is what a queue's counters were when it was last saved. Almost
+// every change to a queue's contents moves one of them — a delivery moves in,
+// a read out, a loss dropped or expired — and every change to its activity one
+// of those or refused, so an unchanged mark is an unchanged queue. The one
+// exception is a kept message being kept or confirmed (kept.go), which forgets
+// the mark instead. A ring
 // that only moved on through quiet slots needs no save: a restore reads the
 // time since as zero.
 type queueMark struct{ in, out, dropped, expired, refused int }
