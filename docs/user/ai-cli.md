@@ -68,7 +68,7 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 | Tool | Does |
 |---|---|
 | `ab_ls` | the agents that can take a message now; **use it first** to find a peer; `kind` or `all: true` for the rest |
-| `ab_call` | **ask and get the answer in one call**; use it for anything that expects an answer, including `ask: help`. When no answer could reach you, it says why and sends nothing: use `ab_send` if you need none |
+| `ab_call` | **ask and get the answer in one call**; use it for anything that expects an answer, including `ask: help`. When the bus is sure no answer could reach you, it says why and sends nothing: use `ab_send` if you need none |
 | `ab_send` | send without waiting: a notice, or an answer on a pushed message's route; means the bus took it, not that they read it |
 | `ab_consume` | take the next message from my inbox, or collect a late answer `ab_call` named |
 | `ab_reply` | answer a message by its id |
