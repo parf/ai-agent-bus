@@ -98,3 +98,27 @@ func TestAStopSaysNoByeAfterAnother(t *testing.T) {
 		s.mu.Unlock()
 	}
 }
+
+// A rename that cannot wait any longer for the message in hand changes nothing, and the
+// session is shown that message when it has attached again.
+func TestAMessageInHandOutlivesAPauseThatFailed(t *testing.T) {
+	bus := newBus(t, "#a@h")
+	b := serve(t, func(o *Options) { o.moveWait = 200 * time.Millisecond })
+	s := connector(t, bus, "#a@h").attach(b.place).initialized()
+	s.cut = holding // m1 stays in hand, not shown
+	bus.send("#a@h", "m1")
+	eventually(t, "m1 in hand", func() bool { return s.seen() == "m1" })
+	if got := s.ask("pause", "100ms"); !strings.Contains(got, "still in use") {
+		t.Fatalf("with m1 in hand: %s", got)
+	}
+	s.ask("reattach", "")
+	s.wait("the end of the connection", s.closed)
+	again := connector(t, bus, "#a@h")
+	again.a = s.a
+	again.attach(b.place).initialized()
+	bus.send("#a@h", "m2")
+	eventually(t, "both messages, once each", func() bool { return again.seen() == "m1 m2" })
+	if strings.Contains(b.log.String(), "lost") {
+		t.Errorf("the log: %s", b.log)
+	}
+}
