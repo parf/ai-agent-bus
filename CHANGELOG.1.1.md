@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.33 — 2026-12-25
+
+- `AB_LAUNCHER=new ab-opencode` starts the new launcher, which is part of `agent-bus`; without it nothing changes.
+- The new launchers start a session again after a crash also when it waits for an answer.
+
 ## 1.1.32 — 2026-12-25
 
 - `AB_LAUNCHER=new ab-claude` and `AB_LAUNCHER=new ab-agy` start the new launcher, which is part of `agent-bus`; without it nothing changes.
