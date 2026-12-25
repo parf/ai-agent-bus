@@ -27,6 +27,7 @@ import (
 	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/store/memory"
+	"github.com/parf/ai-agent-bus/internal/version"
 )
 
 const person = "admin@h"
@@ -34,6 +35,7 @@ const person = "admin@h"
 // office is one person's state folder and a real daemon, behind a door that
 // fails the calls it is told to.
 type office struct {
+	programs string // where an agent-bus is, for a start that needs a real one
 	*httptest.Server
 	t     *testing.T
 	dir   string
@@ -190,9 +192,10 @@ func (o *office) begin(session, explicit string, more ...func(*Claim)) *begun {
 		Bindings: bindings,
 		Runs:     filepath.Join(o.dir, "runs"),
 		Warn:     func(line string) { b.said = append(b.said, line) },
-		Plugin:   func(context.Context) error { return nil },
+		Ready:    func(context.Context) error { return nil },
 		Runtime:  "claude",
 		Cwd:      "/home/work",
+		Addr:     o.URL,
 		Explicit: explicit,
 		Session:  Session{ID: session},
 		Saved:    saved,
@@ -326,7 +329,7 @@ func TestAStartWithoutThePluginLeavesNothing(t *testing.T) {
 	o := newOffice(t)
 	o.fail("/ls", 0, refusedHow)
 	missing := errors.New("claude plugin install failed: no network")
-	b := o.begin("s", "", func(c *Claim) { c.Plugin = func(context.Context) error { return missing } })
+	b := o.begin("s", "", func(c *Claim) { c.Ready = func(context.Context) error { return missing } })
 	if _, err := b.run(t.Context()); !errors.Is(err, missing) || o.failures() != 0 || len(b.said) != 0 {
 		t.Errorf("%v, %d calls, %q", err, o.failures(), b.said)
 	}
@@ -1189,8 +1192,8 @@ func claimPeer(url string) {
 	if err := errors.Join(err, err2, err3); err != nil {
 		panic(err)
 	}
-	c := &Claim{Owner: owner, Dial: dial, Locks: l, Bindings: b, Runs: filepath.Join(dir, "runs"), Warn: func(string) {}, Plugin: func(context.Context) error { return nil },
-		Runtime: "claude", Cwd: "/home/work", Explicit: os.Getenv("CLAIM_NAME"), Session: Session{ID: "s"}}
+	c := &Claim{Owner: owner, Dial: dial, Locks: l, Bindings: b, Runs: filepath.Join(dir, "runs"), Warn: func(string) {}, Ready: func(context.Context) error { return nil },
+		Runtime: "claude", Cwd: "/home/work", Addr: url, Explicit: os.Getenv("CLAIM_NAME"), Session: Session{ID: "s"}}
 	_, err = c.Take(context.Background())
 	panic(fmt.Sprint("the start went on: ", err))
 }
@@ -1210,17 +1213,33 @@ func TestTheSessionsFile(t *testing.T) {
 		"AGENT_BUS_SESSION_ID": "s", "AGENT_BUS_NAME": mine, "AGENT_BUS_TOKEN": n.Token, "AGENT_BUS_RUNTIME": "claude",
 		"AGENT_BUS_DESCR": "claude /home/work", "AGENT_BUS_CWD": "/home/work", "AGENT_BUS_PUSH": "claude", "AGENT_BUS_ADDR": "/run/bus/bus.sock",
 		"AGENT_BUS_TLS_FINGERPRINT": "", "AGENT_BUS_BIGFILE_DIR": "/big",
-		"AGENT_BUS_SESSION_FILE": "/run/x/bus-env.json", "AGENT_BUS_MCP_ENTRY": "/face", "AGENT_BUS_RESET_ACCOUNT": "1",
+		"AGENT_BUS_SESSION_FILE": "/run/x/bus-env.json", "AGENT_BUS_MCP_ENTRY": "/face", "AGENT_BUS_LIGHT_RELEASE": version.String,
 	}
-	if got := b.SessionEnv(n, env, "/run/x/bus-env.json", "/face"); !reflect.DeepEqual(got, want) {
+	got := b.SessionEnv(n, env, "/run/x/bus-env.json", "/face")
+	want["AGENT_BUS_RESET_PROOF"] = b.proof
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v", keys(got))
 	}
-	b.AskAI, b.Options.TakeOver, n.Addr = true, true, ""
-	delete(want, "AGENT_BUS_RESET_ACCOUNT")
-	delete(want, "AGENT_BUS_ADDR")
+	if again := b.SessionEnv(n, env, "", ""); len(b.proof) < 26 || again["AGENT_BUS_RESET_PROOF"] != got["AGENT_BUS_RESET_PROOF"] {
+		t.Errorf("a proof of %d letters", len(b.proof))
+	}
+	b.AskAI, b.Options.TakeOver = true, true
+	delete(want, "AGENT_BUS_RESET_PROOF")
 	want["AGENT_BUS_TAKEOVER"] = "1"
 	if got := b.SessionEnv(n, env, "/run/x/bus-env.json", "/face"); !reflect.DeepEqual(got, want) {
 		t.Errorf("Ask AI's: got %v", keys(got))
+	}
+}
+
+// The address may have been found and not given: without one a start says so
+// before it asks or changes anything.
+func TestAStartWithoutAnAddress(t *testing.T) {
+	o := newOffice(t)
+	if _, err := o.begin("s", mine, func(c *Claim) { c.Addr = "" }).run(t.Context()); said(err) != "the launcher has no address for the session's bus" {
+		t.Error(err)
+	}
+	if _, there := o.records()[mine]; there {
+		t.Error("it is registered")
 	}
 }
 

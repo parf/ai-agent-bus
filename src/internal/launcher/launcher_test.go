@@ -45,8 +45,9 @@ type examples struct {
 		Name, Error string
 		Saved       *Binding
 	}
-	Names []struct{ Where, Realm, Base, Name string }
-	Parts []struct {
+	Prompts []string
+	Names   []struct{ Where, Realm, Base, Name string }
+	Parts   []struct {
 		Base, Fork string
 		Numbered   []string
 	}
@@ -182,6 +183,23 @@ func TestTheLaunchersOwnFlags(t *testing.T) {
 	}
 }
 
+func TestALaterStartHasNoPrompt(t *testing.T) {
+	cases := load(t).Prompts
+	if len(cases) < 150 {
+		t.Error("only", len(cases), "cases")
+	}
+	for _, c := range cases {
+		var given, want []string
+		var refusal string
+		if err := json.Unmarshal([]byte(c), &[]any{&given, &want, &refusal}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := claudeArity.WithoutPrompt(given); said(err) != refusal || !slices.Equal(got, want) {
+			t.Errorf("%s: %q, %q", c, got, said(err))
+		}
+	}
+}
+
 // all is what the TypeScript functions return: they leave the prompt in place.
 func (o Options) all() []string { return slices.Concat(o.Args, o.Prompt) }
 
@@ -267,7 +285,7 @@ func TestASessionsBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range e.Explicit {
-		if got, err := (Start{name: c.Name}).Take(Session{ID: other}, b); said(err) != c.Error || !reflect.DeepEqual(got.Saved, c.Saved) {
+		if got, err := take(Start{name: c.Name}, Session{ID: other}, b); said(err) != c.Error || !reflect.DeepEqual(got.Saved, c.Saved) {
 			t.Errorf("as %q: %v, %v; want %v, %q", c.Name, got.Saved, err, c.Saved, c.Error)
 		}
 	}
@@ -288,6 +306,20 @@ func TestASessionsBinding(t *testing.T) {
 	if st, _ := os.Stat(dir); st.Mode().Perm() != 0o700 {
 		t.Errorf("an open folder stayed %v", st.Mode())
 	}
+}
+
+type chosen struct {
+	Saved *Binding
+	Args  []string
+}
+
+// take is Take, and Claude's arguments when it did not refuse.
+func take(s Start, session Session, bindings Bindings) (chosen, error) {
+	saved, err := s.Take(session, bindings)
+	if err != nil {
+		return chosen{}, err
+	}
+	return chosen{saved, s.claudeArgs(session)}, nil
 }
 
 // decide goes from a command line to Claude's arguments, as a start will. The
@@ -326,11 +358,11 @@ func decide(c start, home string, bindings Bindings, cwd string) (args []string,
 	if len(candidates) > 0 {
 		session = candidates[0]
 	}
-	taken, err := s.Take(session, bindings)
+	got, err := take(s, session, bindings)
 	if err != nil {
 		return nil, "", err
 	}
-	return taken.Args, account.ConfigDir, nil
+	return got.Args, account.ConfigDir, nil
 }
 
 func TestAStartAsksClaudeForTheSameSession(t *testing.T) {
@@ -393,7 +425,7 @@ func TestATranscriptRemovedSinceTheListingStartsAnew(t *testing.T) {
 	}
 	file := filepath.Join(t.TempDir(), "gone.jsonl")
 	for _, want := range []string{"--session-id", "--resume"} {
-		if got, err := s.Take(Session{ID: "x", File: file}, Bindings{dir: t.TempDir()}); err != nil || got.Args[0] != want {
+		if got, err := take(s, Session{ID: "x", File: file}, Bindings{dir: t.TempDir()}); err != nil || got.Args[0] != want {
 			t.Errorf("%q, %v; want %s", got.Args, err, want)
 		}
 		write(t, file, "")
@@ -425,12 +457,12 @@ func TestAStartTakesOnlyTheSessionItAsksFor(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, session := range c.yes {
-			if got, err := s.Take(session, b); err != nil || len(got.Args) == 0 {
+			if got, err := take(s, session, b); err != nil || len(got.Args) == 0 {
 				t.Errorf("%q, fresh %v, does not take %+v: %v", c.args, c.fresh, session, err)
 			}
 		}
 		for _, session := range c.no {
-			if got, err := s.Take(session, b); err == nil || got.Args != nil {
+			if got, err := take(s, session, b); err == nil || got.Args != nil {
 				t.Errorf("%q, fresh %v, takes %+v: %q", c.args, c.fresh, session, got.Args)
 			}
 		}
@@ -439,7 +471,7 @@ func TestAStartTakesOnlyTheSessionItAsksFor(t *testing.T) {
 	write(t, b.file(a), "{")
 	for _, args := range [][]string{nil, {"-c"}, {"--resume", a}, {"--session-id", a}} {
 		s, _ := NewStart(args, nil, false, "")
-		if got, err := s.Take(mine, b); err == nil || got.Args != nil {
+		if got, err := take(s, mine, b); err == nil || got.Args != nil {
 			t.Errorf("%q passes over a broken binding: %q", args, got.Args)
 		}
 	}
@@ -527,7 +559,7 @@ func TestABusNameIsReadOnceForTheWholeStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.Take(Session{ID: id}, b); err != nil || got.Saved == nil {
+	if got, err := take(s, Session{ID: id}, b); err != nil || got.Saved == nil {
 		t.Errorf("Ask AI's own: %v, %v", got.Saved, err)
 	}
 }

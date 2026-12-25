@@ -82,18 +82,39 @@ func Sessions(configHome, cwd string) ([]Session, error) {
 	return sessions, nil
 }
 
-// title reads a transcript's last custom title. Nothing else of the
-// conversation is kept, and a line that Claude is still writing is left out.
+// title reads a transcript's last custom title.
 func title(file string) (string, error) {
-	f, err := os.Open(file)
+	t := titleRead{file: file}
+	err := t.more()
+	return t.title, err
+}
+
+// titleRead is a transcript read so far.
+type titleRead struct {
+	file, title string
+	at          int64 // behind the last whole line
+}
+
+// more reads on. Nothing else of the conversation is kept, and a line that Claude
+// is still writing is left for the next time.
+func (t *titleRead) more() error {
+	f, err := os.Open(t.file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		t.title, t.at = "", 0
+		return nil
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer f.Close()
-	last := ""
+	if st, err := f.Stat(); err != nil {
+		return err
+	} else if st.Size() < t.at { // another file by now
+		t.title, t.at = "", 0
+	}
+	if _, err := f.Seek(t.at, io.SeekStart); err != nil {
+		return err
+	}
 	in := bufio.NewReaderSize(f, 64<<10)
 	var line []byte // one buffer for all lines: some hold megabytes
 	for {
@@ -103,16 +124,17 @@ func title(file string) (string, error) {
 		case errors.Is(err, bufio.ErrBufferFull):
 			continue
 		case errors.Is(err, io.EOF):
-			return last, nil
+			return nil
 		case err != nil:
-			return "", err
+			return err
 		}
+		t.at += int64(len(line))
 		if bytes.Contains(line, []byte(`"custom-title"`)) {
 			// A map, because a struct's fields would also match another case.
 			var row map[string]any
 			if json.Unmarshal(line, &row) == nil && row["type"] == "custom-title" {
 				if s, ok := row["customTitle"].(string); ok {
-					last = s
+					t.title = s
 				}
 			}
 		}

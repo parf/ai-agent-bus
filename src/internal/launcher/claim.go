@@ -2,6 +2,7 @@ package launcher
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/protocol"
+	"github.com/parf/ai-agent-bus/internal/version"
 )
 
 // Claim is one start's way to its bus name: Take gets it, and Abandon ends a
@@ -24,22 +26,24 @@ import (
 // session's own lock already, and closes Locks at the end.
 type Claim struct {
 	Owner *busclient.Client // the person's own
-	// Dial connects as the session, to the daemon of Owner when addr is "".
+	// Dial connects as the session.
 	Dial     func(addr, token string) (*busclient.Client, error)
 	Locks    *Locks
 	Bindings Bindings
 	Runs     string                      // the folder of the launchers' run directories
 	Warn     func(string)                // one line for the person
-	Plugin   func(context.Context) error // sees to Claude's plugin
+	Ready    func(context.Context) error // says why the session cannot run, once Session is chosen and before the bus knows of the start; may be nil
 
 	Runtime  string
 	Cwd      string
-	Addr     string // AGENT_BUS_ADDR
+	Addr     string // of the daemon, as FindBus gives it: AGENT_BUS_ADDR may not be set
 	Realm    string // AGENT_BUS_REALM
 	Explicit string // AGENT_BUS_NAME, in small letters; "" lets the launcher choose
 	AskAI    bool
+	Account  int   // the person's account that a flag chose, for the tab's glyph; 0: the runtime's home says it
+	Start    Start // which session is asked for
 	Session  Session
-	Saved    *Binding // the session's, as Taken gave it
+	Saved    *Binding // the session's, or nil
 	Options  Options
 
 	made    map[string]any // the record as the bus made it for this start
@@ -48,8 +52,12 @@ type Claim struct {
 	bound   bool           // the session's binding names it
 	taken   string         // the name that was taken from a running session
 
-	once sync.Once
-	end  time.Time // when an ending start stops trying
+	own   string // a name that this very session reads: its rename may keep it
+	proof string // shows that the session itself asks for its reset
+
+	once  sync.Once
+	end   time.Time       // when an ending start stops trying
+	hurry context.Context // ends when the person does not even wait for that; nil: never
 }
 
 // giveBackWait is what an ending start may take for all it still asks the bus.
@@ -60,7 +68,7 @@ type Named struct {
 	Name, Base string
 	Label      string // for the terminal's title
 	Descr      string
-	Addr       string // where the session finds the daemon; "" as Claim.Addr
+	Addr       string // where the session finds the daemon
 	Token      string
 	Bus        *busclient.Client // speaks as the session
 }
@@ -80,9 +88,13 @@ var (
 // When ctx ends, Take stops before the next step. An error goes through Abandon.
 func (c *Claim) Take(ctx context.Context) (Named, error) {
 	defer context.AfterFunc(ctx, func() { c.ending() })()
-	// Before the bus knows of this start: without its plugin Claude cannot run.
-	if err := c.Plugin(ctx); err != nil {
-		return Named{}, err
+	if c.Addr == "" {
+		return Named{}, errors.New("the launcher has no address for the session's bus")
+	}
+	if c.Ready != nil {
+		if err := c.Ready(ctx); err != nil {
+			return Named{}, err
+		}
 	}
 	previous := c.Saved
 	if previous != nil && previous.Name == "Ask AI" {
@@ -145,7 +157,11 @@ func (c *Claim) claim(ctx context.Context, n *Named, saved string, previous *Bin
 		return err
 	}
 	refuseLive := func() error {
-		if r := find(records, saved); saved != "" && !c.Options.TakeOver && r != nil && r.Readers != nil && *r.Readers > 0 {
+		most := 0
+		if saved == c.own {
+			most = 1
+		}
+		if r := find(records, saved); saved != "" && !c.Options.TakeOver && r != nil && r.Readers != nil && *r.Readers > most {
 			return fmt.Errorf("%s is already live", saved)
 		}
 		return nil
@@ -306,6 +322,8 @@ func (c *Claim) create(ctx context.Context, name string, record protocol.Record)
 		select {
 		case <-time.After(time.Until(c.ending())):
 			cancel()
+		case <-c.patience().Done():
+			cancel()
 		case <-asking.Done():
 		}
 	})()
@@ -364,10 +382,12 @@ func (c *Claim) connect(ctx context.Context, n *Named) error {
 // session cannot safely have it back.
 //
 // Abandon takes no longer than two seconds, counted from the end of Take's
-// context if that ended. The caller lets a second Ctrl-C end the program at once.
+// context if that ended, and stops at once when hurry ends. The name is given
+// back only while this start has it: a running session can take it over from the
+// moment its file is written.
 func (c *Claim) Abandon(err error) error {
-	if c.name != "" && (c.Saved == nil || !c.bound) {
-		ctx, cancel := context.WithDeadline(context.Background(), c.ending())
+	if c.name != "" && (c.Saved == nil || !c.bound) && c.Locks.Holds(nameLock(c.name)) {
+		ctx, cancel := context.WithDeadline(c.patience(), c.ending())
 		defer cancel()
 		if why := c.giveBack(ctx); why != nil {
 			c.Warn(fmt.Sprintf("%s stays registered: %v", c.name, why))
@@ -377,6 +397,13 @@ func (c *Claim) Abandon(err error) error {
 		return fmt.Errorf("%w; %s was already taken from the running session; start again to use it", err, c.taken)
 	}
 	return err
+}
+
+func (c *Claim) patience() context.Context {
+	if c.hurry == nil {
+		return context.Background()
+	}
+	return c.hurry
 }
 
 func (c *Claim) ending() time.Time {
@@ -508,16 +535,22 @@ func clearNo(err error) bool {
 // serves the tools. env is the launcher's environment. The launcher adds how it
 // can be reached itself.
 func (c *Claim) SessionEnv(n Named, env []string, file, face string) map[string]string {
+	push := "off" // the launcher delivers
+	if c.Runtime == "claude" {
+		push = "claude"
+	}
 	out := map[string]string{
 		"AGENT_BUS_SESSION_ID":   c.Session.ID,
 		"AGENT_BUS_NAME":         n.Name,
 		"AGENT_BUS_TOKEN":        n.Token,
+		"AGENT_BUS_ADDR":         n.Addr,
 		"AGENT_BUS_RUNTIME":      c.Runtime,
 		"AGENT_BUS_DESCR":        n.Descr,
 		"AGENT_BUS_CWD":          c.Cwd,
-		"AGENT_BUS_PUSH":         "claude",
+		"AGENT_BUS_PUSH":         push,
 		"AGENT_BUS_SESSION_FILE": file,
 		"AGENT_BUS_MCP_ENTRY":    face,
+		lightRelease:             version.String,
 	}
 	for _, key := range []string{"AGENT_BUS_TLS_FINGERPRINT", "AGENT_BUS_BIGFILE_DIR"} {
 		for _, entry := range env {
@@ -526,14 +559,14 @@ func (c *Claim) SessionEnv(n Named, env []string, file, face string) map[string]
 			}
 		}
 	}
-	if n.Addr != "" {
-		out["AGENT_BUS_ADDR"] = n.Addr
-	}
 	if c.Options.TakeOver {
 		out["AGENT_BUS_TAKEOVER"] = "1"
 	}
 	if !c.AskAI {
-		out["AGENT_BUS_RESET_ACCOUNT"] = "1" // this launcher can move the session to another account
+		if c.proof == "" {
+			c.proof = rand.Text()
+		}
+		out["AGENT_BUS_RESET_PROOF"] = c.proof
 	}
 	return out
 }

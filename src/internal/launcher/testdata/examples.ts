@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { withLaunchSettings } from "../../../launchers/claude-launch.ts";
 import { automaticBase, forkBase } from "../../../launchers/identity.ts";
 import { descriptionOption } from "../../../launchers/description.ts";
-import { restartOption } from "../../../launchers/restart.ts";
+import { restartOption, withoutPrompt } from "../../../launchers/restart.ts";
 import { Bindings, claudeSessions, claudeStart, numberedName } from "../../../launchers/sessions.ts";
 import { tagOption } from "../../../launchers/tags.ts";
 import { accountOf } from "../../../launchers/terminal.ts";
@@ -45,6 +45,16 @@ const restarts = [
   ["--restart=01"], ["--restart=-1"], ["--restart=2147483"], ["--restart=2147484"], ["--restart=35791m"], ["--restart=35792m"], ["--restart=99999999999999999999999"],
   ["--restart", "--restart=5"], ["--", "--restart"], ["--restart=5", "--", "--restart=x"],
 ].map(args => ({ given: args, ...attempt(() => restartOption(args)) }));
+
+// ── A later start's arguments, without the prompt: each option that the launcher knows, and one it does not
+const known = readFileSync(new URL("../../../launchers/restart.ts", import.meta.url), "utf8").match(/^  claude: \{$.*?^  \},$/ms)![0].match(/(?<=")-[^"]+/g)!;
+const prompts = [
+  ...[...known, "--future"].flatMap(name => [[name, "a", "b", "--verbose", "c"], [name, "--verbose"]]),
+  ["a", "--model", "opus", "b", "-", "", "--model", "--", "--model", "c"], ["--", "a"], ["-x=a", "b"], [],
+].map(args => { // what goes in, and what comes out or the refusal, in one line
+  const got = attempt(() => withoutPrompt("claude", args));
+  return JSON.stringify("error" in got ? [args, null, got.error] : [args, got, ""]);
+});
 
 // ── Transcripts: a project's folder, their order and their titles ───────────
 const home = join(dir, "listing");
@@ -257,7 +267,7 @@ try {
   const starts = [];
   for (const room of rooms) starts.push({ ...room, starts: await all(room.starts, start => run(start, room.transcripts)) });
   const environments = await all(surroundings, start => run(start));
-  const text = JSON.stringify({ flags, descriptions, restarts, folders, titles, written, bindings, explicit, names, parts, texts, settings, environments, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
+  const text = JSON.stringify({ flags, descriptions, restarts, prompts, folders, titles, written, bindings, explicit, names, parts, texts, settings, environments, rooms: starts, numbers, accounts: await all(accounts, start => run(start)) }, null, 1) + "\n";
   if (process.argv[2] === "--write") writeFileSync(FILE, text);
   else process.stdout.write(text);
 } finally { rmSync(dir, { recursive: true, force: true }); }

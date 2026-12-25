@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/loopback"
 )
 
 // A launcher's run directory has two files that a take-over needs: "launcher"
@@ -21,7 +23,7 @@ import (
 // either language reads and answers them the same way
 // (docs/06-launchers.md#one-live-session-per-name).
 
-const takeOverWait = 5 * time.Second
+var takeOverWait = 5 * time.Second // a test waits less
 
 func nameLock(name string) string  { return "bus:" + name }
 func offerLock(name string) string { return "take-over:" + name }
@@ -185,10 +187,7 @@ func ask(ctx context.Context, runs string, pid int, name string) string {
 		return silent
 	}
 	req.Header.Set("Authorization", "Bearer "+env.Token)
-	// Straight to that launcher's own address: no proxy, no redirect.
-	straight := &http.Transport{DisableKeepAlives: true}
-	client := http.Client{Transport: straight, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(req)
+	resp, err := loopback.Client().Do(req)
 	if err != nil {
 		return silent
 	}

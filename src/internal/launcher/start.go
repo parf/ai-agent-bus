@@ -18,6 +18,8 @@ type Start struct {
 	resuming bool   // --resume is there
 	askAI    bool   // Ask AI's own start
 	name     string // the bus name asked for, or ""
+	refusal  error  // what Take says to any session, or nil
+	title    string // what the person calls the session from now on, or ""
 }
 
 var (
@@ -27,6 +29,12 @@ var (
 	unboundFlags = []string{"--fork-session", "--from-pr", "--cloud", "--remote-control", "--background", "--bg"}
 	sessionID    = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
 )
+
+// AskFor is the start of another runtime than Claude: which conversation it asks
+// for, by ID or title, or "" for the newest that fits its name.
+func (c *Claim) AskFor(resume string) {
+	c.Start = Start{fresh: c.Options.Fresh, resume: resume, name: c.Explicit}
+}
 
 // NewStart reads args, Claude's own by now, and refuses what cannot be bound to
 // one session before anything is locked, asked or written. It reads nothing in
@@ -66,8 +74,13 @@ func newStart(args, prompt []string, fresh, askAI bool, name string) (Start, err
 	case s.newID != "" && !sessionID.MatchString(s.newID):
 		return Start{}, errors.New("invalid session ID")
 	}
+	if has(args, "--dangerously-load-development-channels") {
+		s.refusal = errDevelopment
+	}
 	return s, nil
 }
+
+var errDevelopment = errors.New("use the approved agent-bus channel plugin; development channels are not supported")
 
 // Candidates are the sessions this start may take, the best first. None means a
 // new one. sessions is the directory's, the newest first.
@@ -124,35 +137,28 @@ func (s Start) Candidates(sessions []Session, bindings Bindings) ([]Session, err
 	return mine, nil
 }
 
-// Taken is what a start needs of the session it took. Take alone gives the
-// arguments, and only after it has read that session's binding.
-type Taken struct {
-	Saved *Binding // nil without one
-	Args  []string // Claude's
-}
-
 // Take reads the binding of the session this start locked, one of its
-// Candidates or a new one. Under a bus name, a resumed session must have
+// Candidates or a new one; nil without one. Under a bus name, a resumed session must have
 // that name already.
 //
 // Which session is right, Candidates decides. Take refuses only another ID than
 // --session-id's, another ID or title than --resume's, and an old session under
 // --fresh.
-func (s Start) Take(session Session, bindings Bindings) (Taken, error) {
-	if has(s.args, "--dangerously-load-development-channels") {
-		return Taken{}, errors.New("use the approved agent-bus channel plugin; development channels are not supported")
+func (s Start) Take(session Session, bindings Bindings) (*Binding, error) {
+	if s.refusal != nil {
+		return nil, s.refusal
 	}
 	if !s.asksFor(session) {
-		return Taken{}, fmt.Errorf("session %q is not the one this start asks for", session.ID)
+		return nil, fmt.Errorf("session %q is not the one this start asks for", session.ID)
 	}
 	saved, err := bindings.Saved(session.ID)
 	if err != nil {
-		return Taken{}, err
+		return nil, err
 	}
 	if saved != nil && s.name != "" && !saved.fits(s.name) {
-		return Taken{}, errors.New("resumed session has a different bus name; use its existing identity")
+		return nil, errors.New("resumed session has a different bus name; use its existing identity")
 	}
-	return Taken{saved, s.claudeArgs(session)}, nil
+	return saved, nil
 }
 
 func (s Start) asksFor(session Session) bool {
@@ -177,6 +183,10 @@ func (s Start) claudeArgs(session Session) []string {
 	if s.newID == "" && (!s.resuming || has(args, continueFlags...)) {
 		args = append(session.startArgs(), slices.DeleteFunc(slices.Clone(args), func(arg string) bool { return slices.Contains(continueFlags, arg) })...)
 	}
+	return append(s.autoMode(args), s.prompt...)
+}
+
+func (Start) autoMode(args []string) []string {
 	out := []string{}
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -187,7 +197,7 @@ func (s Start) claudeArgs(session Session) []string {
 			out = append(out, args[i])
 		}
 	}
-	return append(append(out, "--permission-mode", "auto"), s.prompt...)
+	return append(out, "--permission-mode", "auto")
 }
 
 // resumeByID puts the chosen session's ID in every place where the start asks

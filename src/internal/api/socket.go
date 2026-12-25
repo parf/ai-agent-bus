@@ -397,9 +397,26 @@ func clientSocket(dirs []string, account string, hasToken bool) string {
 	return path
 }
 
+// ErrNoSocket is discovery's error when no socket is there at all: not one that
+// nobody serves, and not one in a directory that is not to be trusted.
+var ErrNoSocket = errors.New("no agent-bus daemon found")
+
+// socketThere says whether path may be a socket: also when that cannot be seen.
+func socketThere(path string) bool {
+	if checkHostTestSocket(path) != nil { // to a test there is none
+		return false
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	return info.Mode()&os.ModeSocket != 0
+}
+
 func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (string, error) {
 	var fallback string
 	var tried []string
+	there := false
 	for _, dir := range dirs {
 		if dir.Path == "" {
 			tried = append(tried, fmt.Sprintf("Darwin user temp directory (unavailable: %v)", dir.admissionErr))
@@ -409,6 +426,7 @@ func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (s
 		if !hasToken && account != "" {
 			path = UserSocket(dir.bindPath(), account)
 		}
+		there = there || socketThere(path)
 		err := dir.admissionErr
 		if err == nil {
 			err = trustedSocketDir(dir.bindPath(), uid, dir.systemAccount)
@@ -433,7 +451,11 @@ func discoverSocket(dirs []SocketDir, account string, hasToken bool, uid int) (s
 		}
 		tried = append(tried, fmt.Sprintf("%s (%s)", filepath.Join(dir.Path, filepath.Base(path)), reason))
 	}
-	return fallback, fmt.Errorf("no agent-bus daemon found; tried: %s; start agent-busd or run setup (docs/07-setup.md)", strings.Join(tried, ", "))
+	found := ErrNoSocket
+	if there {
+		found = errors.New(ErrNoSocket.Error())
+	}
+	return fallback, fmt.Errorf("%w; tried: %s; start agent-busd or run setup (docs/07-setup.md)", found, strings.Join(tried, ", "))
 }
 
 const socketProbeTimeout = 200 * time.Millisecond

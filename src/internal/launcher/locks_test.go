@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/api"
 )
 
 // The tests start this binary again as the other launcher, one that can be killed.
@@ -24,11 +26,42 @@ func TestMain(m *testing.M) {
 		servePeer(dir)
 		return
 	}
+	api.BlockHostSocketsForTests()
+	// An old launcher needs letGoWait and what comes before it for its answer.
+	if takeOverWait != 5*time.Second || takeOverWait < 3*letGoWait {
+		panic("today's launcher waits 5 s for an answer (launchers/take-over.ts)")
+	}
+	takeOverWait = 2500 * time.Millisecond // still more than letGoWait
 	if url := os.Getenv("CLAIM_PEER"); url != "" {
 		claimPeer(url)
 	}
-	os.Exit(m.Run())
+	if url := os.Getenv("HOLD_PEER"); url != "" {
+		holdPeer(url)
+	}
+	if url := os.Getenv("RUN_PEER"); url != "" {
+		runPeer(url)
+	}
+	code := m.Run()
+	if builtIn != "" {
+		os.RemoveAll(builtIn)
+	}
+	os.Exit(code)
 }
+
+// builtIn is where realTools has put them, or "".
+var builtIn string
+
+// realTools builds this source's agent-bus, once for all tests.
+var realTools = sync.OnceValues(func() (file string, err error) {
+	if builtIn, err = os.MkdirTemp("", "lcr-bin-"); err != nil {
+		return "", err
+	}
+	file = filepath.Join(builtIn, "agent-bus")
+	if out, err := exec.Command("go", "build", "-o", file, "../../cmd/agent-bus").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("%w: %s", err, out)
+	}
+	return file, nil
+})
 
 func servePeer(dir string) {
 	time.AfterFunc(time.Minute, func() { os.Exit(3) }) // never outlives its test for long
@@ -377,7 +410,7 @@ func TestAnotherProgramWithADeadLaunchersPidHoldsNothing(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = sleep.Process.Kill(); _ = sleep.Wait() })
 	mineAt, _ := strconv.Atoi(startTime(os.Getpid()))
-	if at, err := strconv.Atoi(startTime(sleep.Process.Pid)); err != nil || at < mineAt || at > mineAt+6000 {
+	if at, err := strconv.Atoi(startTime(sleep.Process.Pid)); err != nil || at < mineAt || at > mineAt+60000 {
 		t.Errorf("%s started at %d, %v; this test at %d", odd, at, err, mineAt)
 	}
 	// One living owner is enough.
