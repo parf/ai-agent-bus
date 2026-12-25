@@ -1092,3 +1092,41 @@ func TestATitleCannotDriveTheTerminal(t *testing.T) {
 		t.Errorf("%q", s.said())
 	}
 }
+
+type writes func()
+
+func (w writes) Write(text []byte) (int, error) { w(); return len(text), nil }
+
+// What the launcher has said is on the screen before the program draws there. A
+// terminal that takes nothing does not hold the program up.
+func TestTheLinesComeBeforeTheProgram(t *testing.T) {
+	t.Parallel()
+	begin := func() *Foreground {
+		f := &Foreground{ctx: t.Context(), tty: terminal{-1, -1}, lines: make(chan line, 2), flushed: make(chan struct{})}
+		go f.write()
+		return f
+	}
+	f, file := begin(), filepath.Join(t.TempDir(), "written")
+	f.put(writes(func() { time.Sleep(100 * time.Millisecond); os.WriteFile(file, nil, 0o600) }), "a line")
+	for _, when := range []string{"the first", "the next"} {
+		if ran := f.program(exec.Command("test", "-e", file), nil, nil, func() {}); !ran.started || ran.code != 0 {
+			t.Error(when, "program came before the line:", ran)
+		}
+		os.Remove(file)
+		f.put(writes(func() { time.Sleep(100 * time.Millisecond); os.WriteFile(file, nil, 0o600) }), "one more")
+	}
+
+	stopped := make(chan struct{})
+	defer close(stopped)
+	f = begin()
+	for range 4 { // one is being written, two wait and one finds no room
+		f.put(writes(func() { <-stopped }), "a line")
+	}
+	from := time.Now()
+	if ran := f.program(exec.Command("true"), nil, nil, func() {}); !ran.started {
+		t.Error("not started:", ran)
+	}
+	if took := time.Since(from); took > lastWords+2*time.Second {
+		t.Error("a stopped terminal holds the program up for", took)
+	}
+}

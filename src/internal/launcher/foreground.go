@@ -52,8 +52,9 @@ type Foreground struct {
 }
 
 type line struct {
-	to   io.Writer
-	text string
+	to    io.Writer
+	text  string
+	wrote chan struct{} // closed in its turn, instead of a text; or nil
 }
 
 // NewForeground takes the signals from now on, to the program's end. HUP and INT
@@ -127,7 +128,7 @@ func (f *Foreground) put(to io.Writer, text string) {
 		return
 	}
 	select {
-	case f.lines <- line{to, text}:
+	case f.lines <- line{to: to, text: text}:
 	default: // nobody has read the last 64
 	}
 }
@@ -135,7 +136,31 @@ func (f *Foreground) put(to io.Writer, text string) {
 func (f *Foreground) write() {
 	defer close(f.flushed)
 	for l := range f.lines {
+		if l.wrote != nil {
+			close(l.wrote)
+			continue
+		}
 		io.WriteString(l.to, l.text)
+	}
+}
+
+// said waits until every line so far is written, but no longer than lastWords: a
+// terminal that was stopped with Ctrl-S holds nothing up.
+func (f *Foreground) said() {
+	f.saying.RLock()
+	defer f.saying.RUnlock()
+	if f.mute {
+		return
+	}
+	enough, wrote := time.After(lastWords), make(chan struct{})
+	select {
+	case f.lines <- line{wrote: wrote}:
+	case <-enough:
+		return
+	}
+	select {
+	case <-wrote:
+	case <-enough:
 	}
 }
 
@@ -395,6 +420,7 @@ var startClaude = (*exec.Cmd).Start
 // program runs cmd to its end, or until stop or down is closed. When a signal
 // ends the launcher, or down does, end is called first; after a signal the code is -1.
 func (f *Foreground) program(cmd *exec.Cmd, stop, down <-chan struct{}, end func()) ran {
+	f.said() // the screen is the program's from here on
 	if err := f.ctx.Err(); err != nil {
 		return ran{err: err}
 	}
