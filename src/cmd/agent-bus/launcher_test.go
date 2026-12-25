@@ -46,6 +46,8 @@ func TestLauncherCommand(t *testing.T) {
 		{"claude --help", 0, "ab-claude: launch claude"},
 		{"agy --help", 0, "ab-agy: launch agy"},
 		{"agy --bind-this-session", 1, "this is no ab-agy session"},
+		{"opencode --help", 0, "ab-opencode: launch opencode"},
+		{"opencode -2", 1, "-2 selects another account, which OpenCode does not have"},
 		{"claude x --version", 0, "build_info: "},
 		{"claude -- --help", 1, "no daemon found at"},
 		{"", 1, "launcher: name the runtime first: claude, codex, opencode or agy\n"},

@@ -6,6 +6,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/launcher/abagy"
 	"github.com/parf/ai-agent-bus/internal/launcher/abclaude"
+	"github.com/parf/ai-agent-bus/internal/launcher/abopencode"
 	"github.com/parf/ai-agent-bus/internal/proctitle"
 )
 
@@ -13,7 +14,7 @@ import (
 var launchers = map[string]func(args []string) int{
 	"claude":   abclaude.Main,
 	"codex":    nil,
-	"opencode": nil,
+	"opencode": abopencode.Main,
 	"agy":      abagy.Main,
 }
 
