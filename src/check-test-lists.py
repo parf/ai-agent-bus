@@ -194,8 +194,8 @@ def covered(path, code, argvs, ambiguous, smoke_code):
 
 
 def fast_whole(smoke_map):
-    """The test files a fast list runs in full: named by a command with no -t, or by two whose -t patterns
-    are each other's opposite, P and ^(?!.*(P)), so that no test falls between them."""
+    """The test files a fast list runs in full: named by a command with no -t, or by several of
+    which one leaves out just what the others run: P, Q and ^(?!.*(P|Q)), so that no test falls between them."""
     whole, patterns = set(), {}
     for group in smoke_map.get("fast", {}).values():
         for entry in group:
@@ -208,7 +208,14 @@ def fast_whole(smoke_map):
                     patterns.setdefault(file, set()).add(argv[argv.index("-t") + 1])
             else:
                 whole |= files
-    return whole | {file for file, seen in patterns.items() if any(f"^(?!.*({p}))" in seen for p in seen)}
+    return whole | {file for file, seen in patterns.items() if any(nothing_between(p, seen) for p in seen)}
+
+
+def nothing_between(rest, seen):
+    """rest is ^(?!.*(A|B)), and each of A and B, plain words, stands whole in another pattern."""
+    left_out = re.fullmatch(r"\^\(\?!\.\*\(([^()]+)\)\)", rest)
+    run = {words for p in seen if not re.search(r"[()^$]", p) for words in p.split("|")}
+    return bool(left_out) and set(left_out[1].split("|")) <= run
 
 
 def fast_problems(tests, smoke_map):

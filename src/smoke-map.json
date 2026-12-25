@@ -1038,7 +1038,17 @@
           "test",
           "launchers/ask-ai.test.ts",
           "-t",
-          "^(?!.*(opens a new session|retries its))"
+          "answers a panel question|leaves Codex's questions"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
+          "bun",
+          "test",
+          "launchers/ask-ai.test.ts",
+          "-t",
+          "^(?!.*(opens a new session|retries its|answers a panel question|leaves Codex's questions))"
         ],
         "beside": true
       },

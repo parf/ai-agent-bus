@@ -135,7 +135,7 @@ class TestLists(unittest.TestCase):
             tests.append("launchers/new.test.ts")
         self.assertEqual(self.names(self.fast(drop)), ["launchers/terminal.test.ts", "mcp/push.test.ts", "launchers/new.test.ts"])
 
-    def test_a_file_split_by_pattern_needs_both_halves(self):
+    def test_a_file_split_by_pattern_needs_every_part(self):
         def halve(smoke_map, _):
             rows = smoke_map["fast"]["mcp_rpc"]
             rows.remove(next(e for e in rows if "-t" in e["argv"] and e["argv"][-1].startswith("^(?!")))
@@ -145,6 +145,18 @@ class TestLists(unittest.TestCase):
             entry = next(e for e in smoke_map["fast"]["mcp_rpc"] if "-t" in e["argv"] and not e["argv"][-1].startswith("^"))
             entry["argv"][-1] = entry["argv"][-1].split("|")[0]
         self.assertEqual(self.names(self.fast(narrow)), ["launchers/ask-ai.test.ts"])
+
+    def test_each_part_of_a_split_file_counts(self):
+        def parts(smoke_map):
+            return [e for e in smoke_map["fast"]["mcp_rpc"] if "-t" in e["argv"] and not e["argv"][-1].startswith("^")]
+        count = len(parts(self.real()[1]))
+        self.assertGreater(count, 1)
+        for n in range(count):
+            gone = self.fast(lambda m, _: m["fast"]["mcp_rpc"].remove(parts(m)[n]))
+            self.assertEqual(self.names(gone), ["launchers/ask-ai.test.ts"])
+        rest = "^(?!.*(a b|c|d))"
+        for seen, whole in (({"a b|c", "d"}, True), ({"a b", "c"}, False), ({"a", "b|c|d"}, False), ({"a b|c", "^d"}, False)):
+            self.assertEqual(checker.nothing_between(rest, seen | {rest}), whole, seen)
 
     def test_a_file_left_out_needs_a_reason_and_must_be_left_out(self):
         self.assertEqual(self.names(self.fast(lambda m, t: m["not_fast"].update({"mcp/face.test.ts": " "}))), ["mcp/face.test.ts"])
