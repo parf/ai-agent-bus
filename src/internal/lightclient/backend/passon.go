@@ -39,9 +39,7 @@ func (b *Backend) passOn(s *Session) {
 			continue
 		}
 		if h.again && h.sent && !link.Handed(s.attach.Runtime) {
-			if h := b.lose(to); h.kept {
-				b.owe(s.id, h.id) // nor does the bus hand it out a third time
-			}
+			b.lose(to, true)
 			continue
 		}
 		delete(b.held, to)
@@ -66,7 +64,9 @@ func (b *Backend) elsewhere(s *Session, id string) (holder, *held) {
 
 // isOver says whether the message id, which the bus has handed to s, was in hand in
 // another session that has ended, as after a quit and a new start. While its launcher
-// runs, it may still come back for it: then only its bus tools have died.
+// runs, it may still come back for it: then only its bus tools have died. One refused
+// connection is enough here: a launcher keeps its address from its start to its end. One
+// that opened it anew would need the patience of watch.
 func (b *Backend) isOver(s *Session, id string) bool {
 	var by link.Attach
 	b.mu.Lock()
@@ -89,7 +89,7 @@ func (b *Backend) watch(to holder, h *held, a link.Attach) {
 		b.mu.Lock()
 		waits = b.held[to] == h && !b.attached(to)
 		if waits && time.Since(since) >= goneFor {
-			b.lose(to)
+			b.lose(to, false)
 			waits = false
 		}
 		b.mu.Unlock()

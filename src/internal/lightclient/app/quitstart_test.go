@@ -115,7 +115,7 @@ func TestAMessageInHandAtAQuitGoesToTheNextStart(t *testing.T) {
 			if c.later {
 				until(t, "the backend gives it up", func() bool {
 					log, _ := os.ReadFile(w.place.Log())
-					return strings.Contains(string(log), "it is lost")
+					return strings.Contains(string(log), "never confirmed; the bus hands it out again")
 				})
 			}
 			next := start("next")
@@ -131,7 +131,7 @@ func TestAMessageInHandAtAQuitGoesToTheNextStart(t *testing.T) {
 			}
 			if !c.later {
 				time.Sleep(time.Until(over.Add(4 * time.Second))) // what is still kept for the old one is given up after three
-				if log, _ := os.ReadFile(w.place.Log()); strings.Contains(string(log), "it is lost") {
+				if log, _ := os.ReadFile(w.place.Log()); strings.Contains(string(log), "never confirmed") {
 					t.Error("the backend gives up a message that the next one has")
 				}
 			}

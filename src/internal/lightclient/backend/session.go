@@ -310,9 +310,7 @@ func (s *Session) tearDown(c *net.UnixConn) {
 	s.b.mu.Lock()
 	if h := s.b.held[s.holder()]; h != nil {
 		if h.cut = time.Now(); replaced && !s.followed.Load() { // it does not come back for it
-			if lost := s.b.lose(s.holder()); lost.kept {
-				s.b.owe(s.id, lost.id)
-			}
+			s.b.lose(s.holder(), true)
 		} else if s.attach.ControlAddr != "" {
 			go s.b.watch(s.holder(), h, s.attach)
 		}
@@ -930,6 +928,7 @@ func (b *Backend) hold(s *Session, envelope []byte, again, kept bool) *held {
 	if to, other := b.elsewhere(s, e.ID); kept && other != nil {
 		if !over { // that one alone may be shown it (passOn), and the bus need not keep it any more
 			b.owe(s.id, e.ID)
+			other.kept = false
 			return nil
 		}
 		delete(b.held, to)

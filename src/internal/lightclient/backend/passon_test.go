@@ -256,10 +256,32 @@ func TestTheBusHandsOutWhatAnotherSessionHadInHand(t *testing.T) {
 			if c.gets && (h == nil || h != b.held[s.holder()] || h.again != c.marked || old != nil || owed != "") {
 				t.Errorf("the next one gets %+v; kept for the old one: %+v; done with: %q", h, old, owed)
 			}
-			if !c.gets && (h != nil || old == nil || owed != "m") {
+			if !c.gets && (h != nil || old == nil || old.kept || owed != "m") {
 				t.Errorf("the next one gets %+v; kept for the old one: %+v; done with: %q", h, old, owed)
 			}
 		})
+	}
+}
+
+// The log says that a message is lost only when nobody gets it any more.
+func TestWhatTheLogSaysOfAMessageThatIsGivenUp(t *testing.T) {
+	for _, c := range []struct {
+		kept, over bool
+		says, owed string
+	}{
+		{false, false, "it is lost", ""}, // this bus knows no confirm
+		{false, true, "it is lost", ""},
+		{true, false, "the bus hands it out again", ""},
+		{true, true, "it is lost", "m"},
+	} {
+		log := new(syncLog)
+		b, of := New(Options{Log: log}), holder{identity{name: "#a@h"}, "old"}
+		b.held[of] = &held{envelope: []byte(`{"message_id":"m","from":"#b@h"}`), id: "m", kept: c.kept}
+		b.lose(of, c.over)
+		want := "a message for #a@h was taken and never confirmed; " + c.says + `: "m" from "#b@h"`
+		if b.held[of] != nil || b.owed[of.identity] != c.owed || !strings.Contains(log.String(), want) {
+			t.Errorf("kept %v, over %v: done with: %q; the log: %s", c.kept, c.over, b.owed[of.identity], log)
+		}
 	}
 }
 

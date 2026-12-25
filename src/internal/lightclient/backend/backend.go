@@ -315,7 +315,7 @@ func (b *Backend) busy() bool {
 func (b *Backend) expire() {
 	for to, h := range b.held {
 		if !b.attached(to) && time.Since(h.cut) >= b.opts.HoldFor {
-			b.lose(to)
+			b.lose(to, false)
 		}
 	}
 }
@@ -326,10 +326,11 @@ func (b *Backend) attached(to holder) bool {
 	return s != nil && s.holder() == to
 }
 
-// lose says which one it is, and nothing of what it says. The bus still keeps it
-// then, and hands it to the next read of that name, unless a caller owes it the
-// confirm: where nobody may be shown it again. The caller holds b.mu.
-func (b *Backend) lose(to holder) *held {
+// lose gives up a message in hand, and logs which one it is and nothing of what it
+// says. The bus still keeps it then, and hands it to the next read of that name. Where
+// nobody may be shown it again, over is true: the bus hears that it is done with. The
+// caller holds b.mu.
+func (b *Backend) lose(to holder, over bool) {
 	var e struct {
 		ID   string `json:"message_id"`
 		From string `json:"from"`
@@ -337,8 +338,13 @@ func (b *Backend) lose(to holder) *held {
 	h := b.held[to]
 	_ = json.Unmarshal(h.envelope, &e)
 	delete(b.held, to)
-	b.logf("a message for %s was taken and never confirmed; it is lost: %.100q from %.200q", to.name, e.ID, e.From)
-	return h
+	what := "it is lost"
+	if h.kept && over {
+		b.owe(to.identity, h.id)
+	} else if h.kept {
+		what = "the bus hands it out again"
+	}
+	b.logf("a message for %s was taken and never confirmed; %s: %.100q from %.200q", to.name, what, e.ID, e.From)
 }
 
 // wait returns when the backend is idle, or true once a planned stop was asked
@@ -442,7 +448,7 @@ func (b *Backend) leave(sessions []*Session) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for to := range b.held {
-		b.lose(to)
+		b.lose(to, false)
 	}
 	b.logf("left")
 }
