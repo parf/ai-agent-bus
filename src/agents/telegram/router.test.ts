@@ -290,7 +290,7 @@ async function group() {
 test("a session hears of a refused reply to its post: ids, a plain name and the reason, never the text",async()=>{
  const f=await group();
  await f.r.incoming({...message(8),from_id:43,name:"Ann O'Neil",text:"the refused words",reply_to:7},"100");
- expect(f.sent).toEqual([{route:{to:"#alice@t",topic:"work",tag:"one"},body:'Refused a reply to your post, nothing was routed: chat 100, message 8, sender 43, name "Ann O\'Neil" (chosen by the sender), reason: not a listed user.'}]);
+ expect(f.sent).toEqual([{route:{to:"#alice@t",topic:"work",tag:"one",re:"m1"},body:'Refused a reply to your post, nothing was routed: chat 100, message 8, sender 43, name "Ann O\'Neil" (chosen by the sender), reason: not a listed user.'}]);
  expect(f.told).toEqual(["we do not know you"]);
  await f.r.incoming({...message(9),from_id:44},"100");await f.r.incoming({...message(10),from_id:44,reply_to:999},"100");
  await f.r.incoming({...message(11),from_id:44,reply_to:7},"101");
@@ -421,7 +421,7 @@ test("what reaches the bot is never guessed",async()=>{
  expect(reaches({status:"restricted",is_member:true},"on")).toBe("only replies to its posts and commands to it");
 });
 
-test("the router's notice is an answer; a person's Reply is a request that says where its answer goes",async()=>{
+test("the router's notices are answers; a person's Reply is a request that says where its answer goes",async()=>{
  const f=fixture(),sent:{to?:string;re?:string;body:string;reply?:unknown}[]=[];
  const send=async(route:Partial<Route>,body:string,reply?:unknown)=>{sent.push({to:route.to,re:route.re,body,reply});return "bus-"+sent.length;};
  let r=new Router({...f.deps,send});await r.load();
@@ -434,4 +434,7 @@ test("the router's notice is an answer; a person's Reply is a request that says 
  const route=Object.values(JSON.parse(f.saved()!).answers)[0] as {topic:string;tag:string};
  await r.answer({message_id:"posted",re:"bus-2",from:"#beta@t",topic:route.topic,tag:route.tag,body:"done"});
  expect(sent[2]).toEqual({to:"#beta@t",re:"posted",body:"error: could not post your answer to the chat",reply:undefined});
+ r=new Router({...f.deps,send,refusedAnswer,refusedNotice});await r.load();
+ await r.incoming({...message(9),from_id:43,reply_to:7},"100");
+ expect(sent).toHaveLength(4);expect(sent[3]).toMatchObject({to:"#beta@t",re:"m1"});expect(sent[3]!.reply).toBeUndefined();
 });

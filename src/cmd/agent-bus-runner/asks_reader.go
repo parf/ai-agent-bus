@@ -172,7 +172,7 @@ func (r *runner) askLoop(ctx context.Context, name string, self *asker, as *clie
 
 // answerReaderless answers one ask for a name with no running process of its own.
 func (r *runner) answerReaderless(name string, as *client, e protocol.Envelope) {
-	if e.Receipt != "" || e.Ask == "" || e.TooLate(time.Now()) {
+	if e.Receipt != "" || e.IsAnswer() || e.Ask == "" || e.TooLate(time.Now()) {
 		return
 	}
 	r.mu.Lock()

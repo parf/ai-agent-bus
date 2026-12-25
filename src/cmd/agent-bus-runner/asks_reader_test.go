@@ -67,6 +67,21 @@ func TestReaderlessEntryAnswersAsksAndLeavesOrdinaryMessagesQueued(t *testing.T)
 	}
 }
 
+func TestReaderlessEntryAnswersNoAnswer(t *testing.T) {
+	r, b, _ := configurationFixture(t, "itself", "exit 78\n")
+	awaitConfigurationState(t, r, "unconfigured")
+	if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#fixture@h", Ask: protocol.AskMCP, Re: "earlier"}); err != nil {
+		t.Fatal(err)
+	}
+	asked, err := b.Send(protocol.Envelope{From: "owner@h", To: "#fixture@h", Ask: protocol.AskMCP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := configurationReply(t, b); got.Re != asked.ID {
+		t.Fatalf("the first reply is about %q, want %q", got.Re, asked.ID)
+	}
+}
+
 func TestReaderlessNativeHelpOnlyRendersPackageDescription(t *testing.T) {
 	r, b, script := configurationFixture(t, "itself", "printf 'missing settings' >&2\nexit 78\n")
 	writeFile(t, filepath.Join(filepath.Dir(script), "agent.json"), string(mustJSON(map[string]any{

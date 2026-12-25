@@ -327,8 +327,7 @@ export class Router<Id = number> {
       }
       let left = 0;
       try {
-        await this.deps.send({ to: post.to, topic: post.topic, tag: post.tag }, notice({ message, chat, reason: notListed, left_out: old?.left ?? 0 }),
-          { name: this.deps.self, topic: post.topic ?? "", tag: post.tag ?? "" });
+        await this.deps.send({ to: post.to, topic: post.topic, tag: post.tag, re: post.re }, notice({ message, chat, reason: notListed, left_out: old?.left ?? 0 }));
       } catch (error) {
         // The hour counts all the same: a session that is gone is not asked again for every refusal.
         this.deps.log(`reply routing: warning: could not tell ${post.to} of a refused reply in ${chat}`);

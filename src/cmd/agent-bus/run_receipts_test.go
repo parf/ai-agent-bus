@@ -187,12 +187,17 @@ func TestRunDoesNotRunOnAnAnswer(t *testing.T) {
 	var want []string
 	for _, e := range []protocol.Envelope{
 		{Re: "earlier", Topic: "t", Tag: "1"},
+		{Re: "earlier", Topic: "t", Tag: "1", Ask: protocol.AskMCP},
+		{Re: "earlier", ReplyTo: &protocol.ReplyTo{Name: self, Topic: "t", Tag: "4"}},
 		// A person's Reply in a chat reaches the agent like this.
 		{Re: "earlier", ReplyTo: &protocol.ReplyTo{Name: "owner@h", Topic: "t", Tag: "2"}},
 		// And a session's `reply` like this.
 		{Topic: "t", Tag: "3"},
 	} {
-		e.From, e.To, e.Body = "owner@h", self, "a request"
+		e.From, e.To = "owner@h", self
+		if e.Ask == "" {
+			e.Body = "a request"
+		}
 		sent, err := b.Send(e)
 		if err != nil {
 			t.Fatal(err)
@@ -218,7 +223,7 @@ func TestRunDoesNotRunOnAnAnswer(t *testing.T) {
 	if got := strings.Fields(string(raw)); !slices.Equal(got, want) {
 		t.Fatalf("the script ran %d times, for %v; want %d, for %v", len(got), got, len(want), want)
 	}
-	if n := strings.Count(log.String(), "is an answer; not run"); n != 1 {
-		t.Fatalf("the log names %d answers, want 1:\n%s", n, log.String())
+	if n := strings.Count(log.String(), "is an answer; not run"); n != 3 {
+		t.Fatalf("the log names %d answers, want 3:\n%s", n, log.String())
 	}
 }

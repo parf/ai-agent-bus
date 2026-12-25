@@ -40,7 +40,7 @@
 ## Dedicated runner token
 
 - `--pass-token` under a sandbox: the token passed by name like a Secret value and the bus socket mounted in, proven under a real sandbox; refused today (T-127, #ab-lead2, 2026-12-11).
-- `re` on every answer, the Go runner's, `run`'s and `agent-bus reply`'s as the Python client's already, so the dedicated runner can take an answer off the inbox without running the script, as it does a receipt (T-127).
+- `re` on `agent-bus reply`'s answers too (T-127). Landed: the runner's and `run`'s answers carry it, and a script agent [does not run on an answer](../../docs/06-dedicated-runner.md#script-agents) (J287).
 - The standalone starter passing `--pass-token` to the `run` line it builds (T-127).
 
 ## Channel registration signal

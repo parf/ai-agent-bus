@@ -66,7 +66,10 @@ func TestAScriptAgentDoesNotRunOnAnAnswer(t *testing.T) {
 	const self = "#fixture@h"
 	send := func(e protocol.Envelope) string {
 		t.Helper()
-		e.From, e.To, e.Body = "owner@h", self, "a request"
+		e.From, e.To = "owner@h", self
+		if e.Ask == "" {
+			e.Body = "a request"
+		}
 		sent, err := b.Send(e)
 		if err != nil {
 			t.Fatal(err)
@@ -74,7 +77,9 @@ func TestAScriptAgentDoesNotRunOnAnAnswer(t *testing.T) {
 		return sent.ID
 	}
 	send(protocol.Envelope{Re: "earlier", Topic: "t", Tag: "1"})
+	send(protocol.Envelope{Re: "earlier", Topic: "t", Tag: "1", Ask: protocol.AskMCP})
 	want := []string{
+		send(protocol.Envelope{Re: "earlier", ReplyTo: &protocol.ReplyTo{Name: self, Topic: "t", Tag: "4"}}),
 		// A person's Reply in a chat reaches the agent like this.
 		send(protocol.Envelope{Re: "earlier", ReplyTo: &protocol.ReplyTo{Name: "owner@h", Topic: "t", Tag: "2"}}),
 		// And a session's `reply` like this.
@@ -88,6 +93,10 @@ func TestAScriptAgentDoesNotRunOnAnAnswer(t *testing.T) {
 			t.Fatalf("the request tagged %s: answer %+v, %v", tag, e, err)
 		}
 	}
+	const notRun = "is an answer; not run"
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end) && strings.Count(log.String(), notRun) < 3; {
+		time.Sleep(10 * time.Millisecond)
+	}
 	raw, err := os.ReadFile(runs)
 	if err != nil {
 		t.Fatal(err)
@@ -95,8 +104,8 @@ func TestAScriptAgentDoesNotRunOnAnAnswer(t *testing.T) {
 	if got := strings.Fields(string(raw)); !slices.Equal(got, want) {
 		t.Fatalf("the script ran %d times, for %v; want %d, for %v", len(got), got, len(want), want)
 	}
-	if n := strings.Count(log.String(), "is an answer; not run"); n != 1 {
-		t.Fatalf("the log names %d answers, want 1:\n%s", n, log.String())
+	if n := strings.Count(log.String(), notRun); n != 3 {
+		t.Fatalf("the log names %d answers, want 3:\n%s", n, log.String())
 	}
 }
 

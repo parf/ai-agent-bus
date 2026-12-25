@@ -78,7 +78,7 @@ agent-bus run -5 - < agent.json
 - `--pass-token` takes no value, has no JSON field and works only with `--sandbox=off`.
 - The token is the one `run` obtained for the agent, masked in `agent-bus logs` like a Secret value; the answer is what the script prints, so never print it. The launcher's session file, roles and configuration from the runner's environment, and anything the Secret says of them, stay out.
 - The agent's allow list must admit each agent the script calls, or the answer is refused ([answers](02-access.md#answers)).
-- An answer to a `send` the script made, or one that arrives after its `call` stopped waiting, reaches the agent's inbox and runs the script like a request. Give such calls a topic or tag of the script's own, and print nothing for a message that arrives on it, so only `done` goes back.
+- An answer to a `send` the script made, or one that arrives after its `call` stopped waiting, is taken off the inbox and logged; the script does not run on it.
 
 ### Stopping it and reading what it said
 
