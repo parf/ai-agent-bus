@@ -155,6 +155,7 @@ None. The runner supplies this instance's bus credentials.
 
 | If you see | Do this |
 |---|---|
+| `eventlog: bus unavailable` in the runner's journal | It lost the bus and exited; the runner starts it again [by itself](../runner/configuration.md#agents-that-serve-themselves). If the bus refused only one read, the agent goes on and tries again at once. If the line repeats, check that the bus runs |
 | A reader cannot pull | Grant `write` only if destructive access is intended |
 | An empty log | Entries may have expired, or another poller took them |
 | Missing subscription copies | Check subscription counts and the creator's and destination's grants |

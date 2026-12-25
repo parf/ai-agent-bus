@@ -361,6 +361,8 @@ Host administration uses the daemon account through the admin tool. Record expor
 - Success exits 0; invalid input, a refusal, a transport failure or a deadline exits 1.
 - Each command accepts only its own flags; an unknown or misplaced `--flag` is refused by name before anything is sent.
 - Boolean switches never consume the following name or text.
+- An on/off option such as `--force`, `--share` or `--follow` takes no value: `--force=false` is refused, so leave the option out.
+- `consume` and `status` take no arguments. To read another inbox, use `consume --inbox=<name>`.
 - A valued flag without its value is refused; `--descr=` supplies an explicit empty value.
 - A bare `--` ends options: everything after it is literal, for example `agent-bus send '#worker' -- "--verbose please"`.
 - The current spellings are `config`, `ls --table`, `register --service-addr=…` and `register --kind=queue|pubsub`.

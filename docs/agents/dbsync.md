@@ -87,6 +87,7 @@ DBSync is a kept process that [serves itself](../runner/configuration.md#agents-
 
 | You see | Cause and fix |
 |---|---|
+| `dbsync: bus unavailable` in the runner's journal | It lost the bus, or the DB agent did not answer at the start, and it exited; the runner starts it again [by itself](../runner/configuration.md#agents-that-serve-themselves). If it repeats, check that the bus and the DB agent run |
 | `cannot_sync … cursor columns` | The key or `updated` is not a number or timestamp, or `updated` is a number without `updated_unit`; fix the Configuration |
 | `cannot_sync … larger than the DB agent returns` | One row is bigger than the DB agent's answer limit; send fewer `columns`, or raise the DB agent's limit |
 | `cannot_sync … time zone form` | The database clock and `updated` differ in time zone form; use a column of the database's own type |

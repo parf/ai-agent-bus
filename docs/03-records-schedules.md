@@ -57,7 +57,7 @@ agent-bus schedule list '#worker@node.example'
 | Expressions | five cron fields (minute, hour, day of month, month, day of week; 0 and 7 are Sunday), or six with a leading second; `*`, `n`, `a-b`, `*/n`, `a-b/n` and lists; when both day fields are restricted, either matches |
 | One-off times | a delay of one unit up to 366 days; `HH:MM` is the next such UTC time; an instant up to 30 s in the past fires now |
 | Message | 1 to 16 384 bytes; an empty one is refused |
-| Options | `--until`, `--max-runs` (a repeating schedule ends and is disabled), `--max-late` (skip a firing later than this), `--disabled` |
+| Options | `--until`, `--max-runs` (a repeating schedule ends and is disabled), `--max-late` (skip a firing later than this), `--disabled` (store it without firing) |
 | Delivery | one attempt per firing, never retried; a target that is down keeps the message in its queue until its time to live: to the next slot, at least a minute, at most a day |
 | Refusals | a refused firing is skipped and warned; five in a row disable the schedule |
 | Bus restarts | a firing cut off by a stop is dropped, never sent twice; a one-off that fell due fires once at start; a repeating one fires one catch-up that counts the slots it missed |

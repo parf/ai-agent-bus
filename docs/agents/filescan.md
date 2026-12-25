@@ -100,6 +100,7 @@ Filescan is a kept process: inotify needs one that stays up. It [serves itself](
 
 | You see | Cause and fix |
 |---|---|
+| `filescan: bus unavailable` in the runner's journal | It lost the bus and exited; the runner starts it again [by itself](../runner/configuration.md#agents-that-serve-themselves). If it repeats, check that the bus runs |
 | Nothing is sent, `status` shows no files | No root lists the folder: the agent is refused at start with `needs.dir`; check the runner's `agents.json` `roots` and the Configuration `dir` |
 | `paused` in `status`, `scan` answers `paused` | The guard held a delete; look at the folder, then `scan confirm:true`. A changed `dir` needs `reset confirm:true` |
 | `fallback: inotify is not available` or `watch limit reached` | The folder is polled instead, or in part; raise the kernel's `fs.inotify.max_user_watches` or accept the poll |

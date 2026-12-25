@@ -111,7 +111,7 @@ Each needs its entry where it happens; found while writing the guides.
 - The runner's common alerts fire for an unrequested exit, a signal kill, a memory or process limit, a failed start and a restart loop; a requested stop writes a notice only.
 - `#debug` `crash` yields the runner's kill alert; `#debug` `fail` yields one warning.
 - No entry contains a secret, a token, a password, a message body, a prompt, an SQL statement or a mail; a fixture planting each in the failure path finds none in the rings.
-- Every guide in `docs/agents/` has a `## Warnings and alerts` section whose rows match this table.
+- Every guide in `docs/agents/` has a `## Warnings and alerts` section whose rows match this table. Still without one: `bedrock.md`, `dbsync.md`, `filescan.md` and `linear.md`.
 
 ## B.28 Eventlog agent
 

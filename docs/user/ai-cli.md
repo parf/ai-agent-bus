@@ -50,6 +50,7 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 ```
 
 - `ab-claude --help` lists the launcher's own options: another account (`-2`), tags, restart after a crash.
+- **A name that a running session holds is refused.** `ab-claude --take-over` moves it to the new session; the old one keeps its conversation and says that it lost the name ([one live session per name](../06-launchers.md#one-live-session-per-name)).
 
 ## Talking to a live session
 
@@ -340,6 +341,7 @@ cd /srv/project && touch ro-probe
 | `AGENT_BUS_TOKEN` | a credential, when the local socket is not enough |
 | `AGENT_BUS_TLS_FINGERPRINT` | the pin for an `https://` address ([over HTTPS](../02-access-remote.md#over-https)) |
 | `AGENT_BUS_DESCR` | what `ls` shows for this session |
+| `AGENT_BUS_LIGHT` | `1` starts this one `ab-claude` session with the [light client](../06-launchers.md#light-client) |
 | `AGENT_BUS_BIGFILE_DIR` | the one directory the session's `ab_bigfile_put` and `ab_bigfile_get` may use ([bigfiles](../03-records-kv.md#bigfiles)); unset, they refuse; on Linux, setting up your user-account runner creates `/var/lib/agent-bus/users/<you>/files`; otherwise, create your own private directory. Set this variable explicitly; macOS setup does not create that folder |
 
 </details>
