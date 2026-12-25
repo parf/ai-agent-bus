@@ -263,6 +263,14 @@ if (args[0] === "serve") {
         body: JSON.stringify({ name: busEnv.AGENT_BUS_NAME, proof: busEnv.AGENT_BUS_RESET_PROOF, account: 2 }) });
       event("reset-raw", { status: raw.status, text: await raw.text() });
     }
+    // The bus goes away, a reset is asked for, and the bus comes back: the same conversation goes on.
+    if (process.env.TEST_RESET_AWAY) {
+      event("before-away");
+      await waitGate(process.env.TEST_RESET_AWAY);
+      const from = performance.now(), answer = await client.callTool({ name: "ab_reset", arguments: { reason: "without the bus" } });
+      event("reset-away", { answer, ms: performance.now() - from });
+      await waitGate(process.env.TEST_RESET_AWAY + ".back");
+    }
   }
   if (process.env.TEST_RESET && !process.env.TEST_RESET_ONLY_REFUSED && readFileSync(file + ".reset", "utf8") === "asked") {
     writeFileSync(file + ".reset", "answered");

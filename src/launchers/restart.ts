@@ -1,6 +1,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { BusError } from "../mcp/bus.ts";
 // Launcher-owned flag; never forwarded to a runtime.
 export function restartOption(args: string[]): { args: string[]; delay?: number } {
   let delay: number | undefined;
@@ -36,6 +37,7 @@ export class RestartBackoff {
 // how long the launcher then lets the runtime read it before stopping the TUI.
 export const RESET_ARM_MS = 10_000;
 export const RESET_GRACE_MS = 1_000;
+export const RESET_BUS_MS = 3_000; // for the bus to answer before a reset is accepted; the clients wait 10 s for the whole
 export const RESET_REASON_MAX = 200;
 
 // A reason is the session's own text, shown only on the launcher's terminal:
@@ -114,14 +116,19 @@ export class ResetGate {
     return !!this.#committed || (!!this.#armed && this.#armed.until > this.clock());
   }
 
-  arm(caller: ResetProof, reason: string | undefined, s: ResetState, account?: number): string {
+  /** Throws why this caller may not reset now. */
+  may(caller: ResetProof, s: ResetState): void {
     if (s.stopping) throw new Error("the launcher is stopping");
     if (s.refusal) throw new Error(s.refusal);
     if (!same(caller.name, s.current.name) || !same(caller.proof, s.current.proof)) throw new Error("only the session itself may reset it");
     if (s.generation === undefined) throw new Error("no session is running to reset");
     if (this.busy) throw new Error("a reset is already under way");
+  }
+
+  arm(caller: ResetProof, reason: string | undefined, s: ResetState, account?: number): string {
+    this.may(caller, s);
     const id = randomUUID();
-    this.#armed = { id, generation: s.generation, until: this.clock() + RESET_ARM_MS, reason, account };
+    this.#armed = { id, generation: s.generation!, until: this.clock() + RESET_ARM_MS, reason, account };
     return id;
   }
 
@@ -141,6 +148,23 @@ export class ResetGate {
     this.#armed = undefined;
     return committed?.generation === generation ? { reason: committed.reason, account: committed.account } : undefined;
   }
+}
+
+/** A reset is armed only when the bus answers: without it the new conversation would come up with no bus tools and
+ *  the old one would be gone (J292). `may` and `arm` check who asks, before the question and again after it. An
+ *  answer that comes too late arms nothing. The bus can still go away right after. */
+export async function armWithBus(s: { may: () => Promise<void>; ask: (signal: AbortSignal) => Promise<unknown>; arm: () => Promise<string>; waitMs?: number }): Promise<string> {
+  await s.may();
+  const waitMs = s.waitMs ?? RESET_BUS_MS, late = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([s.ask(late.signal), new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`no answer within ${waitMs / 1000}s`)), waitMs); })]);
+  } catch (e) {
+    // "No such record" is an answer too.
+    if (!(e instanceof BusError && e.status === 404))
+      throw new Error(`the bus cannot be used now (${resetReason(e instanceof Error ? e.message : String(e))}), and a new conversation would have no bus tools; nothing was reset, try again once it is back`);
+  } finally { clearTimeout(timer); late.abort(); }
+  return s.arm();
 }
 
 // Each runtime's interactive options, by what follows them, so a reset can

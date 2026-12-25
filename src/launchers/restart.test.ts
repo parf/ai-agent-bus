@@ -1,5 +1,6 @@
+import { BusError } from "../mcp/bus.ts";
 import { expect, test } from "bun:test";
-import { accountDescription, accountValue, claudeAccountDir, claudeHomes, restartOption, RestartBackoff, ResetGate, resetAccount, resetReason, withoutPrompt, RESET_ARM_MS, RESET_REASON_MAX } from "./restart.ts";
+import { accountDescription, accountValue, armWithBus, claudeAccountDir, claudeHomes, restartOption, RestartBackoff, ResetGate, resetAccount, resetReason, withoutPrompt, RESET_ARM_MS, RESET_REASON_MAX } from "./restart.ts";
 import { serveControl } from "./control.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
@@ -75,6 +76,35 @@ test("a reset commits once, for the TUI it was armed for, before it expires", ()
  expect(gate.take(3)).toEqual({ reason: undefined });
  expect(gate.busy).toBe(false);
  expect(gate.take(3)).toBeUndefined();
+});
+test("a reset is armed only when the bus answers in time, and by what holds then (J292)", async () => {
+ const gone = new Error("agent-bus GET /lookup failed at /x:\nconnection refused");
+ const sentence = (why: string) => `the bus cannot be used now (${why}), and a new conversation would have no bus tools; nothing was reset, try again once it is back`;
+ for (const [what, ask, refusal] of [
+  ["answers", async () => ({}), undefined],
+  ["has no such record", async () => { throw new BusError(404, "no such record"); }, undefined],
+  ["is gone", async () => { throw gone; }, sentence("agent-bus GET /lookup failed at /x: connection refused")],
+  ["refuses", async () => { throw new BusError(503, "starting"); }, sentence("starting")],
+  ["is silent", () => new Promise(() => {}), sentence("no answer within 0.05s")],
+  ["answers too late", () => Bun.sleep(120), sentence("no answer within 0.05s")],
+ ] as [string, (signal: AbortSignal) => Promise<unknown>, string | undefined][]) {
+  const gate = new ResetGate(() => 0);
+  let state = live(), aborted = false;
+  const reset = () => armWithBus({ waitMs: 50, may: async () => gate.may(me, state), ask: signal => { signal.addEventListener("abort", () => { aborted = true; }); return ask(signal); }, arm: async () => gate.arm(me, "why", state) });
+  if (refusal) await expect(reset(), what).rejects.toThrow(new Error(refusal));
+  else expect(await reset(), what).toMatch(/^[0-9a-f-]{36}$/);
+  await Bun.sleep(100); // the late answer is there by now
+  expect([what, gate.busy, aborted]).toEqual([what, !refusal, true]);
+ }
+ // Who may not reset is refused before the bus is asked, as every ab-agy session is; what changed meanwhile counts.
+ const gate = new ResetGate(() => 0);
+ let state = live({ refusal: "ab-agy does not reset a session yet" }), asked = 0;
+ const reset = (ask = async () => { asked++; }) => armWithBus({ may: async () => gate.may(me, state), ask, arm: async () => gate.arm(me, undefined, state) });
+ await expect(reset()).rejects.toThrow("ab-agy does not reset");
+ expect(asked).toBe(0);
+ state = live();
+ await expect(reset(async () => { state = live({ stopping: true }); })).rejects.toThrow("the launcher is stopping");
+ expect(gate.busy).toBe(false);
 });
 test("a reset carries its account from the arm to the TUI that ends", () => {
  const gate = new ResetGate(() => 0);

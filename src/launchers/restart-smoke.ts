@@ -1,7 +1,28 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { connect, createServer, type Socket } from "node:net";
 import { dirname, join } from "node:path";
 import { Bus } from "../mcp/bus.ts";
 import { rowsIn } from "./smoke-rows.ts";
+
+// The run's bus behind a socket of its own, so that it can go away for one launcher alone. "silent" takes calls and
+// answers none, as a daemon that hangs.
+async function busOf(path: string) {
+ const open=new Set<Socket>(), real=process.env.AGENT_BUS_ADDR!;
+ let silent=false;
+ const server=createServer(c=>{
+  open.add(c); c.on("error",()=>{}); c.on("close",()=>open.delete(c));
+  if(silent) { c.resume(); return; }
+  const up=/^http:/.test(real) ? connect(Number(new URL(real).port),new URL(real).hostname) : connect(real);
+  open.add(up); up.on("error",()=>c.destroy()); up.on("close",()=>{open.delete(up);c.destroy();}); c.on("close",()=>up.destroy());
+  c.pipe(up); up.pipe(c);
+ });
+ const cut=()=>{for(const s of open) s.destroy();};
+ const listen=()=>new Promise<void>(ok=>server.listen(path,()=>ok()));
+ const close=()=>new Promise<void>(ok=>{server.close(()=>ok()); cut(); rmSync(path,{force:true});});
+ await listen();
+ return {away:async(how:"gone"|"silent")=>{ if(how==="gone") await close(); else {silent=true;cut();} },
+  back:async()=>{ if(!server.listening) await listen(); else {silent=false;cut();} }, close:async()=>{ if(server.listening) await close(); }};
+}
 
 export async function restartChecks(launcher: string, cwd: string, env: NodeJS.ProcessEnv, check: (name: string, ok: boolean) => void) {
  // ab_reset with an account (docs/06-launchers.md#reset-to-another-account): started on -4 under an original home,
@@ -240,6 +261,28 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
   if(runtime!=="codex") check(`${runtime} the new run's face is bound to the new session id`,identities.length===2 && identities[0].data.sessionId===before && identities[1].data.sessionId===after);
   if(!done || identities.length!==2) console.log(reset.output());
  } finally {await stop(reset);}
+ // Without the bus a reset is refused and the conversation goes on; once it is back, a reset works (J292).
+ for(const how of ["gone","silent"] as const) {
+  const path=join(dirname(env.XDG_STATE_HOME!),`${runtime[0]}-${how}.s`), gate=join(dirname(env.XDG_STATE_HOME!),`${runtime}-${how}.gate`), bus=await busOf(path);
+  const away=launch("reset-"+how,[],{AGENT_BUS_ADDR:path,TEST_RESET:"1",TEST_RESET_AWAY:gate,TEST_EXIT:"0",...(runtime==="claude" ? {CLAUDE_CONFIG_DIR:`${resetHome}-${how}`} : {})});
+  try {
+   const tuis=()=>rows(away.file).filter(e=>e.kind==="argv" && !["serve","app-server","plugin"].includes(e.data[0]));
+   const ready=await until(()=>rows(away.file).some(e=>e.kind==="before-away"),20000);
+   await bus.away(how); writeFileSync(gate,"");
+   await until(()=>rows(away.file).some(e=>e.kind==="reset-away") || away.proc.exitCode!==null,14000);
+   await until(()=>away.proc.exitCode!==null || tuis().length>1,1500); // longer than the grace second
+   const said=rows(away.file).find(e=>e.kind==="reset-away")?.data, text=String(said?.answer?.content?.[0]?.text ?? "");
+   check(`${runtime} ab_reset with the bus ${how} is refused in time and says so`,ready && !!said?.answer?.isError && said.ms<6000
+    && /^not reset: the bus cannot be used now \(.+\), and a new conversation would have no bus tools; nothing was reset, try again once it is back$/.test(text) && (how==="gone" || text.includes("(no answer within 3s)")));
+   check(`${runtime} ab_reset with the bus ${how} leaves the conversation running`,away.proc.exitCode===null && tuis().length===1 && !away.output().includes("resetting "));
+   if(!text.includes("nothing was reset")) console.log(JSON.stringify(said),away.output());
+   await bus.back(); writeFileSync(gate+".back","");
+   const done=await until(()=>away.proc.exitCode!==null,25000), identities=rows(away.file).filter(e=>e.kind==="identity");
+   const after=done && tuis().length===2 && identities.length===2 && identities[0]!.data.name===identities[1]!.data.name;
+   check(`${runtime} a reset works again once the bus is back`,after && await away.proc.exited===0);
+   if(!after) console.log(away.output());
+  } finally {await stop(away);await bus.close();}
+ }
  if(runtime==="claude") {
   // The next plain start resumes the conversation the reset began, under the same name.
   const after=rows(reset.file).filter(e=>e.kind==="argv" && e.data[0]!=="plugin").map(e=>e.data).at(-1) ?? [];

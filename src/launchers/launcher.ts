@@ -43,7 +43,7 @@ import { serveControl } from "./control.ts";
 import { markLauncher, nameLock, offerLock } from "./take-over.ts";
 import { evict, holders, startTime } from "../mcp/face-mark.ts";
 import { codexAuth } from "./runtime-auth.ts";
-import { accountDescription, accountValue, claudeAccountDir, claudeHomes, restartOption, RestartBackoff, ResetGate, RESET_GRACE_MS, withoutPrompt, type ClaudeHomes } from "./restart.ts";
+import { accountDescription, accountValue, claudeAccountDir, claudeHomes, restartOption, armWithBus, RestartBackoff, ResetGate, RESET_GRACE_MS, withoutPrompt, type ClaudeHomes, type ResetState } from "./restart.ts";
 import { pluginSteps, readPluginState, removal, withPluginLock } from "./plugin-steps.ts";
 import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
@@ -888,6 +888,16 @@ ${COPYRIGHT}`);
       if (!(await owner.ls().catch(() => [])).find(r => r.name === wanted)?.readers) break;
     return `${wanted} is passed on`;
   });
+  // Read anew for every check: what a reset asks may take a moment, and the session goes on meanwhile.
+  const resetState = (account: number | undefined): ResetState => ({
+    current: { name, proof: faceEnv.AGENT_BUS_RESET_PROOF ?? "" }, stopping,
+    refusal: lost ? `${takenOver()}; nothing was reset` : askAI ? "an Ask AI session is not reset; start Ask AI again"
+      : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
+      : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
+      : waitingToRestart ? "the session is between runs; nothing is running to reset"
+      : codex && !codex.thread ? "Codex has not opened this session's thread yet; send its first message, then reset" : promptRefusal() ?? accountRefusal(account),
+    generation: currentTui ? tuiGeneration : undefined,
+  });
   control = serveControl(title => exclusive(async () => {
     if (stopping) throw new Error("launcher is stopping");
     if (lost) throw new Error(`${takenOver()}; it is not renamed`);
@@ -977,15 +987,12 @@ ${COPYRIGHT}`);
     note(`agy push active for ${name} (${valid.conversationId})`);
     return `bound ${name} (${valid.conversationId})`;
   })) : undefined, {
-    arm: (caller, reason, account) => exclusive(async () => resetGate.arm(caller, reason, {
-      current: { name, proof: faceEnv.AGENT_BUS_RESET_PROOF ?? "" }, stopping,
-      refusal: lost ? `${takenOver()}; nothing was reset` : askAI ? "an Ask AI session is not reset; start Ask AI again"
-        : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
-        : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
-        : waitingToRestart ? "the session is between runs; nothing is running to reset"
-        : codex && !codex.thread ? "Codex has not opened this session's thread yet; send its first message, then reset" : promptRefusal() ?? accountRefusal(account),
-      generation: currentTui ? tuiGeneration : undefined,
-    }, account)),
+    // ab-agy comes this way too, and its refusal stands before the bus is asked.
+    arm: (caller, reason, account) => armWithBus({
+      may: () => exclusive(async () => resetGate.may(caller, resetState(account))),
+      ask: signal => owner.get(`/lookup?name=${encodeURIComponent(caller.name)}`, signal),
+      arm: () => exclusive(async () => resetGate.arm(caller, reason, resetState(account), account)),
+    }),
     commit: id => exclusive(async () => {
       const committed = resetGate.commit(id, currentTui ? tuiGeneration : undefined);
       // Codex and OpenCode deliveries would land in the conversation being retired: from here they wait for the new one.
