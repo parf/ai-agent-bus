@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.37 — 2026-12-25
+
+In the new launchers, a message a session has in hand when it is quit is no longer lost if the same name starts again at once.
+
 ## 1.1.36 — 2026-12-25
 
 In the new launchers, the tab keeps the session's sign and label when the program writes a title of its own at its start.
