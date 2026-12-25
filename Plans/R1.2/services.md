@@ -364,7 +364,7 @@ rather than tools on it** — the only entries here that talk in both directions
 | | What ships | |
 |---|---|---|
 | **the runtime uses the bus** | an MCP server entry in the runtime's own configuration, pointed at this bus's MCP face ([discovery § faces](../../docs/05-discovery.md#faces)), and a name and token for the runtime to hold | every agent that name may call becomes one of its skills, pre-filtered, because the catalog is answered per caller ([discovery § audience](../../docs/05-discovery.md#audience)) |
-| **the bus reaches the runtime** | `#hermes@srv1` · `#openclaw@srv1` — a gateway instance per running agent, holding that agent's own credential in its `env` | a citizen sends to the name and gets the agent's answer back. An ordinary call, with nothing of ours between the caller and the tool ([rules they all obey](#rules-they-all-obey)) |
+| **the bus reaches the runtime** | `#hermes@srv1` · `#openclaw@srv1` — a gateway instance per conversation of a running agent, holding that agent's own credential in its `env` | a citizen sends to the name and gets the agent's answer back. An ordinary call, with nothing of ours between the caller and the tool ([rules they all obey](#rules-they-all-obey)) |
 
 | | |
 |---|---|
