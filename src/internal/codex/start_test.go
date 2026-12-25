@@ -47,7 +47,7 @@ func TestParseArgs(t *testing.T) {
 func TestServe(t *testing.T) {
 	const odd = `/a "b"\c <d>`
 	got := Serve("codex", odd, "/s", []string{"features.mcp_lazy_stdio_startup=true", `model="x"`},
-		[]string{"AGENT_BUS_SESSION_FILE=" + odd, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-person's"}, []string{"/bin/agent-bus", "connector"})
+		[]string{"AGENT_BUS_SESSION_FILE=" + odd, "AGENT_BUS_ADDR=/bus.sock", "AGENT_BUS_LIGHT_RELEASE=1.2.3", "AGENT_BUS_OF_TOMORROW=a-secret", "NO_PROXY=the-person's"}, []string{"/bin/agent-bus", "connector"})
 	if !slices.Equal(got[:2], []string{"codex", "app-server"}) || !slices.Equal(got[len(got)-2:], []string{"--listen", "unix:///s"}) {
 		t.Fatalf("got %q", got)
 	}
@@ -73,7 +73,7 @@ func TestServe(t *testing.T) {
 	prompt := map[string]any{"approval_mode": "prompt"}
 	if want := map[string]any{
 		"command": "/bin/agent-bus", "args": []any{"connector"}, "enabled": true, "tool_timeout_sec": 330.0,
-		"env":                         map[string]any{"AGENT_BUS_WAIT_FOR_SESSION_FILE": "1", "AGENT_BUS_SESSION_FILE": odd, "AGENT_BUS_ADDR": "/bus.sock"},
+		"env":                         map[string]any{"AGENT_BUS_WAIT_FOR_SESSION_FILE": "1", "AGENT_BUS_SESSION_FILE": odd, "AGENT_BUS_ADDR": "/bus.sock", "AGENT_BUS_LIGHT_RELEASE": "1.2.3"},
 		"default_tools_approval_mode": "approve", "tools": map[string]any{"ab_bigfile_put": prompt, "ab_bigfile_get": prompt},
 	}; !reflect.DeepEqual(inline(last["mcp_servers.agent-bus"]), want) {
 		t.Errorf("bus tools %s", last["mcp_servers.agent-bus"])

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/websocket"
@@ -48,6 +49,7 @@ type Client struct {
 	ws      *websocket.Conn
 	told    func(method string, params json.RawMessage) // must not wait for anything
 	done    chan struct{}
+	silent  atomic.Bool // a request got no answer, and nothing has come since
 	mu      sync.Mutex
 	last    int
 	waiting map[int]*question
@@ -122,6 +124,7 @@ func (c *Client) read() {
 		if d.Decode(&m) != nil {
 			return
 		}
+		c.silent.Store(false)
 		switch {
 		case m.Method == "":
 			id, _ := strconv.Atoi(string(m.ID))
@@ -209,6 +212,7 @@ func (c *Client) ask(ctx context.Context, wait time.Duration, method string, par
 	case err := <-q.answer: // the server has answered and ended
 		return err
 	default:
+		c.silent.Store(true)
 		return fmt.Errorf("%w to %s", errNoAnswer, method)
 	}
 }

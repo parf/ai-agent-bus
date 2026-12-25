@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/net/websocket"
+
 	"github.com/parf/ai-agent-bus/internal/launcher"
 )
 
@@ -22,6 +24,7 @@ type held struct {
 	bound  []string
 	marks  []string // in the tab, one after the other
 	refuse int      // this often it is not ready
+	file   string   // the session's
 }
 
 func (h *held) rebind(id string) error {
@@ -60,6 +63,7 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 	t.Helper()
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("AGENT_BUS_TOKEN", "the-person's")
+	t.Setenv("NO_PROXY", "another-host")
 	own, err := ParseArgs(args)
 	if err != nil {
 		t.Fatal(err)
@@ -72,10 +76,10 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 	if err := os.Mkdir(run, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	h := &held{}
+	h := &held{file: filepath.Join(run, "bus-env.json")}
 	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), []string{os.Args[0], "connector"})
 	t.Cleanup(func() { r.Close() })
-	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, Rebind: h.rebind, State: h.mark}); err != nil {
+	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + h.file, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-bus"}, Rebind: h.rebind, State: h.mark}); err != nil {
 		t.Fatal(err)
 	}
 	return r, h
@@ -186,6 +190,20 @@ func TestAFreshConversation(t *testing.T) {
 	}
 	if n := len(events(t, "tools")); n != 5 {
 		t.Errorf("bus tools have started %d times for five conversations", n)
+	}
+}
+
+// The model's commands have the server's environment, and call the bus with it.
+func TestTheServerHasTheSettings(t *testing.T) {
+	_, h := opened(t)
+	var has map[string]string
+	if err := json.Unmarshal([]byte(events(t, "server has")[0]), &has); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"AGENT_BUS_SESSION_FILE": h.file, "NO_PROXY": "the-bus"} {
+		if has[name] != want {
+			t.Errorf("the server has %s=%q, not the launcher's", name, has[name])
+		}
 	}
 }
 
@@ -432,10 +450,24 @@ func TestTheMarker(t *testing.T) {
 	if !shows("", launcher.MarkStop) {
 		t.Fatalf("it waits for the person: %q", h.shown())
 	}
-	p.says(t, "ask")
-	eventually(t, "it asks the person", func() bool { return shows("", launcher.MarkStop, "", launcher.MarkAsk) })
+	want := []string{"", launcher.MarkStop, "", launcher.MarkAsk}
+	p.says(t, "choose")
+	eventually(t, "it asks the person", func() bool { return shows(want...) })
 	hears("yes")
-	eventually(t, "it goes on", func() bool { return shows("", launcher.MarkStop, "", launcher.MarkAsk, "") })
+	want = append(want, "")
+	eventually(t, "it goes on", func() bool { return shows(want...) })
+	hears("enough")
+	rests()
+	want = append(want, launcher.MarkAsk)
+	p.says(t, "ask")
+	eventually(t, "it waits for an approval", func() bool { return shows(want...) })
+	if err := p.ask(t.Context(), askWait, "turn/interrupt", map[string]any{"threadId": p.id, "turnId": r.turnNow()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	rests()
+	if want = append(want, ""); !shows(want...) {
+		t.Fatalf("the person has stopped it, and nobody is asked any more: %q", h.shown())
+	}
 }
 
 func TestTitles(t *testing.T) {
@@ -484,6 +516,77 @@ func TestTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("", launcher.ErrNotNow)
+}
+
+// beside is a runtime with a conversation, whose server's words are the test's own.
+func beside(t *testing.T, says func(ws *websocket.Conn, id int, method string)) *Runtime {
+	t.Helper()
+	c, err := Dial(t.Context(), answering(t, says), func(string, json.RawMessage) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.Close)
+	return &Runtime{client: c, id: "x", watched: true, status: "idle"}
+}
+
+func TestAMessageDoesNotWaitForATitle(t *testing.T) {
+	asked, ended := make(chan bool, 1), make(chan error, 1)
+	r := beside(t, func(ws *websocket.Conn, id int, method string) {
+		if method == "thread/read" {
+			asked <- true // and gets no answer
+		} else if id > 0 {
+			ws.Write(yes(id))
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	go func() {
+		_, err := r.Title(ctx, "x")
+		ended <- err
+	}()
+	<-asked
+	if err := r.Deliver(t.Context(), "x", launcher.Message{ID: "m", Text: "one"}); err != nil {
+		t.Error(err)
+	}
+	if len(ended) != 0 {
+		t.Error("the message has waited for the title")
+	}
+	cancel()
+	if err := <-ended; !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("got %v", err)
+	}
+}
+
+// Without an answer a title is asked for once. More would fill the socket of a server
+// that takes nothing in, and the write that gets stuck then ends the connection.
+func TestATitleNeverEndsTheSession(t *testing.T) {
+	asked, goOn := make(chan bool, 5000), make(chan struct{})
+	r := beside(t, func(ws *websocket.Conn, id int, method string) {
+		if method == "thread/read" {
+			asked <- true
+			<-goOn
+		}
+		if id > 0 {
+			ws.Write(yes(id))
+		}
+	})
+	for range 2000 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Millisecond)
+		if _, err := r.Title(ctx, "x"); !errors.Is(err, launcher.ErrNotNow) {
+			t.Fatalf("got %v", err)
+		}
+		cancel()
+	}
+	close(goOn)
+	select {
+	case <-r.Down():
+		t.Fatal("the title has ended the connection")
+	default:
+	}
+	eventually(t, "the title is asked for again when the server goes on", func() bool { _, err := r.Title(t.Context(), "x"); return err == nil })
+	if len(asked) != 2 {
+		t.Errorf("a server that hangs was asked %d times", len(asked)-1)
+	}
 }
 
 func TestAnOldCodexIsNotStarted(t *testing.T) {

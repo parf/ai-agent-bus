@@ -444,7 +444,7 @@ var _ launcher.Titled = (*Runtime)(nil)
 
 // Title is what somebody has called the conversation: Codex's server makes up none.
 func (r *Runtime) Title(ctx context.Context, conversation string) (string, error) {
-	if !r.saved(conversation) {
+	if !r.ready(conversation) {
 		return "", launcher.ErrNotNow
 	}
 	is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": conversation})
@@ -452,18 +452,20 @@ func (r *Runtime) Title(ctx context.Context, conversation string) (string, error
 }
 
 func (r *Runtime) SetTitle(ctx context.Context, conversation, title string) error {
-	if !r.saved(conversation) {
+	if !r.ready(conversation) {
 		return launcher.ErrNotNow
 	}
 	return soon(r.client.ask(ctx, askWait, "thread/name/set", map[string]any{"threadId": conversation, "name": title}, nil))
 }
 
-// saved says whether the conversation has its first message. Before that Codex has
-// nowhere to keep a title, and the launcher cannot watch it.
-func (r *Runtime) saved(id string) bool {
+// ready says whether the server is asked about a title now. Before the first message
+// Codex has nowhere to keep one, and the launcher cannot watch the conversation. A
+// server that hangs is not asked again and again: once the socket is full, a write
+// gets stuck, and that ends the connection and the session with it.
+func (r *Runtime) ready(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.id == id && r.watched
+	return r.id == id && r.watched && !r.client.silent.Load()
 }
 
 // soon has everything asked again but what Codex has clearly refused.

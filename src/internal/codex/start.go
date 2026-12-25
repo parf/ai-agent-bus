@@ -130,8 +130,10 @@ func Serve(program, dir, socket string, own, settings, tools []string) []string 
 	out := []string{program, "app-server"}
 	env := []string{`AGENT_BUS_WAIT_FOR_SESSION_FILE="1"`}
 	for _, set := range settings {
-		// The server has the others in its environment: everybody can read a command line.
-		if name, value, _ := strings.Cut(set, "="); strings.HasPrefix(name, "AGENT_BUS_") {
+		// Everybody can read a command line, so these and no others; the server has all of
+		// them in its environment.
+		switch name, value, _ := strings.Cut(set, "="); name {
+		case "AGENT_BUS_SESSION_FILE", "AGENT_BUS_ADDR", "AGENT_BUS_LIGHT_RELEASE":
 			env = append(env, name+"="+toml(value))
 		}
 	}
