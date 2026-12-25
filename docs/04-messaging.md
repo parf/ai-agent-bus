@@ -223,7 +223,10 @@ for every reader.
 
 ### Confirmed hand-over
 
-An unfiltered reader that does not share its inbox may pass `confirm` on `GET /consume`: the bus then keeps the one message it last handed that reader until a later read names its `message_id` in `confirm` (or `confirm=<id>&take=none` names it and takes nothing), and hands it out again, with the `Agent-Bus-Again: 1` header, to a read that does not; the light client reads this way and drops a repeat its session already has.
+An unfiltered reader that does not share its inbox may pass `confirm` on `GET /consume`: the bus keeps the one message it last handed that reader until a later read names it.
+
+- **Confirming:** `confirm=<message_id>` on the next read, or `confirm=<message_id>&take=none` to take nothing.
+- **Handed out again:** a read that names another message, or none, gets the kept one first, with the header `Agent-Bus-Again: 1`. The light client reads this way and drops a repeat its session already has.
 
 ## An asks-only read
 
