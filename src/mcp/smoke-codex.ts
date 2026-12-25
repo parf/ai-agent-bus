@@ -195,8 +195,59 @@ try {
     codex.stop();
     spy.stop(true);
   }
+  // With the person's terminal in the session a question is theirs: it gets no answer from here, in a new conversation
+  // and in a resumed one. Of the bus tools' own ones only the last is answered, so by then the others would be too.
+  for (const terminal of [true, false]) for (const fresh of [true, false]) {
+    const elicitation = (serverName: string, tool: string) => ({ serverName, mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: tool } });
+    const questions: [id: number, method: string, params: object, alone: string][] = [
+      [9101, "item/tool/requestUserInput", { questions: [] }, "-32601"],
+      [9102, "item/commandExecution/requestApproval", {}, "-32601"],
+      [9103, "mcpServer/elicitation/request", elicitation("some-other-server", "ask"), "decline"],
+      ...Object.keys(FILE_TOOLS).map((tool, i): [number, string, object, string] => [9110 + i, "mcpServer/elicitation/request", elicitation("agent-bus", tool), "decline"]),
+      [9120, "mcpServer/elicitation/request", elicitation("agent-bus", "ab_reply"), "accept"],
+    ];
+    const answers: Record<number, string> = {}, asked: string[] = [], last = Promise.withResolvers<void>();
+    const spy = Bun.serve({
+      port: 0, hostname: "127.0.0.1",
+      fetch: (req, s) => (s.upgrade(req) ? undefined : new Response("no", { status: 400 })),
+      websocket: {
+        message(ws, raw): void {
+          const msg = JSON.parse(String(raw));
+          if (msg.id >= 9000) { answers[msg.id] = String(msg.error?.code ?? msg.result?.action); if (msg.id === 9120) last.resolve(); return; }
+          asked.push(msg.method);
+          const reply = (result: unknown) => void ws.send(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }));
+          if (msg.method === "initialize") return reply({});
+          if (msg.method === "thread/loaded/list") return reply({ data: ["t"] });
+          if (msg.method === "thread/list") return reply({ data: [{ id: "t", cwd: CWD, turns: [] }] });
+          if (msg.method === "thread/read" || msg.method === "thread/resume") return reply({ thread: { id: "t", cwd: CWD, turns: [] } });
+          if (msg.method === "thread/turns/list") return reply({ data: [] });
+          if (msg.method === "turn/start") {
+            for (const [id, method, params] of questions) ws.send(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+            reply({ turn: { id: "turn-new" } });
+          }
+        },
+      },
+    });
+    const codex = new Codex(CWD, quiet, `ws://127.0.0.1:${spy.port}`);
+    const left: string[] = [];
+    if (terminal) codex.terminal = method => { left.push(method); };
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await codex.start();
+      if (fresh) await codex.loadedThread(); else await codex.openThread("t");
+      await codex.deliver("hello", "m8");
+      await Promise.race([last.promise, new Promise<void>((resolve) => { deadline = setTimeout(resolve, 2000); })]);
+      const want = Object.fromEntries(questions.filter(([id]) => !terminal || id === 9120).map(([id, , , alone]) => [id, alone]));
+      check(`questions in a ${fresh ? "new" : "resumed"} conversation ${terminal ? "are left to the person's terminal" : "are refused when nobody is there"}`,
+        JSON.stringify(answers) === JSON.stringify(want) && left.join() === questions.filter(([id]) => !(id in want)).map(([, method]) => method).join(), `${JSON.stringify(answers)}; left ${left}; ${asked}`);
+    } finally {
+      clearTimeout(deadline);
+      codex.stop();
+      spy.stop(true);
+    }
+  }
   {
-    // A pushed turn has no person present to approve a file operation.
+    // Without the person's terminal nobody can approve a file operation.
     const cases = [
       { id: 9001, server: "agent-bus", tool: "ab_reply", action: "accept" },
       { id: 9002, server: "some-other-server", tool: "ab_reply", action: "decline" },

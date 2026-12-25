@@ -139,7 +139,7 @@ The directory fence applies to both file tools in every runtime.
 | Launcher | File tool approval |
 |---|---|
 | Claude | The file tools are excluded from the launcher's pre-approved list; the runtime controls their approval |
-| Codex | The file tools request approval; the pusher declines file-tool approval requests in bus-driven turns |
+| Codex | The file tools request approval, and the person answers in the terminal. Where there is no terminal of the person's, as in an Ask AI session, they are declined |
 | OpenCode and OpenCode 1.x | The launcher allows all tools, including file tools, without a runtime prompt |
 
 Trust and files:

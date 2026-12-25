@@ -585,7 +585,7 @@ test("an Ask AI start without the person's login says how to sign in", () => {
 // Codex whose App Server streams a turn's items back as Codex does and whose
 // TUI opens the thread the launcher then binds.
 const codexStandIn = (dir: string) => `#!${process.execPath}
-import { existsSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2), dir = ${JSON.stringify(dir)};
 if (args[0] === "login") process.exit(process.env.TEST_LOGGED_OUT ? 1 : 0);
 if (args[0] === "app-server") {
@@ -601,12 +601,22 @@ if (args[0] === "app-server") {
   let rollout = !!process.env.TEST_EXISTING;
   let writerConflicts = 0;
   const activeWriter = process.env.TEST_ACTIVE_WRITER;
+  // With TEST_ASKS it asks the launcher the first time that this has the thread: the person's, and then one of the bus tools' own.
+  let asks = !!process.env.TEST_ASKS;
+  const answers = {};
   const listen = args[args.indexOf("--listen") + 1];
   const unix = listen.startsWith("unix://");
   const server = Bun.serve({ ...(unix ? { unix: listen.slice("unix://".length) } : { hostname: "127.0.0.1", port: 0 }),
     fetch: (req, s) => s.upgrade(req) ? undefined : new Response("ready"),
     websocket: { open: ws => clients.add(ws), close: ws => { clients.delete(ws); subscribed.delete(ws); }, message(ws, data) {
       const m = JSON.parse(String(data));
+      if (!m.method && m.id >= 9000) {
+        answers[m.id] = m.error?.code ?? m.result.action;
+        const session = process.env.AGENT_BUS_SESSION_FILE;
+        if (session) copyFileSync(session.replace(/[^/]*$/, "app-server.log"), dir + "/session.log");
+        writeFileSync(dir + "/answers.json", JSON.stringify(answers));
+        return;
+      }
       const turnId = "turn-" + (thread.turns.length + 1);
       const notify = (method, params) => { for (const c of subscribed) c.send(JSON.stringify({ method, params: { threadId: thread.id, turnId, ...params } })); };
       let result = {}, error;
@@ -620,6 +630,11 @@ if (args[0] === "app-server") {
       if (m.method === "thread/turns/list") result = { data: thread.turns.slice(-m.params.limit).reverse() };
       if (m.method === "turn/start") result = { turn: { id: turnId } };
       if (m.id !== undefined) ws.send(JSON.stringify(error ? { id: m.id, error } : { id: m.id, result }));
+      if (asks && ["thread/resume", "turn/start"].includes(m.method)) {
+        asks = false;
+        ws.send(JSON.stringify({ id: 9001, method: "item/tool/requestUserInput", params: { questions: [] } }));
+        ws.send(JSON.stringify({ id: 9002, method: "mcpServer/elicitation/request", params: { serverName: "agent-bus", mode: "form", _meta: { codex_approval_kind: "mcp_tool_call", tool_name: "ab_reply" } } }));
+      }
       if (m.method === "turn/start") {
         rollout = true;
         const items = [{ type: "userMessage", id: "u", clientId: m.params.clientUserMessageId },
@@ -650,7 +665,7 @@ if (args[0] === "app-server") {
   // A crash on the first run, for a launcher started with --restart.
   if (process.env.TEST_CRASH_ONCE && run === 1) process.exit(3);
   writeFileSync(dir + "/tui-ready", "");
-  for (let i = 0; i < 400 && !existsSync(dir + "/done"); i++) await Bun.sleep(50);
+  for (let i = 0; i < 400 && !(existsSync(dir + "/done") && (!process.env.TEST_ASKS || existsSync(dir + "/answers.json"))); i++) await Bun.sleep(50);
   process.exit(0);
 }
 `;
@@ -767,6 +782,25 @@ test.if(process.platform === "linux")("ab-codex uses a private Unix socket insid
     expect(args).toContain("thread-from-codex");
   } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }, 30_000);
+
+test("ab-codex leaves Codex's questions to the person's terminal, and an Ask AI session refuses them", async () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "codex-asks-"));
+  const bus = scratchBus();
+  try {
+    for (const [name, bridge, want] of [["person", false, { 9002: "accept" }], ["ask-ai", true, { 9001: -32601, 9002: "accept" }]] as const) {
+      const launched = await runtimeRun("codex", join(dir, name), bus.addr, { bridge, env: { TEST_ASKS: "1", TEST_EXISTING: bridge ? "" : "1" } });
+      if (bridge) {
+        expect(await launched.next()).toMatchObject({ kind: "ready" });
+        launched.write({ kind: "prompt", id: question, text: "how?" });
+        expect(await launched.next()).toMatchObject({ kind: "answer" });
+      }
+      expect(await launched.finish()).toBe(0);
+      expect(await Bun.file(join(dir, name, "answers.json")).json()).toEqual(want);
+    }
+    expect(readFileSync(join(dir, "person", "session.log"), "utf8")).toContain("left to the terminal: item/tool/requestUserInput\n");
+  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
+}, 60_000);
 
 // The trust -c is TOML read by Codex, so the launch folder must come back as exactly one key, whatever it holds.
 const trusted = (arg: string) => Object.keys((Bun.TOML.parse(arg) as { projects: Record<string, { trust_level: string }> }).projects);

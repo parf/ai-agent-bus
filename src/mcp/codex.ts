@@ -549,27 +549,36 @@ export class Codex {
     if (msg.method) this.#notification(msg.method, msg.params);
   }
 
-  // A turn started by a bus message has no human at the keyboard, so the
+  /** The person's own terminal is in this session too. Codex asks every client of the thread and takes the first
+   *  answer, so what it asks the person is left unanswered here. Codex shows the question there, also to a terminal
+   *  that comes later (0.180.0: app-server/src/request_processors/thread_lifecycle.rs, replay_requests_to_connection).
+   *  It is told the method of each such question. */
+  terminal?: (method: string) => void;
+
+  // A turn started by a bus message may have no human at the keyboard, and the
   // App Server asks *us* to approve what the session wants to do. Approving
   // in general would be handing a remote peer the user's permissions. The
   // one thing this face will approve is **a tool call into the agent-bus MCP
   // server itself**, excluding file tools: those require a person. Unknown
   // tool identity is declined too. The launcher pre-approves non-file tools
   // by name, so they normally do not elicit at all.
-  // Everything else is declined and shows up in the session as such.
+  // Without a person's terminal everything else is declined and shows up in
+  // the session as such.
   #serverRequest(id: number | string, method: string, params: unknown): void {
-    if (method !== "mcpServer/elicitation/request") {
-      this.#log(`codex: refusing server request ${method}`);
-      this.#respond(id, { error: { code: -32601, message: `agent-bus does not implement ${method}` } });
-      return;
-    }
+    const elicitation = method === "mcpServer/elicitation/request";
     const p = (params ?? {}) as { serverName?: unknown; _meta?: { codex_approval_kind?: unknown; tool_name?: unknown } };
     // Only identifiers go into the log, never tool arguments, paths or an
     // arbitrary display message from the elicitation.
     const identifier = (v: unknown): string | undefined => typeof v === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(v) ? v : undefined;
     const tool = identifier(p._meta?.tool_name);
-    const ours = p.serverName === MCP_SERVER_NAME && p._meta?.codex_approval_kind === "mcp_tool_call"
+    const ours = elicitation && p.serverName === MCP_SERVER_NAME && p._meta?.codex_approval_kind === "mcp_tool_call"
       && tool !== undefined && !Object.hasOwn(FILE_TOOLS, tool);
+    if (this.terminal && !ours) return this.terminal(method);
+    if (!elicitation) {
+      this.#log(`codex: refusing server request ${method}`);
+      this.#respond(id, { error: { code: -32601, message: `agent-bus does not implement ${method}` } });
+      return;
+    }
     this.#log(`codex: ${ours ? "approving" : "declining"} an approval for ${identifier(p.serverName) ?? "unknown"} tool ${tool ?? "unknown"}`);
     this.#respond(id, { result: { action: ours ? "accept" : "decline", content: {} } });
   }

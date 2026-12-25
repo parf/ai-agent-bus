@@ -138,9 +138,12 @@ topic and tag — which is all a reply is
 session account's access. `never` means no approval prompts, not denial.
 For a manually managed session, `AGENT_BUS_CODEX_APPROVAL` selects the policy
 for bus-started turns (default `on-request`); the adapter requests the runtime's
-user reviewer. If an MCP approval request reaches the pusher, its fallback
-accepts identified agent-bus non-file tools and declines file tools or unknown
-requests. That filter is not an execution boundary for the session.
+user reviewer. If an MCP approval request reaches the pusher, it
+accepts identified agent-bus non-file tools. Everything else that Codex asks
+stays open in an ordinary `ab-codex` session, for the person at the terminal; the
+session's `app-server.log` names it. An Ask AI session declines it. A face run
+without a launcher always declines, even beside a person's TUI. That filter is
+not an execution boundary for the session.
 
 The adapter connects over a loopback WebSocket.
 

@@ -640,7 +640,7 @@ ${COPYRIGHT}`);
     }
     serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken), ...codexTrustArgs(cwd));
     const startupLog = join(runDir, "app-server.log");
-    const fd = openSync(startupLog, "wx", 0o600);
+    const fd = openSync(startupLog, "ax", 0o600); // the launcher writes to it too
     try {
       const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv };
       const startCodex = (listen: string) => start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd);
@@ -671,6 +671,8 @@ ${COPYRIGHT}`);
       if (!ready) throw new Error("App Server did not become ready");
       if (owned && (!serverChild.proc.pid || !ownedListener(owned, serverChild.proc.pid))) throw new Error("App Server no longer owns its listener");
       codex = new Codex(cwd, adapterLog, socket ? `ws+unix://${socket}` : remote, authentication?.token);
+      // A question that waits for the person leaves a trace in the session's log, none on the screen.
+      if (!askAI) codex.terminal = method => { try { appendFileSync(startupLog, `agent-bus: left to the terminal: ${method}\n`); } catch {} };
       const codexState = new CodexState();
       if (askBridge) codexTurns = new CodexTurns();
       codex.onEvent = (method, params) => {
