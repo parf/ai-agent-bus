@@ -20,7 +20,8 @@ import (
 type held struct {
 	mu     sync.Mutex
 	bound  []string
-	refuse int // this often it is not ready
+	marks  []string // in the tab, one after the other
+	refuse int      // this often it is not ready
 }
 
 func (h *held) rebind(id string) error {
@@ -38,6 +39,20 @@ func (h *held) all() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.bound)
+}
+
+func (h *held) mark(mark string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.marks) == 0 || h.marks[len(h.marks)-1] != mark {
+		h.marks = append(h.marks, mark)
+	}
+}
+
+func (h *held) shown() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.marks)
 }
 
 // opened is a runtime whose server is the stand-in, with a home of its own.
@@ -60,7 +75,7 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 	h := &held{}
 	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), []string{os.Args[0], "connector"})
 	t.Cleanup(func() { r.Close() })
-	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, Rebind: h.rebind}); err != nil {
+	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, Rebind: h.rebind, State: h.mark}); err != nil {
 		t.Fatal(err)
 	}
 	return r, h
@@ -372,6 +387,55 @@ func TestAnEmptyConversationIsGone(t *testing.T) {
 	if _, err := r.New(t.Context(), last.id); err != nil {
 		t.Error(err)
 	}
+}
+
+func TestTheMarker(t *testing.T) {
+	r, h := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	p.says(t, "hold it")
+	eventually(t, "it is watched", r.watches)
+	eventually(t, "the turn is known", func() bool { return r.turnNow() != "" })
+	hears := func(text string) {
+		t.Helper()
+		if err := r.Deliver(t.Context(), p.id, launcher.Message{ID: text, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Asked on the launcher's connection, the answer comes after all that it was told.
+	rests := func() {
+		t.Helper()
+		eventually(t, "the turn ends", func() bool { turns, err := r.running(t.Context(), p.id); return err == nil && len(turns) == 0 })
+	}
+	shows := func(marks ...string) bool { return slices.Equal(h.shown(), marks) }
+	helper := sits(t, r, "thread/start", map[string]any{"cwd": r.dir, "parentThreadId": p.id})
+	helper.says(t, "ask")
+	eventually(t, "the helper asks", func() bool {
+		is, err := get[struct {
+			Thread struct {
+				Status struct{ ActiveFlags []string }
+			}
+		}](t.Context(), r.client, askWait, "thread/read", map[string]any{"threadId": helper.id})
+		return err == nil && len(is.Thread.Status.ActiveFlags) == 1
+	})
+	hears("enough")
+	rests()
+	p.says(t, "answer it waits 🟥🟥🟥|no, it goes on")
+	rests()
+	if !shows("") {
+		t.Fatalf("only the last answer counts, and no helper's question: %q", h.shown())
+	}
+	p.says(t, "answer nearly|it waits 🟥🟥🟥\n")
+	rests()
+	if !shows("", launcher.MarkStop) {
+		t.Fatalf("it waits for the person: %q", h.shown())
+	}
+	p.says(t, "ask")
+	eventually(t, "it asks the person", func() bool { return shows("", launcher.MarkStop, "", launcher.MarkAsk) })
+	hears("yes")
+	eventually(t, "it goes on", func() bool { return shows("", launcher.MarkStop, "", launcher.MarkAsk, "") })
 }
 
 func TestAnOldCodexIsNotStarted(t *testing.T) {

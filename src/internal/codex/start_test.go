@@ -110,6 +110,15 @@ func TestCommand(t *testing.T) {
 			t.Errorf("its environment has %q", names)
 		}
 	}
+	for set, titled := range map[string]bool{"AGENT_BUS_TITLE_OWNER=1": true, "AGENT_BUS_NAME=#me": false} {
+		cmd, err := r.Command(sessionOf("an-id"), []string{set}, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if at := slices.Index(cmd.Args, "tui.terminal_title=[]"); titled != (at > 0 && cmd.Args[at-1] == "-c") {
+			t.Errorf("with %s: %q", set, cmd.Args)
+		}
+	}
 	r.args = []string{"--unknown", "value-or-prompt"}
 	if cmd, err := r.Command(sessionOf("an-id"), nil, false); err == nil || strings.Contains(err.Error(), "value-or-prompt") {
 		t.Errorf("got %v, %v", cmd, err)

@@ -108,6 +108,7 @@ type conversation struct {
 	watchers map[*client]bool
 	active   string // the turn that runs
 	kind     string // of that turn
+	asks     bool   // it waits for the person's approval
 	stdin    io.Closer
 	call     func(method string, params any) any // of its bus tools
 }
@@ -224,7 +225,11 @@ func (t *conversation) status() map[string]any {
 	case !t.loaded:
 		return map[string]any{"type": "notLoaded"}
 	case t.active != "":
-		return map[string]any{"type": "active", "activeFlags": []string{}}
+		flags := []string{}
+		if t.asks {
+			flags = append(flags, "waitingOnApproval")
+		}
+		return map[string]any{"type": "active", "activeFlags": flags}
 	}
 	return map[string]any{"type": "idle"}
 }
@@ -354,10 +359,13 @@ func (s *server) answer(c *client, m sent) (result any, no *fault, then func()) 
 		}
 		s.hear(t, p.ClientUserMessageID, text)
 		id := t.active
-		if text != "enough" {
-			return map[string]any{"turnId": id}, nil, nil
+		switch text {
+		case "enough":
+			then = func() { s.end(t, id, "completed") }
+		case "yes":
+			then = func() { s.asks(t, false) }
 		}
-		return map[string]any{"turnId": id}, nil, func() { s.end(t, id, "completed") }
+		return map[string]any{"turnId": id}, nil, then
 	case "turn/start":
 		if t.active != "" { // Codex may take it; the launcher must not count on that
 			return refuse("a turn is running")
@@ -384,13 +392,31 @@ func (s *server) hear(t *conversation, client, text string) {
 	s.save()
 }
 
+// asks has the running turn wait for the person's approval, or go on.
+func (s *server) asks(t *conversation, waits bool) {
+	t.asks = waits
+	s.tell(t, true, "thread/status/changed", map[string]any{"status": t.status()})
+}
+
 // work is a turn. The first word says what it does: "hold" waits to be stopped, or
-// to hear "enough", "compact" takes nothing and ends after a second, "call" uses a
-// bus tool.
+// to hear "enough", "ask" waits for "yes" first, "answer" says the rest, in several
+// answers where it has a "|", "compact" takes nothing and ends after a second, "call"
+// uses a bus tool.
 func (s *server) work(t *conversation, id, kind, text string) {
 	switch kind {
 	case "hold":
 		return
+	case "ask":
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.asks(t, true)
+		return
+	case "answer":
+		s.mu.Lock()
+		for one := range strings.SplitSeq(strings.TrimPrefix(text, "answer "), "|") {
+			s.tell(t, false, "item/completed", map[string]any{"turnId": id, "item": map[string]string{"type": "agentMessage", "text": one}})
+		}
+		s.mu.Unlock()
 	case "compact":
 		time.Sleep(time.Second)
 	case "call":
@@ -416,7 +442,7 @@ func (s *server) end(t *conversation, id, status string) {
 	if t.active != id {
 		return
 	}
-	t.active = ""
+	t.active, t.asks = "", false
 	t.Turns[len(t.Turns)-1].Status = status
 	s.save()
 	s.tell(t, false, "turn/completed", map[string]any{"turn": turn{ID: id, Status: status}})

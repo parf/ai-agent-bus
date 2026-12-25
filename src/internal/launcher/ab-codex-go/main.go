@@ -25,7 +25,7 @@ import (
 
 const help = `ab-codex-go: ab-codex in Go, to try. It starts, resumes, resets and takes over as ab-codex does,
 with the same names and sessions; go back to ab-codex whenever you like.
-Not here yet, use ab-codex: --restart, Ask AI, a start without a bus, renaming a session, the tab's title.
+Not here yet, use ab-codex: --restart, Ask AI, a start without a bus, renaming a session.
 -2, --fresh, --take-over, --tag <a,b> and --descr <purpose> work as in ab-codex --help; other arguments go to Codex.
 `
 

@@ -40,6 +40,7 @@ type Runtime struct {
 	server       *runtimeserver.Server
 	client       *Client
 	rebind       func(id string) error
+	mark         func(mark string)
 	woken        chan struct{} // follow has something to do
 	steps        sync.Mutex    // for what takes several requests about the conversation
 
@@ -50,6 +51,7 @@ type Runtime struct {
 	watched bool   // by this connection
 	status  string // as Codex calls it: idle, active, notLoaded, systemError
 	turn    string // that runs in it, if Codex has told it
+	stops   string // the turn whose last answer ends with the stop marker
 }
 
 // thread is a conversation, as Codex describes it.
@@ -91,7 +93,7 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if err != nil {
 		return err
 	}
-	r.folder, r.rebind = folder, place.Rebind
+	r.folder, r.rebind, r.mark = folder, place.Rebind, place.State
 	socket := filepath.Join(folder, "s")
 	r.server, err = runtimeserver.Start(ctx, runtimeserver.Options{Name: "Codex App Server", Command: Serve(r.program, r.dir, socket, r.own.Server, place.Settings, r.tools),
 		Env: slices.Concat(r.env, place.Settings), Dir: r.dir, Log: log, Socket: socket})
@@ -207,7 +209,8 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 	} else if settings != nil {
 		r.keep(id)
 	}
-	command := Terminal(r.program, r.server.URL, r.dir, id, args)
+	titled := slices.ContainsFunc(settings, func(set string) bool { return strings.HasPrefix(set, "AGENT_BUS_TITLE_OWNER=") })
+	command := Terminal(r.program, r.server.URL, r.dir, id, titled, args)
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir, cmd.Env = r.dir, slices.Concat(r.env, settings)
 	return cmd, nil
@@ -287,10 +290,14 @@ func (r *Runtime) look(ctx context.Context, id string) error {
 // of the turns.
 func (r *Runtime) told(method string, params json.RawMessage) {
 	var p struct {
-		ThreadID string
-		Thread   thread
-		Status   struct{ Type string }
-		Turn     turn
+		ThreadID, TurnID string
+		Thread           thread
+		Status           struct {
+			Type        string
+			ActiveFlags []string
+		}
+		Turn turn
+		Item struct{ Type, Text string }
 	}
 	if json.Unmarshal(params, &p) != nil {
 		return
@@ -309,15 +316,32 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 	}
 	switch method {
 	case "thread/status/changed":
-		if r.status = p.Status.Type; r.status != "active" {
-			r.turn = ""
+		switch r.status = p.Status.Type; {
+		case r.status != "active":
+			r.turn = "" // the turn's end has set the marker
+		case slices.ContainsFunc(p.Status.ActiveFlags, func(flag string) bool { return strings.HasPrefix(flag, "waitingOn") }): // Approval, UserInput
+			r.mark(launcher.MarkAsk)
+		default:
+			r.mark(launcher.MarkNone)
 		}
 		r.wake()
 	case "turn/started":
 		r.turn = p.Turn.ID
+		r.mark(launcher.MarkNone)
+	case "item/completed":
+		if p.Item.Type == "agentMessage" {
+			if r.stops = ""; launcher.EndsWithStop(p.Item.Text) {
+				r.stops = p.TurnID
+			}
+		}
 	case "turn/completed":
 		if r.turn == p.Turn.ID {
 			r.turn = ""
+		}
+		if r.stops == p.Turn.ID {
+			r.mark(launcher.MarkStop)
+		} else {
+			r.mark(launcher.MarkNone)
 		}
 	case "thread/closed":
 		// One without a message is gone with it, and the terminal program opens another.

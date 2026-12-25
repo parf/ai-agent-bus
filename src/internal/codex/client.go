@@ -81,9 +81,10 @@ func Dial(ctx context.Context, socket string, told func(method string, params js
 	go c.read()
 	err = c.ask(ctx, askWait, "initialize", map[string]any{
 		"clientInfo": map[string]any{"name": "agent-bus", "title": "agent-bus", "version": version.String},
-		// What a turn does, piece by piece, is the terminal program's.
+		// What a turn does, piece by piece, is the terminal program's. The answers come
+		// whole, with item/completed.
 		"capabilities": map[string]any{"experimentalApi": false, "optOutNotificationMethods": strings.Fields(`
-			item/started item/completed item/agentMessage/delta item/commandExecution/outputDelta item/fileChange/outputDelta item/fileChange/patchUpdated
+			item/started item/agentMessage/delta item/commandExecution/outputDelta item/fileChange/outputDelta item/fileChange/patchUpdated
 			item/mcpToolCall/progress item/plan/delta item/reasoning/summaryPartAdded item/reasoning/summaryTextDelta item/reasoning/textDelta
 			rawResponse/completed rawResponseItem/completed turn/diff/updated turn/plan/updated thread/tokenUsage/updated account/rateLimits/updated`)},
 	}, nil)

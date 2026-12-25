@@ -157,11 +157,15 @@ const callMost = 330
 
 // Terminal is the command of the terminal program, in the conversation id of the
 // server at url; without an ID it opens one itself. Codex refuses settings of
-// permission together with an ID. rest is Args.Rest and the first prompt, or what is
-// left of them after a reset.
-func Terminal(program, url, dir, id string, rest []string) []string {
+// permission together with an ID. titled says that the tab has its title already.
+// rest is Args.Rest and the first prompt, or what is left of them after a reset.
+func Terminal(program, url, dir, id string, titled bool, rest []string) []string {
 	out := []string{program, "-c", "notice.hide_rate_limit_model_nudge=true", "-c", `tui.resume_cwd="current"`, "-c", "tui.show_tooltips=false",
-		"-c", "tui.show_server_version_notice=false", "-c", "check_for_update_on_startup=false", "--remote", url, "-C", dir}
+		"-c", "tui.show_server_version_notice=false", "-c", "check_for_update_on_startup=false"}
+	if titled {
+		out = append(out, "-c", "tui.terminal_title=[]")
+	}
+	out = append(out, "--remote", url, "-C", dir)
 	if id != "" {
 		out = append(out, "resume", id)
 	} else {
