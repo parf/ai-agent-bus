@@ -52,6 +52,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - A check that needs a variable sets it itself. One that no check can set goes on that list, with its reason. A check without a variable it needs must fail and name it, not skip.
 - A variable that chooses the code under test (`MUTANT`, `AB_*_CLIENT_PATH`, `AB_FACE_PROGRAM`) stops the run: set it on the check's own script, run directly.
 - The list does not cover files under `HOME`, or a check started without `smoke.sh`.
+- Never start `smoke.sh` or another long run under `nohup`; use your tool's background run. Every child then ignores SIGHUP, a shell started that way cannot trap it, and the runner's kept-hangup tests fail (`go_unit`, "go race").
 
 ### Never this machine's own bus
 
