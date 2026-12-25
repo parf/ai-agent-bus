@@ -17,6 +17,11 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - Mutants still run as focused tests under [the gate lock](#the-gate-lock).
 
 - Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install, the npm container acceptance) are selected only by `--slow all`.
+- Before a release run:
+  - Run it from a named branch, not a detached worktree: `install_md` pushes `HEAD` into its own scratch repository.
+  - `install_md` mounts this account's Bun cache for another user. If a file there is not readable by others, point `BUN_INSTALL_CACHE_DIR` at a readable copy for the run; do not change the cache itself.
+  - Nothing else may load the host. `agent_guide`'s CPU control fails under load (1.1.21, 1.1.29): when it is the only red, run `src/smoke.sh --slow --shard agent_guide` alone and record both results.
+  - Do not run across midnight.
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A landing that changes an agent runs that agent's [whole suite](#agent-shards) instead of its fast list.
