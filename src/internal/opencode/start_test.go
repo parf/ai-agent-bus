@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -126,6 +127,24 @@ func TestPlain(t *testing.T) {
 			if got := strings.Join(cmd.Args[1:], " "); got != want[i] || cmd.Dir != "/work" || strings.Join(cmd.Env, " ") != "A=b PWD=/work T=1" {
 				t.Errorf("%s: %s in %s with %q", args, got, cmd.Dir, cmd.Env)
 			}
+		}
+	}
+}
+
+func TestTheLaunchersTitleStays(t *testing.T) {
+	const off, name = "OPENCODE_DISABLE_TERMINAL_TITLE=1", "OPENCODE_CLI_CONFIG_CONTENT="
+	for _, c := range []struct{ env, want []string }{
+		{[]string{"A=b"}, []string{"A=b"}}, // no tab of the launcher's
+		{[]string{off}, []string{off, name + `{"terminal":{"title":false}}`}},
+		{[]string{name + `{"mouse":false,"terminal":{"title":true,"x":1}}`, off}, []string{name + `{"mouse":false,"terminal":{"title":true,"x":1}}`, off, name + `{"mouse":false,"terminal":{"title":false,"x":1}}`}},
+		{[]string{name + "{// mine\n}", off}, []string{name + "{// mine\n}", off}},
+	} {
+		if got := TerminalEnv(c.env, "p"); !slices.Equal(got, append(c.want, passwordName+"=p")) {
+			t.Errorf("%q gives %q", c.env, got)
+		}
+		cmd, err := Plain("/bin/opencode", "/work", launcher.Options{}, Args{}, nil).Command(c.env, true)
+		if err != nil || !slices.Equal(cmd.Env, append([]string{"PWD=/work"}, c.want...)) {
+			t.Errorf("without a bus %q gives %q, %v", c.env, cmd.Env, err)
 		}
 	}
 }

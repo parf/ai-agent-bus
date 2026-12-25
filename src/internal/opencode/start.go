@@ -91,7 +91,7 @@ func Plain(program, dir string, options launcher.Options, own Args, env []string
 			}
 		}
 		cmd := exec.Command(program, append(slices.Clone(which), args...)...)
-		cmd.Dir, cmd.Env = dir, append(personal(env, dir), more...)
+		cmd.Dir, cmd.Env = dir, untitled(append(personal(env, dir), more...))
 		return cmd, nil
 	}}
 }
@@ -105,7 +105,37 @@ func Terminal(program, url, id string, rest []string) []string {
 
 // TerminalEnv is its environment, made of env.
 func TerminalEnv(env []string, password string) []string {
-	return append(slices.Clone(env), passwordName+"="+password)
+	return append(untitled(env), passwordName+"="+password)
+}
+
+// untitled has OpenCode leave the terminal's title alone where the launcher writes it.
+// OpenCode 2 no longer knows the variable that says so in env, but takes settings of
+// its terminal program for one start, over those of the person's file.
+func untitled(env []string) []string {
+	env = slices.Clone(env)
+	if !slices.Contains(env, "OPENCODE_DISABLE_TERMINAL_TITLE=1") {
+		return env
+	}
+	const name = "OPENCODE_CLI_CONFIG_CONTENT="
+	settings := map[string]any{}
+	for _, set := range env {
+		if own, ok := strings.CutPrefix(set, name); ok && own != "" {
+			settings = nil // the last one counts
+			if json.Unmarshal([]byte(own), &settings) != nil || settings == nil {
+				return env // the person's stay as they are
+			}
+		}
+	}
+	terminal, _ := settings["terminal"].(map[string]any)
+	if terminal == nil {
+		terminal = map[string]any{}
+	}
+	terminal["title"], settings["terminal"] = false, terminal
+	text, err := json.Marshal(settings)
+	if err != nil {
+		return env
+	}
+	return append(env, name+string(text))
 }
 
 // toolsName is what OpenCode calls the session's bus tools.

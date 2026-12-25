@@ -98,6 +98,7 @@ func asked(t *testing.T, log string) (out []string) {
 }
 
 func TestRuntime(t *testing.T) {
+	t.Setenv("OPENCODE_DISABLE_TERMINAL_TITLE", "") // a launcher around the test has set it
 	r, log := opened(t, "--model", "m", "--prompt", "one", "--auto", "--", "two")
 	list, err := r.Sessions(t.Context())
 	if want := []launcher.Session{{ID: "ses_1", Title: "A title"}}; err != nil || !reflect.DeepEqual(list, want) {
