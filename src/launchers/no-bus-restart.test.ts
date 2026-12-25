@@ -192,6 +192,34 @@ test("the guard goes by the address a program would really reach, and never lets
   expect(asked("agent-bus").exitCode).toBe(REFUSED);
   const beyond = asked("agent-bus", { AB_TEST_BUS: join(dir, "run/agent-bus/bus.sock") });
   expect([beyond.exitCode, beyond.stderr.toString().includes(`would reach ${socket}`)]).toEqual([REFUSED, true]);
+  // The Go launcher's trial program searches as agent-bus does, but knows neither --addr nor a session's file.
+  for (const go of ["trial-launcher", "ab-claude-go", "ab-agy-go"]) expect(asked(go).exitCode).toBe(REFUSED);
+  const trial = (more: Record<string, string>, ...args: string[]) => refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1", ...more }, "trial-launcher", other, args) ?? "passed";
+  expect(trial({}, "--addr=http://127.0.0.1:1")).toContain(`would reach ${join(dir, "run/agent-bus/bus.sock")}`);
+  expect(trial({ AGENT_BUS_ADDR: "http://127.0.0.1:2" })).toContain("would reach http://127.0.0.1:2");
+  expect(trial({ AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toBe("passed");
+  // A script goes by the launcher that it starts: the old one takes the first socket, and another one that is there too,
+  // such as this machine's, is no reason to refuse. An unset AB_LAUNCHER is the script's own default.
+  const mine = join(dir, "mine/agent-bus"), taken = join(mine, `user-${userInfo().username}.sock`);
+  mkdirSync(mine, { recursive: true });
+  const first = Bun.serve({ unix: taken, fetch: () => new Response() });
+  try {
+    symlinkSync(socket, join(mine, "bus.sock"));
+    for (const script of ["ab-claude", "ab-codex", "ab-opencode", "ab-agy"]) {
+      const choice = (AB_LAUNCHER?: string) => refusal({ ...env, XDG_RUNTIME_DIR: join(dir, "mine"), AB_TEST_BUS: taken, AB_LAUNCHER }, script, other) ?? "passed";
+      const standard = readFileSync(join(import.meta.dir, script), "utf8").match(/^AB_LAUNCHER_DEFAULT=(old|new)\b/m)?.[1];
+      expect([script, choice("old")]).toEqual([script, "passed"]);
+      expect(choice("new")).toContain(`would reach ${join(mine, "bus.sock")}`);
+      expect(standard).toBeString();
+      expect([script, choice()]).toEqual([script, choice(standard)]);
+      expect([script, choice("")]).toEqual([script, choice(standard)]);
+    }
+  } finally { first.stop(true); }
+  // agent-bus launcher itself searches as the trial program does.
+  const go = (more: Record<string, string>) => refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1", ...more }, "agent-bus", other, ["launcher", "claude", "--addr=http://127.0.0.1:1"]) ?? "passed";
+  expect(go({})).toContain(`would reach ${join(dir, "run/agent-bus/bus.sock")}`);
+  expect(go({ AGENT_BUS_ADDR: "http://127.0.0.1:2" })).toContain("would reach http://127.0.0.1:2");
+  expect(go({ AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toBe("passed");
   // A launcher in a launcher's session finds the guarded commands already there: they are not guarded twice.
   writeFileSync(join(bin, "agent-bus"), "#!/bin/sh\n", { mode: 0o700 });
   const place = join(dir, "guarded-commands"), once = guardedPath(`${bin}:/usr/bin`, place);
@@ -224,6 +252,10 @@ test("the guard sees through an address that a test names itself", () => beside(
   // Neither `..` nor a link leads out of a named folder, there or not there yet, and `..` does not hide the machine's.
   symlinkSync(socket, join(named, "link.sock"));
   symlinkSync(join(dir, "run"), join(named, "folder"));
+  // The system follows a link before the ".." after it: this is dir/elsewhere.sock, not named/elsewhere.sock.
+  mkdirSync(join(dir, "deep"));
+  symlinkSync("../deep", join(named, "away"));
+  expect(why(`${named}/away/../elsewhere.sock`, named)).toContain(`would reach ${named}/away/../elsewhere.sock, and the test's bus is ${named}`);
   symlinkSync("../later/bus.sock", join(named, "nowhere.sock")); // nothing is there yet
   symlinkSync("../round.sock", join(named, "round.sock"));
   symlinkSync("round.sock", join(dir, "round.sock"));
@@ -251,6 +283,7 @@ test("the guard sees through an address that a test names itself", () => beside(
   expect(() => ownBus(session("http://127.0.0.1:6767"))).toThrow("the port of a machine's own bus");
   expect(() => ownBus({ ...session("http://127.0.0.1:2"), AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toThrow("the test's bus is http://127.0.0.1:1");
   expect(() => ownBus({ ...session("http://127.0.0.1:1"), AGENT_BUS_ADDR: "http://127.0.0.1:1" })).not.toThrow();
+  expect(() => ownBus({ ...session(""), AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toThrow(`would reach ${socket}`); // an empty one lets it search
   expect(ownBus(noBus(env)).AGENT_BUS_ADDR).toStartWith("/nonexistent/");
 }));
 
@@ -260,6 +293,7 @@ test("a launcher or agent-bus started in a test session's shell without the addr
   const build = join(dir, "build"), typed = join(dir, "typed"), kept = join(dir, "kept"), done = join(dir, "cli");
   mkdirSync(build);
   for (const runtime of ["claude", "codex", "opencode", "agy"]) symlinkSync(join(import.meta.dir, `ab-${runtime}`), join(build, `ab-${runtime}`));
+  for (const go of ["trial-launcher", "ab-claude-go", "ab-agy-go"]) writeFileSync(join(build, go), `#!/bin/sh\necho trial "$@" >> '${done}'\n`, { mode: 0o700 });
   writeFileSync(join(build, "agent-bus"), `#!/bin/sh\necho "$@" >> '${done}'\n`, { mode: 0o700 });
   const copy = guardedBuild(build, join(dir, "copy"));
   const lost = "env -u AGENT_BUS_ADDR -u AGENT_BUS_SESSION_FILE";
@@ -267,10 +301,11 @@ test("a launcher or agent-bus started in a test session's shell without the addr
 [ "$1" = plugin ] && exit 0
 [ "$1" = conversations ] && exit 0
 echo "\${AGENT_BUS_SESSION_FILE:-none}" > '${kept}'
-for x in ab-claude ab-codex ab-opencode ab-agy 'agent-bus status'; do ${lost} ${copy}/$x >> '${typed}' 2>&1; echo "$x $?" >> '${typed}'; done
-for x in ab-claude 'agent-bus status' 'agent-bus cli'; do ${lost} $x >> '${typed}' 2>&1; echo "by name: $x $?" >> '${typed}'; done
+for x in ab-claude ab-codex ab-opencode ab-agy trial-launcher ab-claude-go ab-agy-go 'agent-bus status'; do ${lost} ${copy}/$x >> '${typed}' 2>&1; echo "$x $?" >> '${typed}'; done
+for x in ab-claude trial-launcher ab-claude-go ab-agy-go 'agent-bus status' 'agent-bus cli'; do ${lost} $x >> '${typed}' 2>&1; echo "by name: $x $?" >> '${typed}'; done
 env -u AGENT_BUS_ADDR agent-bus cli >> '${typed}' 2>&1; echo "with the session's file: agent-bus cli $?" >> '${typed}'
 ${copy}/agent-bus kept; ${lost} ${copy}/agent-bus --version
+for x in --help --version; do ${lost} trial-launcher $x >> '${typed}' 2>&1; echo "trial-launcher $x $?" >> '${typed}'; done
 exit 0
 `, { mode: 0o700 });
   let session = "";
@@ -291,9 +326,9 @@ exit 0
     clearTimeout(timer);
     expect(await proc.exited, text).toBe(0);
     const said = readFileSync(typed, "utf8");
-    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "agent-bus status",
-      "by name: ab-claude", "by name: agent-bus status", "by name: agent-bus cli", "with the session's file: agent-bus cli"].map(x => `${x} ${REFUSED}`));
-    expect(said.split("would reach").length).toBe(10);
+    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "trial-launcher", "ab-claude-go", "ab-agy-go", "agent-bus status",
+      "by name: ab-claude", "by name: trial-launcher", "by name: ab-claude-go", "by name: ab-agy-go", "by name: agent-bus status", "by name: agent-bus cli", "with the session's file: agent-bus cli", "trial-launcher --help", "trial-launcher --version"].map(x => `${x} ${REFUSED}`));
+    expect(said.split("would reach").length).toBe(18);
     // With the session's file it is the test's bus; the version needs none.
     expect(readFileSync(kept, "utf8")).not.toBe("none\n");
     expect(readFileSync(done, "utf8")).toBe("kept\n--version\n");

@@ -55,6 +55,10 @@ func main() {
 		}
 		return
 	}
+	// The ab-* scripts start it.
+	if len(args) > 0 && args[0] == "launcher" {
+		os.Exit(runLauncher(args[1:]))
+	}
 	// Global options precede the verb: register --service-addr is the service's
 	// advertised address, not the address of the bus being contacted.
 	if len(args) > 0 && (args[0] == "--addr" || strings.HasPrefix(args[0], "--addr=")) {

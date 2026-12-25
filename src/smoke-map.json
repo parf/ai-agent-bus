@@ -938,6 +938,7 @@
           "go",
           "test",
           "-count=1",
+          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestClaudesEnvironmentHasNoSecret|TestAFork|TestASessionsEnd)$",
           "./internal/launcher"
         ],
         "beside": true
@@ -1038,8 +1039,17 @@
           "./internal/busclient",
           "./internal/lightclient/link",
           "./internal/lightclient/mcp",
-          "./internal/lightclient/connector",
           "./internal/lightclient/tools/stores"
+        ]
+      },
+      {
+        "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "-run",
+          "^(TestDeliveryIsKeptAndConfirmedOnlyAfterTheWholeWrite|TestAMessageIsBroughtUntilTheLauncherTakesIt|TestAMessageThatTheLauncherRefuses|TestAMessageInHandWhenTheBackendGoes|TestReconnectRestoresStateAndOnlyReplaysHandshake|TestPlannedStopDrainsAnswersAndConfirmsBeforeBye|TestTakeoverDetaches|TestATakerLetsGoOnlyOnceItHasTheName|TestParentAndForkTakeovers|TestRefusalNeverPrintsCredentials|TestSessionFileHasNoAmbientFallback|TestFaceMarkAndRuntimeEOF|TestCancellationDuringAnAnswer|TestOnlyAnswersAbove64KiBAreStreamed|TestASessionWithAServersTools)$",
+          "./internal/lightclient/connector"
         ]
       },
       {
@@ -1051,7 +1061,8 @@
           "-run",
           "^(TestTwoSessionsShareOneBackendAndNothingElse|TestABackendHearsNoOtherAccount)$",
           "./internal/lightclient/app"
-        ]
+        ],
+        "beside": true
       },
       {
         "argv": [

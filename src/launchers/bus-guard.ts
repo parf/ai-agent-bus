@@ -7,7 +7,7 @@
 // that a launcher finds on PATH get the guard before them as well (guardedPath). The guard runs in the program's own
 // environment, before it and without connecting to anything: `bun --preload bus-guard.ts launcher.ts …`, or
 // `bun bus-guard.ts` ahead of a built program.
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
 import { DARWIN_SYSTEM_RUNTIME_DIR, SYSTEM_RUNTIME_DIR, socketDirs, userStateSocketDir } from "../mcp/bus.ts";
@@ -16,13 +16,25 @@ import { localAddress } from "./local.ts";
 type Env = Record<string, string | undefined>;
 export const REFUSED = 97;
 const HERE = import.meta.path;
+/** The Go launcher until `agent-bus launcher` is there (internal/launcher/trial-launcher, ab-claude-go and ab-agy-go). */
+const TRIAL = "trial-launcher", GO = [TRIAL, "ab-claude-go", "ab-agy-go"];
 
-/** `path` with every link and `..` resolved, also when its last parts are not there yet. */
-const real = (path: string, links = 40): string => {
-  try { return realpathSync(path); } catch { if (path === dirname(path)) return path; }
-  const at = join(real(dirname(path), links), basename(path));
-  try { return links ? real(resolve(dirname(at), readlinkSync(at)), links - 1) : at; } catch { return at; } // no link
-};
+/** Where the system goes for `path`: every link is followed before a `..` after it, and parts may be missing. */
+function real(path: string): string {
+  let at = "/", links = 40; // as many as Linux follows; then this is where the ring is
+  for (const parts = path.split(sep); parts.length;) {
+    const part = parts.shift()!;
+    if (part === "..") { at = dirname(at); continue; }
+    const next = join(at, part);
+    let to: string | undefined;
+    try { if (links) to = readlinkSync(next); } catch { /* no link, or nothing there */ }
+    if (to === undefined) { at = next; continue; }
+    links--;
+    if (to.startsWith(sep)) at = "/";
+    parts.unshift(...to.split(sep));
+  }
+  return at;
+}
 const below = (path: string, dir: string) => path === dir || path.startsWith(dir.endsWith(sep) ? dir : dir + sep);
 
 const CHECKOUT_TMP = resolve(dirname(HERE), "../../tmp");
@@ -51,9 +63,14 @@ const isSocket = (path: string) => { try { return statSync(path).isSocket(); } c
  *  and takes the first socket it finds. `agent-bus` takes the address from the session's file, asks the system and not
  *  `id` for the account, and passes over a socket where nobody listens, so each one that is there counts. Its --addr
  *  before the command is the address, and `agent-bus cli` drops the session and goes on as the person. The connector
- *  goes by the session's file alone. */
+ *  goes by the session's file alone. The Go launcher's programs and `agent-bus launcher` search as `agent-bus` does,
+ *  but have no session and no --addr. An ab-* script starts either launcher. */
 export function reaches(env: Env, program = "launcher", args: string[] = []): string[] {
-  if (program !== "agent-bus") return [localAddress(env as NodeJS.ProcessEnv)].filter(a => a !== undefined);
+  if (GO.includes(program) || (program === "agent-bus" && args[0] === "launcher")) return env.AGENT_BUS_ADDR ? [env.AGENT_BUS_ADDR] : found(env);
+  if (program !== "agent-bus") {
+    if (program.startsWith("ab-") && !env.AGENT_BUS_ADDR && (env.AB_LAUNCHER || scriptDefault(program)) !== "old") return found(env);
+    return [localAddress(env as NodeJS.ProcessEnv)].filter(a => a !== undefined);
+  }
   const named = args[0] === "--addr" ? args[1] : args[0]?.match(/^--addr=(.*)$/)?.[1];
   const verb = args[args[0] === "--addr" ? 2 : named ? 1 : 0], connector = verb === "connector";
   if (named && !connector) return [named];
@@ -64,8 +81,15 @@ export function reaches(env: Env, program = "launcher", args: string[] = []): st
     } catch { /* agent-bus refuses such a file itself */ }
   }
   if (env.AGENT_BUS_ADDR && !connector) return [env.AGENT_BUS_ADDR];
-  return [...socketDirs(env as NodeJS.ProcessEnv), ...macTempDir()].flatMap(dir => [join(dir, "bus.sock"), join(dir, `user-${userInfo().username}.sock`)]).filter(isSocket);
+  return found(env);
 }
+
+/** The launcher that a script starts without AB_LAUNCHER, from the script itself. */
+const scriptDefault = (script: string) => readFileSync(join(dirname(HERE), script), "utf8").match(/^AB_LAUNCHER_DEFAULT=(\w+)/m)?.[1];
+
+/** Every socket that Go's search could take. */
+const found = (env: Env): string[] => [...socketDirs(env as NodeJS.ProcessEnv), ...macTempDir()]
+  .flatMap(dir => [join(dir, "bus.sock"), join(dir, `user-${userInfo().username}.sock`)]).filter(isSocket);
 
 /** Why a program started with `env` must not run, or undefined. */
 export function refusal(env: Env, program = "launcher", machine = machineDirs(), args: string[] = []): string | undefined {
@@ -90,7 +114,10 @@ function unfit(address: string, env: Env, program: string, machine: string[]): s
  *  machine's own, or none and the search would find one. The address in a session's file replaces it. */
 export function ownBus<T extends Env>(env: T, program = "a face"): T {
   let address = env.AGENT_BUS_ADDR;
-  try { address = JSON.parse(readFileSync(env.AGENT_BUS_SESSION_FILE!, "utf8")).AGENT_BUS_ADDR || address; } catch { /* none, or the program refuses it itself */ }
+  try {
+    const own = JSON.parse(readFileSync(env.AGENT_BUS_SESSION_FILE!, "utf8")).AGENT_BUS_ADDR;
+    if (typeof own === "string") address = own; // an empty one too: the program searches then
+  } catch { /* none, or the program refuses it itself */ }
   const wrong = refusal({ ...env, AGENT_BUS_ADDR: address, AB_TEST_BUS: env.AGENT_BUS_ADDR || address }, program);
   if (wrong) throw new Error(`test guard: ${wrong}`);
   return env;
@@ -110,11 +137,13 @@ const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 export const guarded = (program: string, ...args: string[]): string[] =>
   ["/bin/sh", "-c", `PATH=$(${quoted(process.execPath)} ${quoted(HERE)} "$0" "$@") || exit ${REFUSED}; exec "$0" "$@"`, program, ...args];
 
-const COMMANDS = /^(agent-bus|ab-(claude|codex|opencode|agy))$/;
+const COMMANDS = /^(agent-bus|trial-launcher|ab-((claude|agy)(-go)?|codex|opencode))$/;
 
-// Asking for the version or the help reaches no bus.
-const shim = (name: string, program: string) =>
-  `#!/bin/sh\ncase "\${1:-}" in --version|--help) ;; *) ${quoted(process.execPath)} ${quoted(HERE)} ${name} "$@" >/dev/null || exit ${REFUSED};; esac\nexec ${quoted(program)} "$@"\n`;
+// Asking for the version or the help reaches no bus, except from the trial program, which knows neither.
+const shim = (name: string, program: string) => {
+  const check = `${quoted(process.execPath)} ${quoted(HERE)} ${name} "$@" >/dev/null || exit ${REFUSED}`;
+  return `#!/bin/sh\n${name === TRIAL ? check : `case "\${1:-}" in --version|--help) ;; *) ${check};; esac`}\nexec ${quoted(program)} "$@"\n`;
+};
 
 const GUARDED = "guarded-commands";
 
@@ -129,7 +158,7 @@ function guardedPlace(env: Env): string {
  *  name does not leave the guard out. `place` has one folder for each set of programs. */
 export function guardedPath(path = "", place = guardedPlace(process.env)): string {
   const rest = path.split(delimiter).filter(dir => basename(dirname(dir)) !== GUARDED).join(delimiter);
-  const found = ["agent-bus", "ab-claude", "ab-codex", "ab-opencode", "ab-agy"].flatMap(name => {
+  const found = ["agent-bus", ...GO, "ab-claude", "ab-codex", "ab-opencode", "ab-agy"].flatMap(name => {
     const program = Bun.which(name, { PATH: rest });
     return program ? [[name, shim(name, program)] as const] : [];
   });

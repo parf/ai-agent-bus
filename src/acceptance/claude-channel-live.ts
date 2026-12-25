@@ -27,7 +27,7 @@ writeFileSync(join(config, ".claude.json"), JSON.stringify({
   projects: { [cwd]: { hasTrustDialogAccepted: true } },
 }), { mode: 0o600 });
 const env = {
-  PATH: process.env.PATH!, HOME: home, TERM: "xterm-256color", LANG: "C.UTF-8", CLAUDE_CONFIG_DIR: config,
+  PATH: process.env.PATH!, HOME: home, TERM: "xterm-256color", LANG: "C.UTF-8", AB_LAUNCHER: "old", CLAUDE_CONFIG_DIR: config,
   XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: join(home, "cache"),
 };
 const fd = openSync(join(out, "daemon.log"), "w");

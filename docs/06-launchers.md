@@ -247,7 +247,7 @@ A running session can start itself over with `ab_reset`: a new conversation with
 - Codex is refused until the session's thread exists: send its first message first.
 - A reset is refused while the bus does not answer, after three seconds at most, and the conversation goes on. Ask again once the bus is back.
 - An answer that is never written sends no commit. The request expires after ten seconds, and nothing restarts.
-- Only the session itself may reset: the request carries the session's bus name and a random proof that its launcher made at the start. The proof is worth nothing on the bus. A fork holds another name and proof, so it is refused. A session whose launcher and bus client come from different releases may be refused too, with what to do: end it and start it again. A light session needs all light sessions of this user ended first, and then a minute's wait: they share [one process](#light-client), which leaves only then, or later if it still holds a message. Ask AI and `ab-agy` sessions are refused.
+- Only the session itself may reset: the request carries the session's bus name and a random proof that its launcher made at the start. The proof is worth nothing on the bus. A fork holds another name and proof, so it is refused. A session whose launcher and bus client come from different releases may be refused too, with what to do: end it and start it again. Ask AI and `ab-agy` sessions are refused.
 - The startup prompt is not replayed, now or by any later restart of that launcher: positional prompts and OpenCode's `--prompt` (also `-p` or `-cp` since 2.6.3) are dropped, and every other argument stays. When an argument may be either an option's value or the prompt, the reset is refused before anything stops. This covers an unknown option followed by a value, and a second argument after Codex's `-i`. Start with `--option=value`.
 - Renames and forks wait until the reset is done.
 - A message delivered before the commit stays in the old conversation. Codex and OpenCode stop delivery at the commit; any later message stays queued for the name. Claude's new face takes the name over once the old face has let go. That takes up to ten seconds, after which the launcher warns and starts anyway. Codex delivery resumes once the new TUI opens its thread, and the retired thread is never bound again.
@@ -397,6 +397,16 @@ An explicit override that cannot run is an error, not a fallback.
 - A plain Claude session without launcher identity has no bus face to serve.
 - Per-runtime executable overrides and state paths are described by each launcher's help output.
 
+`AB_LAUNCHER` chooses the launcher for one start, for example `AB_LAUNCHER=new ab-claude`:
+
+| Value | What starts |
+|---|---|
+| `old`, or not set | The usual launcher |
+| `new` | The launcher inside `agent-bus`, from the same installation. `ab-claude` and `ab-agy` have one, on Linux; any other start is refused. Ask AI always uses the old one |
+
+- Both use the same names and sessions. To go back, start the session again with `AB_LAUNCHER=old`.
+- Programs started inside the session inherit the variable.
+
 - The launcher owns its local App Server; attaching to another server and worktree creation are unsupported.
 - After an uncatchable launcher kill, stale lock directories may need removal from its state directory after checking the recorded PID is dead.
 - Resuming the same saved session binding from copied state on different hosts is not coordinated by the local session locks; default state stays on its launching host.
@@ -494,7 +504,7 @@ Claude Code does not tell the plugin whether the session listens to its channel.
 ## Light client
 
 By default each Claude session runs a full bus client of its own. With `AGENT_BUS_LIGHT=1`
-the session runs a small connector instead, and one background process of your account serves all such sessions.
+the session runs a small connector instead, and one background process of your account serves all such sessions of the same release.
 
 ```sh
 AGENT_BUS_LIGHT=1 ab-claude
@@ -508,7 +518,7 @@ AGENT_BUS_LIGHT=1 ab-claude
 
 | Limit | What happens |
 |---|---|
-| Background process | It leaves a minute after the last session. If it holds a message whose delivery was never confirmed, it stays for up to an hour |
+| Background process | After an update, start a session again with its launcher to be sure it gets the new version. Each leaves a minute after its last session. If it holds a message whose delivery was never confirmed, it stays for up to an hour |
 | Planned stop | It gives work in hand at most 30 seconds, then cuts it off |
 | Rename | A message being delivered at that moment can be lost. A call still running 5 seconds later is cut, and its outcome is reported as unknown |
 | Redirecting Service | A redirect to another scheme, host or port is refused, `http` to `https` included. Put the final address in the Service's record |

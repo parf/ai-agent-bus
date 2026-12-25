@@ -1,6 +1,19 @@
 #!/bin/sh
 set -eu
 dir=$(dirname "$(readlink -f "$0")")
+AB_LAUNCHER_DEFAULT=old # which launcher runs without AB_LAUNCHER: old is the TypeScript one, new the one in agent-bus
+if [ "$(uname)" = Darwin ]; then
+  AB_LAUNCHER_DEFAULT=old
+  [ "${AB_LAUNCHER:-}" != new ] || { echo 'ab-codex: AB_LAUNCHER=new does not work on macOS yet' >&2; exit 1; }
+fi
+case ${AB_LAUNCHER:-$AB_LAUNCHER_DEFAULT} in
+  old) ;;
+  new)
+    # The agent-bus of this same release or checkout, never one from PATH.
+    [ -f "${dir%/*}/agent-bus" ] && [ -x "${dir%/*}/agent-bus" ] || { echo "ab-codex: ${dir%/*}/agent-bus is missing or not executable; AB_LAUNCHER=old ab-codex starts without it" >&2; exit 1; }
+    exec "${dir%/*}/agent-bus" launcher codex "$@" ;;
+  *) echo "ab-codex: AB_LAUNCHER is old or new, not '$AB_LAUNCHER'" >&2; exit 1 ;;
+esac
 # A release tree carries the compiled binary beside launchers/; a checkout (its
 # go.mod beside them) runs the source with bun, even with a stray binary there.
 [ -x "$dir/../agent-bus-ts" ] && [ ! -e "$dir/../go.mod" ] && exec "$dir/../agent-bus-ts" launcher codex "$@"

@@ -17,6 +17,7 @@ const wrong = refusal(process.env);
 if (wrong) throw new Error(`test guard: ${wrong}`);
 const build = guardedBuild(process.env.LAUNCHER_BUILD || import.meta.dir, join(dir, "guarded"));
 process.env.PATH = `${build}:${guardedPath(process.env.PATH, join(dir, "guarded-commands"))}`; // by name too
+process.env.AB_LAUNCHER = "old"; // what is tested here, whatever an ab-* script runs by default
 const owner = new Bus();
 const first = await owner.status();
 const me = first.you;
