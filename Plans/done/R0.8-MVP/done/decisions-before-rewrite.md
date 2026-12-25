@@ -34,7 +34,7 @@ Dated where it matters; the runner split and what it touched is 2026-09-11.
 | The unit is what makes the arrangement true: the account, its home, one capability, restart | [setup § the two accounts](../../../../docs/administration.md#the-two-accounts) |
 | Writing is subject to the ACL, like reading | [identity § acl](../../../../docs/02-access.md#acl) |
 | Registration is a stated record; a provider is an alternative to typing it and is not needed after enrolment | [identity § registration](../../../../docs/01-identity-and-authority.md#registration) |
-| MVP is manual registration + GitHub; LDAP/AD deferred | [identity § registration](../../../../docs/01-identity-and-authority.md#registration) · [future](../../../R2.0-Future/ldap-ad.md#ldap--active-directory--future) |
+| MVP is manual registration + GitHub; LDAP/AD deferred | [identity § registration](../../../../docs/01-identity-and-authority.md#registration) · [future](../../../R1.2/sign-in/ldap.md#people-and-groups-from-ldap) |
 | Self-service enrolment: open (auto, minimal role) or closed (approval queue) | [identity § registration](../../../../docs/01-identity-and-authority.md#registration) |
 | A record carries `GithubUser` — the login, on any record and not only a `@github` one; proving one cryptographically is after R1.1 | [identity § registration](../../../../docs/01-identity-and-authority.md#registration) |
 | Only a maintainer writes a user's fields, never the person, and no maintainer touches another maintainer's record or the owner's | [identity § who may write a record](../../../../docs/01-identity-and-authority.md#users-and-profiles) |
@@ -349,5 +349,5 @@ Dated where it matters; the runner split and what it touched is 2026-09-11.
 | The MVP encrypts bodies end to end | struck: the daemon issues the key they would derive from — R1, on pairwise or derived keys — [access § encrypted sessions](../../../../docs/02-access.md#trust-boundary) |
 | `register` both issues a credential and states a registry record | `token` issues the credential; `register` only states a record — [access § getting a token](../../../../docs/02-access.md#getting-a-token) |
 | One token reaches every name, and the face overwriting `from` is the only guard | a token backs exactly one principal, and it is the only thing the daemon reads a caller out of — [access § what a call carries](../../../../docs/02-access.md#what-a-call-carries) |
-| LDAP/AD in scope | deferred — [future](../../../R2.0-Future/ldap-ad.md#ldap--active-directory--future) |
+| LDAP/AD in scope | deferred — [future](../../../R1.2/sign-in/ldap.md#people-and-groups-from-ldap) |
 | NATS · Redis Streams · AUTH-signed JWT keys | dropped; the V1 notes that described them were removed from the tree on 2026-09-18 and are in Git history at `45e0ccb` |

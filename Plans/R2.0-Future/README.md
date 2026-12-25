@@ -12,7 +12,6 @@ Generic undecided or unassigned plans, formerly Future. R2.0 names where they wa
 | Encryption waves | [Encryption waves](encryption-wave.md#acceptance) |
 | Module boundaries | [Auth module boundaries](modules.md#modules) |
 | Billing | [Billing](billing.md#billing-role--future) |
-| LDAP and AD | [LDAP and AD](ldap-ad.md#ldap--active-directory--future) |
 | Public directory | [Public directory](public-directory.md#a-public-directory-of-people-and-their-keys) |
 | Storage alternatives | [Storage alternatives](storage.md#storage) |
 | Local queue library | [Local queue library](local-queues.md#in-process-queue) |

@@ -21,7 +21,7 @@ Build [Declared record state](records.md#down-and-retired) first, then [Nobody i
 | ◐ [osd, sound, tts, say and transcribe](services.md#the-desk-screen-sound-and-speech) | Ordinary catalogue agents; a plan naming the tools each host probes for | TTS, Say and Transcribe built (owner, 2026-11-24); osd, sound and local STT engines not planned (owner, 2026-11-10). A call to each on a test host does its one thing (an alert shown, a file played, speech written to a file, a file transcribed) through a fake tool that records it; a host without any supported tool answers with a refusal naming what is missing, never a no-reply; a caller outside the ACL is refused before delivery |
 | ☐ [Voice agent](voice-agent.md#voice-agent) | TTS and Transcribe; [Q419](QUESTIONS.md#open-questions) | A spoken question through the chosen way in gets a spoken answer; a function call reaches its bus agent as the voice agent and a refused one is spoken as a refusal; a fake Deepgram session drives the test, and removing the voice agent's grant on a tool makes that call refuse |
 | ☐ [Google Voice agent](voice-agent.md#google-voice) | Voice agent; a carrier number with live audio; [Q419](QUESTIONS.md#open-questions) | Calling the agent's number from the owner's Google Voice test line (numbers only in the node-local `local/voice-agent-testing.md`, never tracked) reaches the voice agent, which greets, answers one spoken question with a bus call and hangs up after the caller says goodbye; the call's transcript and cost are reported; a caller the instance does not admit hears a refusal; each live call is an owner-approved send |
-| ☐ [Outside sign-in](oauth-login.md#sign-in-with-an-outside-provider) | A web face reachable at the provider's callback address | Against a loopback fake provider added by an administrator under an ID: a mapped account signs in and receives its own working token, and so does a new account the provider's rule admits; an account with neither, a forged or replayed callback and a removed provider are each refused with no token; skip the callback check and the forged-callback case fails |
+| ☐ [Outside sign-in](sign-in/outside.md#sign-in-with-an-outside-provider) | A web face reachable at the provider's callback address | Against a loopback fake provider added by an administrator under an ID: a mapped account signs in and receives its own working token, and so does a new account the provider's rule admits; an account with neither, a forged or replayed callback and a removed provider are each refused with no token; skip the callback check and the forged-callback case fails |
 | ☐ [Asana and Linear](trackers.md#work-trackers) | [Q420, Q421](QUESTIONS.md#open-questions) | Against a loopback fake of each service: find, read, create, update and comment return the service's answer; a caller without the write role is refused before any request; the token never appears in an answer or a log; a forwarded change reaches a subscribed queue. Drop the role check and the refusal test fails |
 | ☐ Agent credentials | R1 token scoping | A narrowed credential calls its target and is refused elsewhere; disable target enforcement and the negative check fails |
 | ☐ Record expiry | Lifetime and peer clock decisions | An inactive ephemeral record expires while a served record and a kept control survive; removing expiry or the served-record guard fails the appropriate check |
@@ -94,11 +94,11 @@ Proposed 2026-12-22; [plan](light-client.md#stages). It splits GO.1, on Linux an
 
 ## Sign-in layer
 
-[Plan](sign-in-layer.md#order-of-work). The other parts get their tasks once SI.1 is agreed.
+[Plan](sign-in/README.md#order-of-work). SI.1 waits for the owner to accept that page; the other parts get their tasks once SI.1 is agreed.
 
 | ID | Deliverable | Acceptance |
 |---|---|---|
-| ☐ SI.1 | A description of signing in through the bus by OIDC: what a program is given, what it checks, and how an administrator adds a program. No code | The owner accepts it, and the mdhouse, memex and TaskTrail teams each confirm they can move to the bus's users and groups with it |
+| ☐ SI.1 | A description of [signing in through the bus](sign-in/through-the-bus.md#sign-in-through-the-bus) by OIDC: what a program is given, what it checks, and how an administrator adds a program. No code | The owner accepts it, and the mdhouse, memex and TaskTrail teams each confirm they can move to the bus's users and groups with it |
 
 ## Federation
 

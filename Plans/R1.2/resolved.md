@@ -714,4 +714,4 @@
   >
   > 💬 👤parf (in a cloud session, 2026-12-25) Да, да
   >
-  > 💬👾 → [Who gets in](oauth-login.md#who-gets-in).
+  > 💬👾 → [Who gets in](sign-in/outside.md#who-gets-in).
