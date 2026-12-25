@@ -62,8 +62,15 @@ func Start(ctx context.Context, o Options) (*Server, error) {
 	go func() {
 		s.cmd.Wait() // its error is in the state
 		// What it started may outlive it. The group's number is free for
-		// others from here on, so nothing signals it later.
+		// others once it is empty, so nothing signals it later.
 		syscall.Kill(-s.cmd.Process.Pid, syscall.SIGKILL)
+		// They end a moment later. One that nobody reaps stays in the group.
+		for range 100 {
+			if syscall.Kill(-s.cmd.Process.Pid, 0) != nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 		close(s.done)
 	}()
 	ctx, cancel := context.WithTimeoutCause(ctx, startWait, fmt.Errorf("the %s did not say in time where it listens", o.Name))
