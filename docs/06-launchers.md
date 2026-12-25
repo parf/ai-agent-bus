@@ -432,7 +432,7 @@ Without the variable:
 
 - `ab-codex` starts `old`.
 
-- `ab-opencode` starts `old`.
+- `ab-opencode` starts `new` on Linux and `old` on a Mac.
 
 - `ab-agy` starts `old`.
 

@@ -14,7 +14,7 @@ var scriptDefault = map[string]string{
 
 	"codex": "old",
 
-	"opencode": "old",
+	"opencode": "new",
 
 	"agy": "old",
 }
