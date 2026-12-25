@@ -364,10 +364,12 @@ What succeeds there, but differs from a shell of your own:
 
 `consume` is refused while the session's bus tools read its inbox. `run` with a new name is refused, after it has registered the name: the record is yours, and stays until you remove it.
 
-In a Codex or OpenCode session's shell, `AGENT_BUS_ADDR` is set for other programs too:
+In every session's shell `AGENT_BUS_ADDR` is set for other programs too:
 
 - `agent-bus-admin` refuses to administer the installed node when the address is not the node's shared socket, as with your account's own socket. Use `env -u AGENT_BUS_ADDR agent-bus-admin …`.
-- A program with a client library takes the address, but does not read the session file. On your account's own socket it acts as you. On any other address it needs a token.
+- A program with a client library takes the address, but does not read the session file.
+  - With `ab-codex` and `ab-opencode` it acts as you on your account's own socket. On any other address it needs a token.
+  - With `ab-claude` and `ab-agy` it takes the token and the name that the session was started with. A rename or a take-over does not change them.
 
 With Codex and OpenCode, two settings of yours matter:
 

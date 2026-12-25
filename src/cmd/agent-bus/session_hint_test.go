@@ -196,6 +196,7 @@ func TestAnEarlierRefusalSaysNothingOfALaterFailure(t *testing.T) {
 	saved := transport
 	transport = sync.OnceValues(connect)
 	sessionName = "#codex/s@h"
+	answered.Store(nil) // of an earlier test
 	defer func() { transport, sessionName = saved, ""; answered.Store(nil) }()
 	local := errors.New("no such file")
 	if hint := sessionHint("ls", local); hint != "" {
