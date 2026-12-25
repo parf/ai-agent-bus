@@ -1,12 +1,7 @@
-// Command ab-opencode-go is ab-opencode in Go, to be tried beside today's: the
-// same names, locks and session files, so one can go back to ab-opencode at any
-// time. No build includes it; the tests' guard knows it by this name
-// (src/launchers/bus-guard.ts). In src/:
-//
-//	go build -o <a folder outside PATH>/ab-opencode-go ./internal/launcher/ab-opencode-go
-//
-// What it cannot do yet it refuses, and names ab-opencode.
-package main
+// Package abopencode is ab-opencode in Go: the same names, locks and session files as
+// the TypeScript launcher's, so one can go back to that one at any time. `agent-bus
+// launcher opencode` runs it, and so does ab-opencode-go, without the rest of agent-bus.
+package abopencode
 
 import (
 	"errors"
@@ -20,36 +15,37 @@ import (
 	"github.com/parf/ai-agent-bus/internal/version"
 )
 
-func main() {
-	args := os.Args[1:]
-	if i := slices.Index(args, "--"); i >= 0 {
-		args = args[:i]
+// Main runs one ab-opencode start with args to its end and returns its exit status.
+func Main(args []string) int {
+	own := args
+	if i := slices.Index(own, "--"); i >= 0 {
+		own = own[:i]
 	}
 	switch {
-	case slices.Contains(args, "-h") || slices.Contains(args, "--help"):
+	case slices.Contains(own, "-h") || slices.Contains(own, "--help"):
 		fmt.Print(launcher.Help("opencode", ""))
-		return
-	case slices.Contains(args, "-V") || slices.Contains(args, "--version"):
+		return 0
+	case slices.Contains(own, "-V") || slices.Contains(own, "--version"):
 		fmt.Print(version.Text())
-		return
+		return 0
 	}
-	if why := notYet(args); why != "" {
+	if why := notYet(own); why != "" {
 		fmt.Fprintln(os.Stderr, "agent-bus: "+why)
-		os.Exit(1)
+		return 1
 	}
 	f := launcher.NewForeground()
-	code, err := run(f, os.Args[1:])
+	code, err := run(f, args)
 	if err != nil {
 		f.Warn(err.Error())
 	}
 	f.Close()
-	os.Exit(code)
+	return code
 }
 
 // notYet says what this start asks for that it cannot do, or "".
 func notYet(args []string) string {
 	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
-		return "ab-opencode-go cannot start Ask AI yet; use ab-opencode"
+		return "this launcher cannot start Ask AI; use AB_LAUNCHER=old ab-opencode"
 	}
 	if i := slices.IndexFunc(args, func(arg string) bool { return slices.Contains([]string{"-2", "-3", "-4", "-5"}, arg) }); i >= 0 {
 		return args[i] + " selects another account, which OpenCode does not have"
