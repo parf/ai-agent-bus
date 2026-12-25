@@ -25,6 +25,8 @@ func (s *Session) PauseInbox(ctx context.Context) error {
 	r.enough()
 	select {
 	case <-r.unread:
+	case <-r.ended: // before it began to read
+		return ended
 	case <-ctx.Done():
 		return fmt.Errorf("the inbox of %s is still in use: %w", s.id.name, ctx.Err())
 	}

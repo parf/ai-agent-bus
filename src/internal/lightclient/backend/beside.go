@@ -51,10 +51,10 @@ func (b *Backend) join(s *Session) error {
 func (b *Backend) reads(s *Session) {
 	b.sessions[s.id] = s
 	b.passOn(s)
+	close(s.turn) // before a planned stop says enough: s may have a message in hand now
 	if b.draining {
 		s.enough()
 	}
-	close(s.turn)
 }
 
 // leaves takes s, which has ended, out of its session. If it read the inbox, the first

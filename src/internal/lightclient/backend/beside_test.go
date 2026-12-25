@@ -401,6 +401,51 @@ func TestAPlannedStopEndsAllConnectors(t *testing.T) {
 	}
 }
 
+// A planned stop waits for a message in hand, also when its connector ends meanwhile and
+// the next one has to show it.
+func TestAPlannedStopWaitsForTheNextOne(t *testing.T) {
+	bus := newBus(t, "#a@h")
+	b := serve(t, nil)
+	all := ofCodex(t, bus, "#a@h", 2)
+	all[0].cut = holding
+	bus.send("#a@h", "m1")
+	all[0].in(b).shows("m1")
+	all[1].in(b).ask("name", "")
+	b.stop()
+	time.Sleep(50 * time.Millisecond) // it is under way
+	all[0].c.Close()
+	<-b.left
+	if all[1].seen() != "m1" || strings.Contains(b.log.String(), "lost") {
+		t.Errorf("the next one was shown %q; the log: %s", all[1].seen(), b.log)
+	}
+}
+
+// A pause does not wait for a reader that ended before it could begin.
+func TestAPauseWhoseReaderNeverBegan(t *testing.T) {
+	bus := newBus(t, "#a@h")
+	b := serve(t, nil)
+	all := ofCodex(t, bus, "#a@h", 2)
+	c, err := b.place.Dial()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all[0].a.Level = link.Level
+	first := link.New(c, link.Connector)
+	_ = first.Attach(all[0].a)
+	if p, err := first.Next(); err != nil || p.Type != link.TypeAttached { // it gives no state back
+		t.Fatal(p.Type, err)
+	}
+	asks := all[1].in(b)
+	asks.ask("name", "")
+	began := time.Now()
+	time.AfterFunc(100*time.Millisecond, func() { c.Close() })
+	if got := asks.ask("pause", "8s"); !strings.Contains(got, "ended meanwhile") || time.Since(began) > 4*time.Second {
+		t.Errorf("the pause says %s after %v", got, time.Since(began))
+	}
+	asks.ask("reattach", "")
+	asks.wait("its end", asks.closed)
+}
+
 type confirms struct {
 	Client
 	n *atomic.Int32

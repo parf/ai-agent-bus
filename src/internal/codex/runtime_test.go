@@ -445,6 +445,9 @@ func TestAReset(t *testing.T) {
 	if want := []string{p.id, next.id}; !slices.Equal(h.all(), want) {
 		t.Errorf("bound to %q, want %q", h.all(), want)
 	}
+	if r.Tools() != launcher.ToolsServe {
+		t.Error("the server's bus tools are asked to end")
+	}
 }
 
 func TestAnOldConversation(t *testing.T) {
