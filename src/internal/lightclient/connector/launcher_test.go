@@ -144,6 +144,21 @@ func TestAMessageInHandWhenTheBackendGoes(t *testing.T) {
 	b.next(link.TypeConfirm)
 }
 
+// The other order: the launcher has the message, and the backend goes in the middle of
+// hearing so. The next one learns it from the state, or it would bring the message again.
+func TestAMessageTakenAsTheBackendGoes(t *testing.T) {
+	f, got, _ := handsOn(t, func(int) int { return http.StatusNoContent })
+	c := f.live()
+	check(t, c.Deliver(1, []link.Change{change}, []byte(mail)))
+	gets(t, got, mail)
+	_, err := io.ReadFull(c.socket, make([]byte, 1)) // of the confirm, never the whole
+	check(t, err)
+	check(t, c.socket.Close())
+	b, _ := f.accept()
+	b.restore(change)
+	f.handshake(b, true)
+}
+
 // The launcher's credential goes to this machine alone.
 func TestAMessageStaysOnThisMachine(t *testing.T) {
 	for _, addr := range []string{"", "http://192.0.2.1:1", "https://127.0.0.1:1", "http://localhost:1", "::"} {
