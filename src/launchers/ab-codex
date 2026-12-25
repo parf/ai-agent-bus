@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 dir=$(dirname "$(readlink -f "$0")")
-AB_LAUNCHER_DEFAULT=old # which launcher runs without AB_LAUNCHER: old is the TypeScript one, new the one in agent-bus
+AB_LAUNCHER_DEFAULT=new # which launcher runs without AB_LAUNCHER: old is the TypeScript one, new the one in agent-bus
 if [ "$(uname)" = Darwin ]; then
   AB_LAUNCHER_DEFAULT=old
   [ "${AB_LAUNCHER:-}" != new ] || { echo 'ab-codex: AB_LAUNCHER=new does not work on macOS yet' >&2; exit 1; }

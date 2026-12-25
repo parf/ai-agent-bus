@@ -12,7 +12,7 @@ import (
 var scriptDefault = map[string]string{
 	"claude": "new",
 
-	"codex": "old",
+	"codex": "new",
 
 	"opencode": "new",
 

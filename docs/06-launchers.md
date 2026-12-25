@@ -453,7 +453,7 @@ Without the variable:
 
 - `ab-claude` starts `new` on Linux and `old` on a Mac.
 
-- `ab-codex` starts `old`.
+- `ab-codex` starts `new` on Linux and `old` on a Mac.
 
 - `ab-opencode` starts `new` on Linux and `old` on a Mac.
 
