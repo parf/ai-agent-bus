@@ -3,6 +3,13 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.32 — 2026-12-25
+
+- `AB_LAUNCHER=new ab-claude` and `AB_LAUNCHER=new ab-agy` start the new launcher, which is part of `agent-bus`; without it nothing changes.
+- The light client has one background process per release.
+- `ab-codex` leaves the questions that Codex asks to the person at the terminal.
+- `ab_reset` is refused while the bus does not answer, and the conversation goes on.
+
 ## 1.1.31 — 2026-12-25
 
 - Rotating a token signs that name out of the web page.
