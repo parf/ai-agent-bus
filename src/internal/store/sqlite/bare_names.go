@@ -90,19 +90,10 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		return rep, err
 	}
 	defer tx.Rollback()
-	var daemonBody string
-	if err := tx.QueryRow(`SELECT body FROM records WHERE name = ?`, p.Daemon).Scan(&daemonBody); err != nil {
-		return rep, fmt.Errorf("the daemon's record %s: %w", p.Daemon, err)
-	}
-	var d protocol.Record
-	if err := json.Unmarshal([]byte(daemonBody), &d); err != nil {
+	if rep.Realm, err = daemonRealm(tx, p.Daemon); err != nil {
 		return rep, err
 	}
-	var cfg struct {
-		Realm string `json:"realm"`
-	}
-	_ = json.Unmarshal(d.Config, &cfg)
-	if rep.Realm = cfg.Realm; rep.Realm == "" {
+	if rep.Realm == "" {
 		return rep, fmt.Errorf("this node has no realm: its names are already bare")
 	}
 	users := map[string]bool{}
@@ -114,11 +105,10 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 	}); err != nil {
 		return rep, err
 	}
-	type stored struct{ name, body string }
-	var records []stored
+	var records []storedRecord
 	held := map[string]bool{}
 	if err := eachRow(tx, `SELECT name, body FROM records ORDER BY name`, func(r rowScanner) error {
-		var x stored
+		var x storedRecord
 		err := r.Scan(&x.name, &x.body)
 		records = append(records, x)
 		held[x.name] = true
@@ -172,7 +162,56 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		}
 	}
 	sort.Strings(rep.Unused)
-	// Every table keyed by a name must have room for the bare one: a leftover
+	err = applyMoves(tx, &rep, records, held, func(name string) bool {
+		_, own := bareOf(name)
+		return selected(name) && own
+	}, p.DryRun)
+	if errors.Is(err, errTaken) {
+		return rep, fmt.Errorf("%d bare names are already taken; nothing was changed", len(rep.Collisions))
+	}
+	if err != nil {
+		return rep, err
+	}
+	if p.DryRun {
+		return rep, nil
+	}
+	return rep, tx.Commit()
+}
+
+// daemonRealm is the realm the daemon's own record names; "" for none.
+func daemonRealm(tx *sql.Tx, daemon string) (string, error) {
+	var body string
+	if err := tx.QueryRow(`SELECT body FROM records WHERE name = ?`, daemon).Scan(&body); err != nil {
+		return "", fmt.Errorf("the daemon's record %s: %w", daemon, err)
+	}
+	var d protocol.Record
+	if err := json.Unmarshal([]byte(body), &d); err != nil {
+		return "", err
+	}
+	var cfg struct {
+		Realm string `json:"realm"`
+	}
+	_ = json.Unmarshal(d.Config, &cfg)
+	return cfg.Realm, nil
+}
+
+// storedRecord is a record row as read: its name and its stored body.
+type storedRecord struct{ name, body string }
+
+// errTaken is a run refused because a name it would move to is taken; the
+// report's Collisions say where.
+var errTaken = errors.New("names are already taken")
+
+// applyMoves moves every record in rep.Moves, and every stored reference to
+// one, through that one map; bare-names and rename-record build the map, this
+// writes it. A name a move needs that a keyed table or an exact owner,
+// maintainer or member already holds refuses the run with errTaken. mayDangle
+// says whether an entry naming no record is one the run was asked to move: it
+// is reported as dangling and kept. Ints keyed by the record's id (KV,
+// bigfiles, schedules' record, event logs and alerts) follow without a write.
+// A dry run reads every row and writes none; the caller commits.
+func applyMoves(tx *sql.Tx, rep *BareReport, records []storedRecord, held map[string]bool, mayDangle func(string) bool, dryRun bool) error {
+	// Every table keyed by a name must have room for the new one: a leftover
 	// row under it would fail the write with the daemon stopped.
 	movedFrom := make([]string, 0, len(rep.Moves))
 	for from := range rep.Moves {
@@ -187,7 +226,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 			if err == nil {
 				rep.Collisions = append(rep.Collisions, fmt.Sprintf("%s and %s in %s", from, bare, t.table))
 			} else if !errors.Is(err, sql.ErrNoRows) {
-				return rep, err
+				return err
 			}
 		}
 	}
@@ -201,7 +240,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 	for _, x := range records {
 		var r protocol.Record
 		if err := json.Unmarshal([]byte(x.body), &r); err != nil {
-			return rep, fmt.Errorf("record %s: %w", x.name, err)
+			return fmt.Errorf("record %s: %w", x.name, err)
 		}
 		refs := map[string][]string{"owner": {r.Owner}, "maintainers": r.Maintainers}
 		if r.Kind == protocol.KindGroup {
@@ -220,21 +259,19 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		}
 	}
 	if len(rep.Collisions) != 0 {
-		return rep, fmt.Errorf("%d bare names are already taken; nothing was changed", len(rep.Collisions))
+		return errTaken
 	}
 	dangling := map[string]bool{}
 	moves := func(name string) (string, bool) {
 		to, ok := rep.Moves[name]
-		if !ok && !held[name] && selected(name) {
-			if _, own := bareOf(name); own {
-				dangling[name] = true
-			}
+		if !ok && !held[name] && mayDangle(name) {
+			dangling[name] = true
 		}
 		return to, ok
 	}
 	// A dry run reads every row the run would and writes none.
 	exec := func(query string, args ...any) error {
-		if p.DryRun {
+		if dryRun {
 			return nil
 		}
 		_, err := tx.Exec(query, args...)
@@ -282,7 +319,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 	for _, x := range records {
 		var r protocol.Record
 		if err := json.Unmarshal([]byte(x.body), &r); err != nil {
-			return rep, fmt.Errorf("record %s: %w", x.name, err)
+			return fmt.Errorf("record %s: %w", x.name, err)
 		}
 		before := len(rep.Changes)
 		to, renamed := rep.Moves[x.name]
@@ -304,10 +341,10 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		if len(rep.Changes) != before {
 			body, err := json.Marshal(r)
 			if err != nil {
-				return rep, err
+				return err
 			}
 			if err := exec(`UPDATE records SET name = ?, body = ? WHERE name = ?`, to, string(body), x.name); err != nil {
-				return rep, err
+				return err
 			}
 		}
 	}
@@ -323,7 +360,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 			counts[n] = c
 			return err
 		}); err != nil {
-			return rep, err
+			return err
 		}
 		names := make([]string, 0, len(counts))
 		for n := range counts {
@@ -337,7 +374,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 			}
 			rep.Changes = append(rep.Changes, BareChange{Where: t.table + "." + t.column, From: n, To: to, Rows: counts[n]})
 			if err := exec(`UPDATE `+t.table+` SET `+t.column+` = ? WHERE `+t.column+` = ?`, to, n); err != nil {
-				return rep, err
+				return err
 			}
 		}
 	}
@@ -364,7 +401,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		}
 		return json.Marshal(e)
 	}); err != nil {
-		return rep, err
+		return err
 	}
 	// A schedule names its target and its creator.
 	if err := rewriteRows(tx, exec, `SELECT id, body FROM schedules`, `UPDATE schedules SET body = ? WHERE id = ?`, func(id string, body []byte) ([]byte, error) {
@@ -379,7 +416,7 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		}
 		return json.Marshal(v)
 	}); err != nil {
-		return rep, err
+		return err
 	}
 	// An event subscription names its target, its creator, and in its
 	// selector perhaps a sender.
@@ -427,17 +464,14 @@ func (s *Store) BareNames(p BarePlan) (BareReport, error) {
 		}
 		return json.Marshal(v)
 	}); err != nil {
-		return rep, err
+		return err
 	}
 	for n := range dangling {
 		rep.Dangling = append(rep.Dangling, n)
 	}
 	sort.Strings(rep.Dangling)
 	sort.Strings(rep.Mentions)
-	if p.DryRun {
-		return rep, nil
-	}
-	return rep, tx.Commit()
+	return nil
 }
 
 type rowScanner interface{ Scan(...any) error }

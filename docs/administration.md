@@ -231,6 +231,24 @@ The database carries a format number. A release reads its own format, converts f
 - At its next start or reload, a runner moves each token it keeps under the old spelling to the bare file, once the daemon names that record bare.
 - It does not touch files outside the database: a runner's `agents.json` names, a session file's name, and `--ssh-keys` lines name what they named before and still reach the record through the paired spelling. Rename a moved record's `name` in each runner's `agents.json` to the bare spelling and reload that runner, so its status shows the bare name.
 
+#### Rename an agent record
+
+`agent-busd rename-record '<old>=<new>' ...` gives agent records new names, offline. Each record keeps its Configuration, Secret, Allow, token, queue, KV, bigfiles, schedules and subscriptions, and every stored name pointing at it moves, as in [bare names](#bare-names).
+
+| Option | |
+|---|---|
+| `--db=<path>` | the stopped daemon's database; the current format only |
+| `--dry-run` | print every change and write nothing; it opens the file read-only |
+| `--socket=<path>` | the daemon's socket, checked before a run that writes |
+
+- Run it as the daemon account with the daemon stopped, for example `sudo -u agent-busd agent-busd rename-record --db=<path> '#talk/test=#nc-talk/test'`.
+- Both spellings of the old name move, `#x` and `#x@<realm>`, each to the same spelling of the new one.
+- The new name is bare or in the node's realm, and must be free in both spellings everywhere a name is stored: as a record, a credential, a queue, an activity day, a local account, an owner, a maintainer, a group member, an Allow or Subs entry, a resource card's source, a schedule, an event subscription, or a queued message's names. The refusal says where each was found, as `taken: <where> holds <name>`, so it can be cleared first.
+- The whole run is also refused for an old name that is not an agent's record, is the daemon's own record, is mounted, or whose two spellings are two separate records, and for a chain or a swap of names; nothing is changed.
+- Free text is never rewritten: a Configuration or a filter that names a moved record is listed as `free text, unchanged`. Values in KV are not read.
+- One transaction; a run that writes ends `the daemon loads the result`. The way back is the [stopped-daemon backup](#stopped-daemon-backup) taken before it.
+- Nothing outside the database moves, and the old name is gone: rename the record's token file and its `agents.json` entry on its runner by hand before the runner starts again. A session file or an `--ssh-keys` line that names the old name no longer reaches the record.
+
 ### Backup and restore
 
 #### Encrypted record backups

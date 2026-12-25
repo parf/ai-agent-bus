@@ -66,12 +66,8 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 	// A run that writes needs the daemon stopped: one answering on its socket
 	// refuses it, and the database's own lock refuses a daemon on another one.
 	// A dry run opens read-only, so it may read a copy while the daemon runs.
-	if !readOnly && *sock != "" {
-		if c, err := net.DialTimeout("unix", *sock, time.Second); err == nil {
-			c.Close()
-			fmt.Fprintf(stderr, "bare-names: a daemon answers on %s; stop it first\n", *sock)
-			return 1
-		}
+	if !readOnly && daemonAnswers("bare-names", *sock, stderr) {
+		return 1
 	}
 	st, err := sqlite.OpenCurrent(*db, readOnly)
 	if err != nil {
@@ -102,6 +98,19 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%d records could move; nothing was written\n", len(rep.Candidates))
 		return 0
 	}
+	closed = true
+	return reportRun("bare-names", rep, *dry, st, *db, stdout, stderr)
+}
+
+// reportRun prints what an offline run changed, or would, and after a run
+// that wrote checks that the daemon loads the result. It closes st.
+func reportRun(cmd string, rep sqlite.BareReport, dry bool, st *sqlite.Store, db string, stdout, stderr io.Writer) int {
+	closed := false
+	defer func() {
+		if !closed {
+			st.Close()
+		}
+	}()
 	sort.SliceStable(rep.Changes, func(i, j int) bool { return rep.Changes[i].Where < rep.Changes[j].Where })
 	for _, c := range rep.Changes {
 		if c.Rows != 0 {
@@ -119,7 +128,7 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 	for _, m := range rep.Mentions {
 		fmt.Fprintf(stdout, "free text, unchanged: %s\n", m)
 	}
-	if *dry {
+	if dry {
 		fmt.Fprintf(stdout, "%d changes; dry run, nothing was written\n", len(rep.Changes))
 		return 0
 	}
@@ -128,15 +137,30 @@ func bareNames(args []string, stdout, stderr io.Writer) int {
 	// The daemon takes the database alone, so the check opens it afresh.
 	closed = true
 	if err := st.Close(); err != nil {
-		fmt.Fprintf(stderr, "bare-names: %v\n", err)
+		fmt.Fprintf(stderr, "%s: %v\n", cmd, err)
 		return 1
 	}
-	if err := servable(*db); err != nil {
-		fmt.Fprintf(stderr, "bare-names: the daemon would refuse the result: %v; restore the backup taken before the run\n", err)
+	if err := servable(db); err != nil {
+		fmt.Fprintf(stderr, "%s: the daemon would refuse the result: %v; restore the backup taken before the run\n", cmd, err)
 		return 1
 	}
 	fmt.Fprintln(stdout, "the daemon loads the result")
 	return 0
+}
+
+// daemonAnswers says, and tells stderr, that a daemon answers on sock: a run
+// that writes needs it stopped.
+func daemonAnswers(cmd, sock string, stderr io.Writer) bool {
+	if sock == "" {
+		return false
+	}
+	c, err := net.DialTimeout("unix", sock, time.Second)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	fmt.Fprintf(stderr, "%s: a daemon answers on %s; stop it first\n", cmd, sock)
+	return true
 }
 
 func readNames(path string, into map[string]bool) error {
