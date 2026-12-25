@@ -518,6 +518,17 @@ func TestTitles(t *testing.T) {
 	is("", launcher.ErrNotNow)
 }
 
+func TestCodexsOwnNames(t *testing.T) {
+	for _, c := range []struct{ name, first, want string }{
+		{"", "", ""}, {"", "hello", ""}, {"hello", "hello", ""}, {"mine", "hello", "mine"}, {"mine", "", "mine"}, {"and more…", "hello and more", "and more…"},
+		{"one two three…", "one\n  two three four", ""}, {"one two three", "one\ttwo three\n", ""},
+	} {
+		if got := (thread{Name: c.name, Preview: c.first}).title(); got != c.want {
+			t.Errorf("%q after %q: %q", c.name, c.first, got)
+		}
+	}
+}
+
 // beside is a runtime with a conversation, whose server's words are the test's own.
 func beside(t *testing.T, says func(ws *websocket.Conn, id int, method string)) *Runtime {
 	t.Helper()

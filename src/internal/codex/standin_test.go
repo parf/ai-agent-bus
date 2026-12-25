@@ -30,7 +30,8 @@ import (
 //     last watcher; without the launcher's setting only the first one's start;
 //   - every client hears of a new conversation, of its state and of its end;
 //   - a conversation without a message can be read by others, not opened, and is gone
-//     when nobody watches it.
+//     when nobody watches it;
+//   - it gets a name with its first message, from the beginning of that.
 //
 // How turns begin and end is taken from Codex's description: no model was asked.
 func TestMain(m *testing.M) {
@@ -100,6 +101,7 @@ type server struct {
 
 type conversation struct {
 	ID, Cwd, Name, Parent string
+	Preview               string // the first message
 	Ephemeral             bool
 	Turns                 []turn // empty: it is not saved
 	Said                  []said
@@ -242,7 +244,7 @@ func (t *conversation) shown() map[string]any {
 		}
 		return text
 	}
-	return map[string]any{"id": t.ID, "cwd": t.Cwd, "name": null(t.Name), "parentThreadId": null(t.Parent), "ephemeral": t.Ephemeral, "status": t.status(), "turns": []any{}}
+	return map[string]any{"id": t.ID, "cwd": t.Cwd, "name": null(t.Name), "preview": t.Preview, "parentThreadId": null(t.Parent), "ephemeral": t.Ephemeral, "status": t.status(), "turns": []any{}}
 }
 
 func (s *server) save() {
@@ -395,7 +397,14 @@ func (s *server) answer(c *client, m sent) (result any, no *fault, then func()) 
 
 // hear puts what somebody said into the conversation.
 func (s *server) hear(t *conversation, client, text string) {
-	t.Said = append(t.Said, said{client, text})
+	if t.Said = append(t.Said, said{client, text}); t.Preview == "" {
+		t.Preview = text
+		if words := []rune(strings.Join(strings.Fields(text), " ")); len(words) > 58 {
+			t.Name = string(words[:58]) + "…"
+		} else {
+			t.Name = string(words)
+		}
+	}
 	note("said", map[string]string{"to": t.ID, "client": client, "text": text})
 	s.save()
 }
