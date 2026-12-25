@@ -39,7 +39,7 @@ func serve() {
 	if err != nil {
 		panic(err)
 	}
-	f := &fake{list: `[{"id":"ses_1","title":"A title"}]`, password: os.Getenv("OPENCODE_SERVER_PASSWORD"), broken: map[string]int{}}
+	f := &fake{list: `[{"id":"ses_1","title":"A title"},{"id":"ses_0","title":"New session - 2026-12-25T15:04:05.123Z"}]`, password: os.Getenv("OPENCODE_SERVER_PASSWORD"), broken: map[string]int{}}
 	if os.Getenv("STAND_IN") == "old" {
 		f.broken["/api/config"] = http.StatusNotFound
 	}
@@ -101,10 +101,10 @@ func TestRuntime(t *testing.T) {
 	t.Setenv("OPENCODE_DISABLE_TERMINAL_TITLE", "") // a launcher around the test has set it
 	r, log := opened(t, "--model", "m", "--prompt", "one", "--auto", "--", "two")
 	list, err := r.Sessions(t.Context())
-	if want := []launcher.Session{{ID: "ses_1", Title: "A title"}}; err != nil || !reflect.DeepEqual(list, want) {
+	if want := []launcher.Session{{ID: "ses_1", Title: "A title"}, {ID: "ses_0"}}; err != nil || !reflect.DeepEqual(list, want) {
 		t.Fatalf("got %v, %v", list, err)
 	}
-	if s, err := r.New(t.Context(), ""); err != nil || s.ID != "ses_new" {
+	if s, err := r.New(t.Context(), ""); err != nil || s != (launcher.Session{ID: "ses_new"}) {
 		t.Fatalf("got %v, %v", s, err)
 	}
 	// A reset: the old turn has ended before there is a new conversation.
@@ -255,6 +255,7 @@ func TestDeliver(t *testing.T) {
 		t.Errorf("cut off by a reset: %v", err)
 	}
 	ours = errors.New("not ours")
+	r.client.http.CloseIdleConnections()
 	if err := deliver(); !errors.Is(err, launcher.ErrNotNow) || len(got) != 8 {
 		t.Errorf("a server that is not ours: %v, asked %d times", err, len(got))
 	}

@@ -32,9 +32,6 @@ func (c *Client) Watch(ctx context.Context, heard func(kind, session string), lo
 }
 
 func (c *Client) events(ctx context.Context, heard func(kind, session string)) error {
-	if err := c.check(); err != nil {
-		return err
-	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/event", nil)
 	if err != nil {
 		return err

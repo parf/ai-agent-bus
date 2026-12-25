@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -21,6 +22,7 @@ const (
 	readyEvery = 50 * time.Millisecond
 	askWait    = 30 * time.Second
 	stopWait   = 3 * time.Second
+	idleMost   = 5 * time.Second // of an open connection; less than a server's own limit
 	idleWait   = 10 * time.Second
 	answerMost = 16 << 20
 )
@@ -49,12 +51,23 @@ func (r *Refused) Error() string { return fmt.Sprintf("OpenCode answered %d to %
 
 // New is a client for the server at url. The password goes to no other place: to
 // no proxy and along no redirect. check says whether the server there is still
-// ours, and is asked before every request.
+// ours. It is asked before every new connection, and not again for a request on one
+// that is open: whoever has the port by then, that one still ends at our server.
 func New(url, password string, check func() error) *Client {
-	return &Client{url: url, password: password, check: check, http: http.Client{
-		Transport:     &http.Transport{DisableKeepAlives: true}, // Proxy is nil: none, whatever the environment says
+	c := &Client{url: url, password: password, check: check}
+	c.http = http.Client{
+		Transport: &http.Transport{ // Proxy is nil: none, whatever the environment says
+			IdleConnTimeout: idleMost,
+			DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+				if err := c.check(); err != nil {
+					return nil, err
+				}
+				return new(net.Dialer).DialContext(ctx, network, address)
+			},
+		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+	return c
 }
 
 // Format keeps the password out of whatever prints a client.
@@ -69,7 +82,7 @@ func (c *Client) Ready(ctx context.Context) error {
 		if err := c.check(); err != nil {
 			return err
 		}
-		if c.send(ctx, readyTry, http.MethodGet, "/api/config", nil, nil) == nil {
+		if c.ask(ctx, readyTry, http.MethodGet, "/api/config", nil, nil) == nil {
 			return nil
 		}
 		select {
@@ -160,9 +173,7 @@ func (c *Client) Interrupt(ctx context.Context, id string) error {
 // Reconnect ends one of the server's tool servers, if it runs at all, and starts it.
 func (c *Client) Reconnect(ctx context.Context, name string) error {
 	path := "/api/experimental/mcp/" + url.PathEscape(name)
-	if err := c.ask(ctx, stopWait, http.MethodPost, path+"/disconnect", nil, nil); err != nil {
-		return err
-	}
+	_ = c.ask(ctx, stopWait, http.MethodPost, path+"/disconnect", nil, nil) // connect tells
 	return c.ask(ctx, askWait, http.MethodPost, path+"/connect", nil, nil)
 }
 
@@ -171,13 +182,6 @@ func of(id string) string { return "/api/session/" + url.PathEscape(id) }
 // ask sends one request and reads the data of its answer into answer, unless
 // that is nil.
 func (c *Client) ask(ctx context.Context, wait time.Duration, method, path string, body, answer any) error {
-	if err := c.check(); err != nil {
-		return err
-	}
-	return c.send(ctx, wait, method, path, body, answer)
-}
-
-func (c *Client) send(ctx context.Context, wait time.Duration, method, path string, body, answer any) error {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	var content io.Reader
@@ -200,7 +204,10 @@ func (c *Client) send(ctx context.Context, wait time.Duration, method, path stri
 	if err != nil {
 		return fmt.Errorf("OpenCode: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, answerMost)) // else the connection is not used again
+		resp.Body.Close()
+	}()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		no := &Refused{Asked: method + " " + r.URL.Path, Status: resp.StatusCode}
 		if no.Status == http.StatusConflict {

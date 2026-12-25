@@ -106,6 +106,24 @@ func TestMarkerOfTheConversation(t *testing.T) {
 	}
 }
 
+// The core clears the marker after a crash.
+func TestAQuestionOutlivesTheTerminalProgram(t *testing.T) {
+	var marks []string
+	r := &Runtime{state: func(mark string) { marks = append(marks, mark) }}
+	r.begins("ses_1")
+	r.mark("ses_1", launcher.MarkAsk)
+	r.begins("ses_1") // again
+	r.begins("ses_2") // a reset
+	r.begins("ses_2")
+	r.mark("ses_1", launcher.MarkAsk)
+	r.mark("ses_2", launcher.MarkAsk)
+	r.mark("", launcher.MarkNone) // the stream broke
+	r.begins("ses_2")
+	if want := []string{launcher.MarkAsk, launcher.MarkAsk, launcher.MarkAsk, launcher.MarkNone}; !slices.Equal(marks, want) {
+		t.Errorf("got %q", marks)
+	}
+}
+
 func TestTitles(t *testing.T) {
 	title, status := "", http.StatusOK
 	var got string
@@ -147,6 +165,7 @@ func TestTitles(t *testing.T) {
 		}
 	}
 	ours = context.DeadlineExceeded
+	r.client.http.CloseIdleConnections()
 	for _, err := range asks() {
 		if !errors.Is(err, launcher.ErrNotNow) {
 			t.Errorf("no answer: %v", err)

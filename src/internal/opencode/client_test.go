@@ -46,7 +46,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /api/session":
 		say(f.list)
 	case "POST /api/session":
-		say(`{"id":"ses_new","title":null}`)
+		say(`{"id":"ses_new","title":"New session - 2026-12-25T15:04:05.123Z"}`)
 	case "GET /api/session/ses_1":
 		say(`{"id":"ses_1","title":"A title"}`)
 	case "POST /api/session/ses_1/prompt":
@@ -98,7 +98,7 @@ func TestSessions(t *testing.T) {
 func TestOneSession(t *testing.T) {
 	f := &fake{}
 	c := client(t, f)
-	if s, err := c.NewSession(t.Context()); err != nil || s != (Session{ID: "ses_new"}) {
+	if s, err := c.NewSession(t.Context()); err != nil || s != (Session{"ses_new", "New session - 2026-12-25T15:04:05.123Z"}) {
 		t.Fatalf("got %v, %v", s, err)
 	}
 	if title, err := c.Title(t.Context(), "ses_1"); err != nil || title != "A title" {
@@ -172,6 +172,27 @@ func TestReady(t *testing.T) {
 	}
 }
 
+// Asking whose listener it is reads the whole list of processes.
+func TestOneCheckForOneConnection(t *testing.T) {
+	checks := 0
+	f := &fake{list: "[]", broken: map[string]int{"/api/session/ses_9": http.StatusNotFound}}
+	c := client(t, f)
+	c.check = func() error { checks++; return nil }
+	for range 3 {
+		c.Sessions(t.Context(), "/work")
+		c.Title(t.Context(), "ses_1")
+		c.Title(t.Context(), "ses_9")
+		c.Interrupt(t.Context(), "ses_1")
+	}
+	if len(f.asked) < 12 || checks != 1 {
+		t.Errorf("%d checks for %q", checks, f.asked)
+	}
+	c.http.CloseIdleConnections()
+	if c.Sessions(t.Context(), "/work"); checks != 2 {
+		t.Errorf("%d checks for two connections", checks)
+	}
+}
+
 type never struct{}
 
 func (never) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("not yet") }
@@ -215,11 +236,12 @@ func TestPasswordStaysHere(t *testing.T) {
 	f.asked = nil
 	gone := errors.New("not ours")
 	c.check = func() error { return gone }
+	c.http.CloseIdleConnections()
 	_, listed := c.Sessions(t.Context(), "/work")
 	_, made := c.NewSession(t.Context())
 	_, titled := c.Title(t.Context(), "ses_1")
 	for _, err := range []error{listed, made, titled, c.Ready(t.Context()), c.Prompt(t.Context(), "ses_1", "x", "m"), c.Interrupt(t.Context(), "ses_1")} {
-		if err != gone {
+		if !errors.Is(err, gone) {
 			t.Errorf("got %v", err)
 		}
 	}

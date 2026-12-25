@@ -35,8 +35,10 @@ type Runtime struct {
 	client       *Client
 	unwatch      context.CancelFunc
 
-	mu sync.Mutex
-	id string // the conversation in the terminal program
+	mu    sync.Mutex
+	id    string // the conversation in the terminal program
+	asks  bool   // it waits for the person, for all we know
+	state func(mark string)
 }
 
 // NewRuntime is for one start in dir. program is OpenCode's; args are Args.Rest
@@ -70,26 +72,41 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	}
 	r.server, r.client = server, client
 	watching, stop := context.WithCancel(context.Background())
-	r.unwatch = stop
+	r.unwatch, r.state = stop, place.State
 	go client.Watch(watching, func(kind, session string) {
-		if mark, changes := marker(kind); changes && session != "" && session == r.now() {
-			place.State(mark)
+		if mark, changes := marker(kind); changes && session != "" {
+			r.mark(session, mark)
 		}
-	}, func() { place.State(launcher.MarkNone) })
+	}, func() { r.mark("", launcher.MarkNone) })
 	return nil
 }
 
-func (r *Runtime) now() string {
+// mark is for the conversation session, or with "" for whichever runs.
+func (r *Runtime) mark(session, mark string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.id
+	if session == "" || session == r.id {
+		r.asks = mark == launcher.MarkAsk
+		r.state(mark)
+	}
+}
+
+// begins: the conversation id gets a terminal program. After a crash of the last one
+// the launcher has cleared the marker, and the server's question still waits.
+func (r *Runtime) begins(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.asks = r.asks && id == r.id; r.asks {
+		r.state(launcher.MarkAsk)
+	}
+	r.id = id
 }
 
 func (r *Runtime) Sessions(ctx context.Context) ([]launcher.Session, error) {
 	list, err := r.client.Sessions(ctx, r.dir)
 	var out []launcher.Session
 	for _, s := range list {
-		out = append(out, launcher.Session{ID: s.ID, Title: s.Title})
+		out = append(out, launcher.Session{ID: s.ID, Title: given(s.Title)})
 	}
 	return out, err
 }
@@ -103,7 +120,7 @@ func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error)
 		}
 	}
 	s, err := r.client.NewSession(ctx)
-	return launcher.Session{ID: s.ID, Title: s.Title}, err
+	return launcher.Session{ID: s.ID, Title: given(s.Title)}, err
 }
 
 func (r *Runtime) Command(session launcher.Session, settings []string, first bool) (*exec.Cmd, error) {
@@ -115,9 +132,7 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 		}
 	}
 	if settings != nil { // it is started, and not only asked for
-		r.mu.Lock()
-		r.id = session.ID
-		r.mu.Unlock()
+		r.begins(session.ID)
 	}
 	command := Terminal(r.program, r.server.URL, session.ID, args)
 	cmd := exec.Command(command[0], command[1:]...)
@@ -143,16 +158,20 @@ func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Messag
 
 var _ launcher.Titled = (*Runtime)(nil)
 
-// madeUp is what OpenCode calls a conversation that has no title.
+// madeUp is what some versions of OpenCode call a conversation that has no title.
 var madeUp = regexp.MustCompile(`^(New|Child) session - \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
+
+func given(title string) string {
+	if madeUp.MatchString(title) {
+		return ""
+	}
+	return title
+}
 
 // Title is the person's, or the one that OpenCode takes from their first words.
 func (r *Runtime) Title(ctx context.Context, conversation string) (string, error) {
 	title, err := r.client.Title(ctx, conversation)
-	if madeUp.MatchString(title) {
-		title = ""
-	}
-	return title, soon(err)
+	return given(title), soon(err)
 }
 
 func (r *Runtime) SetTitle(ctx context.Context, conversation, title string) error {
