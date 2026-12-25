@@ -59,7 +59,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		say(`{"id":"msg_1"}`)
 	case "POST /api/session/ses_1/interrupt":
 		say(`{"interrupted":true}`)
-	case "POST /api/experimental/session/ses_1/wait":
+	case "POST /api/experimental/session/ses_1/wait", "POST /api/experimental/mcp/agent-bus/disconnect", "POST /api/experimental/mcp/agent-bus/connect":
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.NotFound(w, r)
@@ -118,6 +118,19 @@ func TestOneSession(t *testing.T) {
 	// Idle is asked for only after the turn was told to end.
 	if want := []string{"POST /api/session/ses_1/interrupt?resume=false", "POST /api/experimental/session/ses_1/wait"}; !reflect.DeepEqual(f.asked, want) {
 		t.Fatalf("asked %q", f.asked)
+	}
+}
+
+func TestReconnect(t *testing.T) {
+	const at = "/api/experimental/mcp/agent-bus/"
+	f := &fake{}
+	r := &Runtime{client: client(t, f)}
+	if err := r.StartTools(t.Context()); err != nil || !reflect.DeepEqual(f.asked, []string{"POST " + at + "disconnect", "POST " + at + "connect"}) {
+		t.Errorf("asked %q, %v", f.asked, err)
+	}
+	f.broken = map[string]int{at + "connect": http.StatusNotFound}
+	if err := r.StartTools(t.Context()); err == nil {
+		t.Error("nobody is told that they stay ended")
 	}
 }
 

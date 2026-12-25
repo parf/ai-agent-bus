@@ -157,6 +157,15 @@ func (c *Client) Interrupt(ctx context.Context, id string) error {
 	return c.ask(ctx, idleWait, http.MethodPost, "/api/experimental/session/"+url.PathEscape(id)+"/wait", nil, nil)
 }
 
+// Reconnect ends one of the server's tool servers, if it runs at all, and starts it.
+func (c *Client) Reconnect(ctx context.Context, name string) error {
+	path := "/api/experimental/mcp/" + url.PathEscape(name)
+	if err := c.ask(ctx, stopWait, http.MethodPost, path+"/disconnect", nil, nil); err != nil {
+		return err
+	}
+	return c.ask(ctx, askWait, http.MethodPost, path+"/connect", nil, nil)
+}
+
 func of(id string) string { return "/api/session/" + url.PathEscape(id) }
 
 // ask sends one request and reads the data of its answer into answer, unless

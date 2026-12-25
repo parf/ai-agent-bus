@@ -98,6 +98,9 @@ func TerminalEnv(env []string, password string) []string {
 	return append(slices.Clone(env), passwordName+"="+password)
 }
 
+// toolsName is what OpenCode calls the session's bus tools.
+const toolsName = "agent-bus"
+
 const passwordName = "OPENCODE_SERVER_PASSWORD"
 
 // Serve is the command of the server. It picks its port itself and prints it.
@@ -126,7 +129,7 @@ func ServerEnv(env, settings []string, password string, tools []string) ([]strin
 	}
 	config, err := json.Marshal(map[string]any{
 		"permission": "allow", // as the other launchers start theirs
-		"mcp": map[string]any{"servers": map[string]any{"agent-bus": map[string]any{
+		"mcp": map[string]any{"servers": map[string]any{toolsName: map[string]any{
 			"type": "local", "command": tools, "environment": own,
 		}}},
 	})

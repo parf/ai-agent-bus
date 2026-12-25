@@ -168,6 +168,11 @@ func soon(err error) error {
 	return fmt.Errorf("%w: %w", launcher.ErrNotNow, err)
 }
 
+// StartTools is a launcher.ToolStarter's: OpenCode itself leaves them ended.
+func (r *Runtime) StartTools(ctx context.Context) error { return r.client.Reconnect(ctx, toolsName) }
+
+var _ launcher.ToolStarter = (*Runtime)(nil)
+
 // Tools belong to the server, which goes on after a reset.
 func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsServe }
 
