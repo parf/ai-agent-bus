@@ -62,8 +62,8 @@ agent-bus run -5 - < agent.json
 
 ### Keeping a supervised registration
 
-- `agent-bus run --stay-registered` leaves the agent record and credential in place on a graceful stop.
-- The default still unregisters an idle agent.
+- `agent-bus run --stay-registered` leaves the agent record and credential in place on a graceful stop. Use it in every systemd unit or other supervisor.
+- The default still unregisters an idle agent, and its Configuration, credentials and schedules go with the record.
 - An external supervisor can therefore restart the agent with its own token, without retaining a person's credential.
 - The [standalone starter](../src/agents/standalone/starter.md#lifecycle) uses this mode and requires the remover's current credential for explicit unregistration.
 - This flag controls lifecycle only; normal registration and authorization checks still apply on start.
