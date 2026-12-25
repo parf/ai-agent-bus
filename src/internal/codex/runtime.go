@@ -440,6 +440,41 @@ func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Messag
 	return fmt.Errorf("Codex refused it (%d)", no.Code) // its own words may quote the message
 }
 
+var _ launcher.Titled = (*Runtime)(nil)
+
+// Title is what somebody has called the conversation: Codex's server makes up none.
+func (r *Runtime) Title(ctx context.Context, conversation string) (string, error) {
+	if !r.saved(conversation) {
+		return "", launcher.ErrNotNow
+	}
+	is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": conversation})
+	return is.Thread.Name, soon(err)
+}
+
+func (r *Runtime) SetTitle(ctx context.Context, conversation, title string) error {
+	if !r.saved(conversation) {
+		return launcher.ErrNotNow
+	}
+	return soon(r.client.ask(ctx, askWait, "thread/name/set", map[string]any{"threadId": conversation, "name": title}, nil))
+}
+
+// saved says whether the conversation has its first message. Before that Codex has
+// nowhere to keep a title, and the launcher cannot watch it.
+func (r *Runtime) saved(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.id == id && r.watched
+}
+
+// soon has everything asked again but what Codex has clearly refused.
+func soon(err error) error {
+	var no *Refused
+	if err == nil || errors.As(err, &no) && no.Code != overloaded {
+		return err
+	}
+	return fmt.Errorf("%w: %v", launcher.ErrNotNow, err)
+}
+
 // Tools end with their conversation, as soon as nobody watches it.
 func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsEnd }
 

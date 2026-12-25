@@ -319,6 +319,13 @@ func (s *server) answer(c *client, m sent) (result any, no *fault, then func()) 
 	switch m.Method {
 	case "thread/read":
 		return map[string]any{"thread": t.shown()}, nil, nil
+	case "thread/name/set":
+		if p.Name == "" {
+			return refuse("thread name must not be empty")
+		}
+		t.Name = p.Name
+		s.save()
+		return map[string]any{}, nil, nil
 	case "thread/turns/list":
 		if len(t.Turns) == 0 {
 			return refuse("thread %s is not materialized yet; thread/turns/list is unavailable before first user message", t.ID)
@@ -638,6 +645,8 @@ func terminal(args []string) int {
 				turn := active
 				mu.Unlock()
 				say(c, id, turn, key[1].(string))
+			case "name":
+				c.ask(context.Background(), askWait, "thread/name/set", map[string]any{"threadId": id, "name": key[1]}, nil)
 			case "break":
 				c.Close()
 				time.Sleep(time.Duration(key[1].(float64)) * time.Millisecond)

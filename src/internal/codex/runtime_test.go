@@ -438,6 +438,54 @@ func TestTheMarker(t *testing.T) {
 	eventually(t, "it goes on", func() bool { return shows("", launcher.MarkStop, "", launcher.MarkAsk, "") })
 }
 
+func TestTitles(t *testing.T) {
+	r, _ := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	is := func(want string, no error) {
+		t.Helper()
+		if got, err := r.Title(t.Context(), p.id); got != want || !errors.Is(err, no) {
+			t.Errorf("got %q, %v; want %q, %v", got, err, want, no)
+		}
+	}
+	is("", launcher.ErrNotNow)
+	if err := r.SetTitle(t.Context(), p.id, "too early"); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("without a message Codex may have nowhere to keep it: %v", err)
+	}
+	p.says(t, "hold it")
+	eventually(t, "it is watched", r.watches)
+	is("", nil)
+	if err := r.SetTitle(t.Context(), p.id, "#codex/x"); err != nil {
+		t.Error(err)
+	}
+	is("#codex/x", nil)
+	if err := p.ask(t.Context(), askWait, "thread/name/set", map[string]any{"threadId": p.id, "name": "the person's"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	is("the person's", nil)
+	if got, err := r.Title(t.Context(), "another"); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("not the session's: %q, %v", got, err)
+	}
+	refuse := filepath.Join(home(), "refuse")
+	for says, later := range map[string]bool{
+		`{"code":-32001,"message":"Server overloaded; retry later."}`: true,
+		`{"code":-32600,"message":"thread name must not be empty"}`:   false,
+	} {
+		if err := os.WriteFile(refuse, []byte("thread/name/set "+says), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.SetTitle(t.Context(), p.id, "x"); err == nil || errors.Is(err, launcher.ErrNotNow) != later {
+			t.Errorf("%s: %v", says, err)
+		}
+	}
+	if err := os.WriteFile(refuse, []byte("thread/read now it dies"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	is("", launcher.ErrNotNow)
+}
+
 func TestAnOldCodexIsNotStarted(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("STAND_IN_VERSION", "0.150.0")
