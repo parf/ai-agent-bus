@@ -430,7 +430,7 @@ test("the router's notices are answers; a person's Reply is a request that says 
  await r.posted("100",7,{to:"#beta@t",topic:"x",tag:"y",re:"m1"});
  await r.incoming({...message(),reply_to:7},"100");
  expect(sent[1]).toMatchObject({to:"#beta@t",re:"m1",reply:{name:"#telegram@t"}});
- r=new Router({...f.deps,send,tell:async()=>{throw Error("platform refused");}});await r.load();
+ r=new Router({...f.deps,send,tell:async():Promise<number>=>{throw Error("platform refused");}});await r.load();
  const route=Object.values(JSON.parse(f.saved()!).answers)[0] as {topic:string;tag:string};
  await r.answer({message_id:"posted",re:"bus-2",from:"#beta@t",topic:route.topic,tag:route.tag,body:"done"});
  expect(sent[2]).toEqual({to:"#beta@t",re:"posted",body:"error: could not post your answer to the chat",reply:undefined});

@@ -207,7 +207,7 @@ func TestRunDoesNotRunOnAnAnswer(t *testing.T) {
 		}
 	}
 	// The one reader, until its inbox is empty.
-	for {
+	for range 10 {
 		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 		e, err := b.Consume(ctx, self, "", "", false, false)
 		cancel()
