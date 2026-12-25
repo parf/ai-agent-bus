@@ -122,6 +122,9 @@ func TestServerRunsUntilItIsStopped(t *testing.T) {
 			both.Go(s.Stop)
 			both.Go(s.Stop)
 			both.Wait()
+			if err := syscall.Kill(-s.cmd.Process.Pid, 0); !errors.Is(err, syscall.ESRCH) {
+				t.Fatalf("a stopped server's group is still there: %v", err)
+			}
 			s.Stop() // changes nothing
 			if err := s.Check(); err == nil {
 				t.Fatal("a stopped server may still get a password")
