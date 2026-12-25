@@ -121,7 +121,7 @@ Launchers set terminal titles and colors when the terminal supports them.
 | State: OpenCode | Its server's event stream: permission and form requests for ❓. No 🟥: no turn-end event was observable without a model turn. The launcher runs OpenCode with permission `allow`, so ❓ comes from forms. A reconnect starts clear. |
 | tmux | The window is renamed `<name> <glyph>`; its name before the launcher is saved on the window and put back on exit. After a crash, the next launcher in that window starts from the saved name. A `#` is passed literally, never as a tmux format |
 | Nesting | A launcher started inside another live launcher's session leaves its tab, title and window name alone, and `AB_TAB_TITLE` is not passed on. In a tmux window another live launcher owns, from another pane, only the window name is left alone; that launcher still sets its own terminal and kitty title |
-| Ownership | Disable the runtime's own title updates while the launcher controls an interactive terminal |
+| Ownership | Disable the runtime's own title updates while the launcher controls an interactive terminal. Claude inside Herdr keeps its own, because Herdr's agent list needs the status that Claude turns off with them |
 | Exit | Restore the saved terminal title on normal exit, startup failure and handled termination; reset launcher tab colors to terminal defaults. A kitty tab title set on purpose (`kitty launch --tab-title`) comes back; one that followed its window keeps following it. Konsole restores its saved local and remote title formats |
 | Claude palette | Rotate blue/cyan shades |
 | Codex palette | Rotate green shades |

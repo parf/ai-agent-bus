@@ -342,6 +342,7 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 			followed.Go(func() { held.watchReaders(following, startTools, tab.Deaf) })
 		}
 		began := time.Now()
+		tab.Again()
 		run := f.program(cmd, held.running(), runtime.Down(), held.End)
 		enough()
 		held.exited() // first: those below can be waiting for a rename

@@ -37,6 +37,10 @@ const (
 	tabCommandWait = 500 * time.Millisecond
 )
 
+// titleAgain is when the title is written once more where the runtime writes its own
+// too: each wait follows the one before.
+var titleAgain = []time.Duration{time.Second, 2 * time.Second, 7 * time.Second}
+
 // tabWait is for commands under way when the session ends. A test waits less.
 var tabWait = 3 * time.Second
 
@@ -63,12 +67,14 @@ type Tab struct {
 	getenv  func(string) string
 	write   func(text string) // to the terminal, without waiting
 	active  bool
+	shared  bool // the runtime's program writes a title too
 
 	mu                         sync.Mutex
 	chosen, env, bus, dir      string
 	state                      string
 	deaf                       bool
 	shown                      string // the last title written
+	later                      *time.Timer
 	closed                     bool
 	changed                    chan struct{} // of one place
 	done                       chan struct{} // closed when no command runs any more
@@ -97,6 +103,7 @@ func OpenTab(runtime, cwd, home string, terminal bool, getenv func(string) strin
 		close(t.done)
 		return t
 	}
+	t.shared = runtime == "claude" && getenv("HC_TERMINAL_ID") != "" && getenv("HC_TERMINAL_SOCKET") != ""
 	t.write("\x1b[22;0t") // the terminal keeps its title, before anybody changes it
 	t.show()
 	ctx, stop := context.WithCancel(context.Background())
@@ -107,13 +114,13 @@ func OpenTab(runtime, cwd, home string, terminal bool, getenv func(string) strin
 
 // Env is for the runtime's program: it leaves the title to the launcher, as does a
 // launcher started in the session. Herdr's list of agents needs what Claude turns off
-// together with its title.
+// together with its title: there both write one, and Again has the launcher's last.
 func (t *Tab) Env() []string {
 	if !t.active {
 		return nil
 	}
 	env := []string{fmt.Sprintf("AGENT_BUS_TITLE_OWNER=%d", os.Getpid()), "OPENCODE_DISABLE_TERMINAL_TITLE=1"}
-	if t.runtime != "claude" || t.getenv("HC_TERMINAL_ID") == "" || t.getenv("HC_TERMINAL_SOCKET") == "" {
+	if !t.shared {
 		env = append(env, "CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1")
 	}
 	return env
@@ -169,6 +176,30 @@ func (t *Tab) set(change func()) {
 	}
 }
 
+// Again is for a program that starts now, and set does the same after every event:
+// Claude writes its title at its start and when that changes, which nobody tells the
+// launcher. It never answers one of the launcher's, so the two cannot go on in turns.
+func (t *Tab) Again() { t.set(func() {}) }
+
+// again writes the title after each of the waits, instead of what was still to come.
+// The caller has t.mu.
+func (t *Tab) again(waits []time.Duration) {
+	if !t.shared || len(waits) == 0 {
+		return
+	}
+	if t.later != nil {
+		t.later.Stop()
+	}
+	t.later = time.AfterFunc(waits[0], func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if !t.closed {
+			t.write("\x1b]0;" + t.shown + "\x07")
+			t.again(waits[1:])
+		}
+	})
+}
+
 func (t *Tab) glyph() string {
 	of := glyphs[t.runtime]
 	if t.account > 1 && t.account <= len(of) {
@@ -189,15 +220,19 @@ func words(of ...string) string {
 	return strings.Join(slices.DeleteFunc(of, func(s string) bool { return s == "" }), " ")
 }
 
-// show writes the title when it is another one, and has the commands follow. The
-// caller has t.mu, or is alone.
+// show writes the title when it is another one, and has the commands follow. One that
+// is shared it writes always. The caller has t.mu, or is alone.
 func (t *Tab) show() {
 	title := words(t.glyph(), t.mark(), t.labels().Current)
-	if title == t.shown {
+	changed := title != t.shown
+	t.shown = title
+	if changed || t.shared {
+		t.write("\x1b]0;" + title + "\x07")
+	}
+	t.again(titleAgain)
+	if !changed {
 		return
 	}
-	t.shown = title
-	t.write("\x1b]0;" + title + "\x07")
 	select {
 	case t.changed <- struct{}{}:
 	default:

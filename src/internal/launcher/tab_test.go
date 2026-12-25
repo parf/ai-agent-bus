@@ -229,3 +229,57 @@ func TestATerminalsCommandThatHangs(t *testing.T) {
 		t.Error("the end took", took)
 	}
 }
+
+// In Herdr Claude writes a title too, whenever it likes: the launcher's comes again after
+// every event, a few times more, and then no more.
+func TestTheLaunchersTitleIsTheLastInHerdr(t *testing.T) {
+	defer func(old []time.Duration) { titleAgain = old }(titleAgain)
+	titleAgain = []time.Duration{20 * time.Millisecond, 30 * time.Millisecond}
+	herdr := func() map[string]string {
+		return map[string]string{"TERM": "xterm", "HC_TERMINAL_ID": "1", "HC_TERMINAL_SOCKET": "/s"}
+	}
+	const ours = "\x1b]0;✴️ x\a"
+	settled := func(wrote func() []string, before, want int) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); len(wrote()) < before+want && time.Now().Before(end); {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(150 * time.Millisecond) // it stops
+		got := wrote()[before:]
+		if len(got) != want || slices.ContainsFunc(got, func(s string) bool { return s != ours }) {
+			t.Errorf("%q, want ours %d times", got, want)
+		}
+	}
+	shared, wrote := tab(t, "claude", "/x", herdr())
+	settled(wrote, 1, 3) // after what keeps the terminal's
+	for what, event := range map[string]func(){
+		"a start": shared.Again, "a mark that stays": func() { shared.State(MarkNone) }, "the same label": func() { x := "x"; shared.Label(&x) },
+	} {
+		t.Log(what)
+		before := len(wrote())
+		event()
+		settled(wrote, before, 3)
+	}
+	titleAgain = []time.Duration{500 * time.Millisecond, 30 * time.Millisecond} // a busy machine stops here for a while
+	before := len(wrote())
+	shared.Again()
+	shared.Again()
+	settled(wrote, before, 4) // one row of repeats, however many events
+	before = len(wrote())
+	shared.Again()
+	shared.Close()
+	time.Sleep(700 * time.Millisecond)
+	if got := wrote()[before:]; len(got) != 2 || got[1] != "\x1b]0;\a\x1b[23;0t" {
+		t.Errorf("after its end: %q", got)
+	}
+	titleAgain = []time.Duration{10 * time.Millisecond}
+	for what, env := range map[string]map[string]string{"claude": {"TERM": "xterm"}, "codex": herdr()} {
+		alone, wrote := tab(t, what, "/x", env)
+		alone.Again()
+		alone.State(MarkNone)
+		time.Sleep(50 * time.Millisecond)
+		if got := wrote(); len(got) != 2 {
+			t.Errorf("%s has the title to itself: %q", what, got)
+		}
+	}
+}

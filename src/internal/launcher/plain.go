@@ -62,6 +62,7 @@ func (f *Foreground) RunPlain(p Plain, why error) int {
 		}
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		began := time.Now()
+		tab.Again()
 		run := f.program(cmd, nil, nil, func() {})
 		switch {
 		case f.ctx.Err() != nil && (!run.started || run.code < 0):
