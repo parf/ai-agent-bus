@@ -248,6 +248,23 @@ class Selection(unittest.TestCase):
             self.assertIn('./internal/' + package, tested)
             self.assertEqual(self.plan([f'src/internal/{package}/x.go'], 'fast')['checks']['launcher_go'], 'fast', package)
 
+    def test_a_landing_runs_every_test_of_the_go_packages_it_changes(self):
+        config = json.loads((ROOT/'src/smoke-map.json').read_text())
+        left_out = sorted(config['slow_go']['./cmd/agent-bus'])
+        core, runner, cli, api = 'src/internal/core/', 'src/cmd/agent-bus-runner/', 'src/cmd/agent-bus/', 'src/internal/api/'
+        for paths, want in (([core+'core.go'], (['./internal/core'], [], [])),
+                            ([core+'core_test.go', api+'testdata/deep/a.json'], (['./internal/api', './internal/core'], [], [])),
+                            ([cli+'main.go'], (['./cmd/agent-bus'], [], left_out)),
+                            ([runner+'serve.go', core+'core.go'], (['./internal/core'], ['./cmd/agent-bus-runner'], [])),
+                            (['src/internal/gone/a.go', 'src/clients/go/bus.go', 'src/smoke.sh'], ([], [], [])),
+                            # launcher_go and light_client run these whole in their fast lists.
+                            (['src/internal/codex/a.go', 'src/internal/busclient/client.go'], ([], [], []))):
+            with self.subTest(paths=paths):
+                p = self.plan(paths, 'fast')
+                self.assertEqual((p['go'], p['checks']['go_packages']), (want, 'fast' if want[0] or want[1] else 'skip'))
+        for mode, targets in (('normal', ''), ('slow', 'all')):  # go_unit runs every package there
+            self.assertEqual(self.plan([core+'core.go'], mode, targets)['checks']['go_packages'], 'skip')
+
     def test_every_subsystem_row_has_a_letter_the_selector_knows(self):
         rows = re.findall(r'^\| ([A-Z]) \|', (ROOT/'Plans/subsystems.md').read_text(), re.M)
         self.assertEqual(sorted(rows), sorted(selector.ALL))
@@ -343,7 +360,7 @@ class Selection(unittest.TestCase):
             p = self.plan(paths)
             config = json.loads((ROOT/'src/smoke-map.json').read_text())
             path_only = {name for name, row in config['checks'].items() if row.get('paths_only')}
-            self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only, path)
+            self.assertEqual({check for check, level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only | {'go_packages'}, path)
 
     def test_a_linked_node_modules_is_not_a_change(self):
         # Every worktree links node_modules from the main checkout. A symlink is a file to git, so
@@ -377,7 +394,7 @@ class Selection(unittest.TestCase):
         p = self.plan([], 'slow', 'L')
         self.assertEqual(p['checks']['agent_slack'], 'slow')
         self.assertEqual(p['checks']['web_ts'], 'fast')
-        self.assertEqual(set(self.plan([], 'slow', 'all')['checks'].values()), {'fast', 'slow'})
+        self.assertEqual({level for name, level in self.plan([], 'slow', 'all')['checks'].items() if name != 'go_packages'}, {'fast', 'slow'})
         self.assertEqual(self.plan([], 'normal', 'A,F')['modes']['F'], 'normal')
         for target in ['Z', 'L,I,', '--normal', 'L L']:
             with self.assertRaises(ValueError): self.plan([], targets=target)
@@ -560,7 +577,7 @@ class Selection(unittest.TestCase):
         p = self.plan(['src/smoke.sh'], 'fast')
         self.assertEqual({check for check,level in p['checks'].items() if level != 'skip'}, set(config['fast']) - path_only)
         p = self.plan(['src/smoke.sh'])
-        self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only)
+        self.assertEqual({check for check,level in p['checks'].items() if level != 'normal'}, set(config['release']) | path_only | {'go_packages'})
 
     def test_a_change_to_the_smoke_driver_runs_the_tests_that_copy_it(self):
         import json
@@ -568,7 +585,7 @@ class Selection(unittest.TestCase):
         for path in ('src/smoke.sh', 'src/smoke-options.sh', 'src/smoke-port.sh', 'src/cmd/agent-bus/smoke_driver_test.go'):
             with self.subTest(path=path):
                 checks = self.plan([path], 'fast')['checks']
-                run = [' '.join(entry['argv']) for name, level in checks.items() if level == 'fast' for entry in fast[name]]
+                run = [' '.join(entry['argv']) for name, level in checks.items() if level == 'fast' for entry in fast.get(name, ())]
                 self.assertIn('bash smoke-options.test.sh', run)
                 self.assertIn('go test -count=1 ./cmd/agent-bus -run ^TestSmokeInterrupt', run)
 

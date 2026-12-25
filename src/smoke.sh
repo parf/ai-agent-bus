@@ -108,7 +108,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 # In file order of their first section. `core` is the serial run the fast mode
 # always was, in one process against one daemon; every other shard is a
 # section that is slow or keeps a daemon of its own, moved out of it.
-SHARDS=(core go_checks go_unit go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
+SHARDS=(core go_checks go_unit go_packages go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
   mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename launcher_go light_client face_tests web_ts runner_web samples tls_port
@@ -253,13 +253,13 @@ if [ -z "$SHARD" ]; then
       echo "FAST skipped $skipped sections and the race detector."
     fi
   fi
-  cat "$SMOKE_OUT"/*.log | sed -n 's/^  \(NOT RUN, needs root\)/\1/p'
+  cat "$SMOKE_OUT"/*.log | sed -n 's/^  \(NOT RUN\)/\1/p'
   if [ -s "$SMOKE_QUARANTINE" ]; then
     echo "QUARANTINED $(wc -l <"$SMOKE_QUARANTINE") checks, skipped until their J lands: $(awk -F '\t' '{ printf "%s%s / %s (%s)", (NR > 1 ? ", " : ""), $1, $2, $3 }' "$SMOKE_QUARANTINE")"
   fi
   if [ "$MODE" = fast ]; then
     for name in "${SHARDS[@]}"; do
-      if [ "${LEVELS[$name]:-normal}" = fast ] && [ -f "$SMOKE_OUT/$name.wall" ]; then
+      if [ "$name" != go_packages ] && [ "${LEVELS[$name]:-normal}" = fast ] && [ -f "$SMOKE_OUT/$name.wall" ]; then
         awk '$1 > 15000 { print "FAST OVER 15s: " $2 " " $1/1000 "s (needs a narrower allowlist)" }' "$SMOKE_OUT/$name.wall"
       fi
     done
@@ -325,7 +325,7 @@ fi
 if [ "$MODE" = fast ] && [ "$SMOKE_DRIVER_CHILD" = 0 ] && [ -z "${SMOKE_TEST_PATTERN:-}" ]; then
   case " ${LEVELS[@whole]:-} " in *" $SHARD "*) LEVELS[$SHARD]=fast ;; esac
 fi
-if [ "$(level)" = fast ]; then
+if [ "$(level)" = fast ] && [ "$SHARD" != go_packages ]; then
   python3 -B ./smoke-fast.py "$SHARD"
   rc=$?
   if [ -n "${SMOKE_OUT:-}" ]; then
@@ -636,6 +636,24 @@ for c in "${checks[@]}"; do
   [ $rc -eq 0 ] || echo "$out" | go_failure_text
 done
 
+}
+
+# A landing runs every test of the Go packages it changes, beside the fast lists and without their 15 seconds. The slow
+# packages and tests are under "slow_go" in smoke-map.json. Each package has GO_PACKAGE_LIMIT, and go names one over it.
+GO_PACKAGE_LIMIT=60s
+go_packages() {
+  sec "all tests of the changed Go packages"
+  local p out rc skip
+  for p in ${LEVELS[@go_slow]:-}; do
+    echo "  NOT RUN whole, too slow for a landing: $p; its author runs: (cd src && go test -count=1 $p)"
+  done
+  [ -n "${LEVELS[@go]:-}" ] || return 0
+  # -skip here replaces the one in GOFLAGS, so it names the quarantined tests too, whichever shard has them.
+  skip=$({ tr ' ' '\n' <<<"${LEVELS[@go_skip]:-}"; cut -f2 "${SMOKE_QUARANTINE:-/dev/null}"; } | grep -E '^Test[A-Za-z0-9_]*$' | paste -sd'|')
+  echo "  ${LEVELS[@go]}${LEVELS[@go_skip]:+; left out as slow: ${LEVELS[@go_skip]}}"
+  out=$(go test -count=1 -timeout "$GO_PACKAGE_LIMIT" ${skip:+-skip="^($skip)\$"} ${LEVELS[@go]} 2>&1); rc=$?
+  ok_exit "all tests of the changed Go packages, each within $GO_PACKAGE_LIMIT" "$rc"
+  [ "$rc" -eq 0 ] || echo "$out" | go_failure_text
 }
 
 # Release packaging: only the release run (--slow all) selects this shard (smoke-map.json "release").

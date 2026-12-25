@@ -128,6 +128,14 @@ class TestLists(unittest.TestCase):
         change(smoke_map, tests)
         return checker.fast_problems(tests, smoke_map)
 
+    def test_a_slow_go_name_that_is_gone_goes_red(self):
+        smoke, smoke_map, tests = self.real()
+        self.assertEqual(checker.check(tests, smoke, smoke_map), [])
+        smoke_map["slow_go"]["./cmd/agent-bus"]["TestRenamed"] = 3
+        smoke_map["slow_go"]["./internal/gone"] = 50
+        self.assertEqual([p.split(";")[0] for p in checker.check(tests, smoke, smoke_map)],
+                         ["slow_go ./cmd/agent-bus: no test TestRenamed", "slow_go ./internal/gone: no such package with tests"])
+
     def test_a_launcher_or_mcp_file_outside_every_fast_list_goes_red(self):
         def drop(smoke_map, tests):
             for entry in smoke_map["fast"]["mcp_rpc"]:

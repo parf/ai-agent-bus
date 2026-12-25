@@ -113,6 +113,21 @@ def whole_suites(root, config, paths):
             or any(path.startswith(tuple(row.get('whole_paths', ()))) for path in paths)]
 
 
+def whole_go(root, config, paths, levels):
+    # A landing runs all tests of each Go package it changes: (those packages, the ones too slow for that, the tests
+    # left out). What a fast list that runs already has whole is not run twice. src/clients/go is client_go's.
+    src, slow, changed = root/'src', config.get('slow_go', {}), set()
+    for path in paths:
+        if path.startswith(('src/cmd/', 'src/internal/', 'src/clients/fixture/')):
+            folder = next(p for p in (root/path).parents if p == src or any(p.glob('*_test.go')))
+            changed.add('./' + folder.relative_to(src).as_posix())
+    changed -= {arg for check, rows in config['fast'].items() if levels[check] == 'fast' for row in rows
+                if row['argv'][:2] == ['go', 'test'] and not any(a.startswith('-run') for a in row['argv']) for arg in row['argv']}
+    changed.discard('./.')
+    late = {package for package in changed if isinstance(slow.get(package), (int, float))}
+    return sorted(changed - late), sorted(late), sorted(name for p in changed - late for name in slow.get(p, ()))
+
+
 def plan(root, mode, targets='', paths=None):
     config = json.loads((root/'src/smoke-map.json').read_text())
     paths = changed(root) if paths is None else paths
@@ -205,11 +220,13 @@ def plan(root, mode, targets='', paths=None):
     for check in levels:
         if levels[check] == 'fast' and check not in config['fast']:
             levels[check] = 'skip'
-    release_only, whole = [], []
+    release_only, whole, go = [], [], ([], [], [])
     if mode == 'fast' and not targets and general_paths:
         release_only = use_owned_sets(root, config, general_paths, levels)
         whole = whole_suites(root, config, general_paths)
         levels.update(dict.fromkeys(whole, 'normal'))
+        go = whole_go(root, config, general_paths, levels)
+        levels['go_packages'] = 'fast' if go[0] or go[1] else 'skip'
     # Stateful core sections share fixture prerequisites; retain those at fast.
     if any(level in ('normal','slow') for check,level in levels.items() if check.startswith('core_')):
         for check in levels:
@@ -221,7 +238,7 @@ def plan(root, mode, targets='', paths=None):
             if levels[check] != 'skip':
                 levels[check] = 'fast' if check in config['fast'] else 'skip'
     return {'action': 'checks', 'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels,
-            'agents_only': agents_only, 'release_only': release_only, 'whole': whole}
+            'agents_only': agents_only, 'release_only': release_only, 'whole': whole, 'go': go}
 
 
 if __name__ == '__main__':
@@ -239,6 +256,8 @@ if __name__ == '__main__':
         rows += f"@action\t{result['action']}\n"
     if result.get('whole'):
         rows += f"@whole\t{' '.join(result['whole'])}\n"
+    for name, words in zip(('@go', '@go_slow', '@go_skip'), result.get('go', ())):
+        rows += f"{name}\t{' '.join(words)}\n"
     Path(args.out).write_text(rows)
     print(f'SELECTION {args.mode.upper()}')
     if result['fallback']:

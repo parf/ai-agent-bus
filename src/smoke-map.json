@@ -64,6 +64,9 @@
     "go_unit": {
       "tags": "ABCDEFGHKMR"
     },
+    "go_packages": {
+      "tags": ""
+    },
     "go_release": {
       "tags": "ABCDEFGHKMR"
     },
@@ -1917,6 +1920,19 @@
         ]
       }
     ]
+  },
+  "slow_go": {
+    "./cmd/agent-bus": {
+      "TestRunKeepsItsNameAndSerialReaderAfterDaemonRestart": 7.5,
+      "TestRunReceiptsOnlyForSlowScripts": 6.1,
+      "TestSmokeInterruptWaitsForALateShard": 3.6,
+      "TestRecoveryReaderProbeBacksOff": 2.4
+    },
+    "./cmd/agent-bus-runner": 50,
+    "./cmd/agent-bus-setup": 53,
+    "./internal/launcher": 55,
+    "./internal/lightclient/app": 69,
+    "./internal/lightclient/backend": 63
   },
   "not_fast": {
     "mcp/face.test.ts": "27 s, mostly waits it asserts; a landing that changes src/mcp runs it whole, as the check face_tests"

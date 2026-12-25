@@ -18,6 +18,7 @@ land on checks that skip it. The map's "not_fast" names a file that does not, wi
 Run from src/: python3 -B check-test-lists.py
 """
 import fnmatch
+import glob
 import json
 import os
 import re
@@ -230,6 +231,19 @@ def fast_problems(tests, smoke_map):
     return problems
 
 
+def slow_go_problems(slow):
+    """A package or test of slow_go that is gone: a renamed test would be left out, or run, unseen."""
+    problems = []
+    for package, tests in slow.items():
+        code = "".join(open(f, encoding="utf-8").read() for f in glob.glob(os.path.join(ROOT, package, "*_test.go")))
+        if not code:
+            problems.append(f"slow_go {package}: no such package with tests; remove or rename the entry")
+        elif isinstance(tests, dict):
+            problems += [f"slow_go {package}: no test {name}; remove or rename it" for name in tests
+                         if not re.search(rf"^func {name}\(", code, re.M)]
+    return problems
+
+
 def check(tests=None, smoke=None, smoke_map=None, named_code=None):
     """The problems found, as lines; none means every test file is accounted for."""
     tests = test_files() if tests is None else tests
@@ -253,7 +267,7 @@ def check(tests=None, smoke=None, smoke_map=None, named_code=None):
     for glob, file, snippet in DIRECTORY_RULES:
         if snippet not in (smoke_code if file == "smoke.sh" else code_of(file)):
             problems.append(f"DIRECTORY_RULES {glob}: {file} no longer holds its command")
-    return problems + fast_problems(tests, smoke_map)
+    return problems + fast_problems(tests, smoke_map) + slow_go_problems(smoke_map.get("slow_go", {}))
 
 
 def main():
