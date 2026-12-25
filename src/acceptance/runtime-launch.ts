@@ -439,7 +439,7 @@ try {
     // The processes that make the session: launcher, runtime TUI, its server and the MCP face.
     // Runtimes also start short-lived helpers of their own, which may come and go.
     const role = (p: number) => argv(p).join(" ");
-    const siblingProcs = [sibling.proc.pid, ...descendants(sibling.proc.pid).filter(p => /--remote|attach|--mcp-config| app-server | serve |mcp\/server\.(js|ts)$/.test(role(p)))];
+    const siblingProcs = [sibling.proc.pid, ...descendants(sibling.proc.pid).filter(p => /--remote|attach|--mcp-config| app-server | serve |mcp\/server\.(js|ts)$|^(\S*\/)?agent-bus connector\b/.test(role(p)))];
     say(`sibling core processes ${siblingProcs.map(p => `${p}: ${role(p).slice(0, 80)}`).join("; ")}`);
     const siblingAlive = async (what: string) => {
       check(sibling.proc.exitCode === null && aliveNow(siblingProcs).length === siblingProcs.length, `the separate session keeps its launcher, runtime, server and face after ${what} (${siblingProcs.length})`);

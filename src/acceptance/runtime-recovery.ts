@@ -134,7 +134,8 @@ async function ready(label: string) {
 }
 
 // ---- Claude's disposable signed-in profile ---------------------------------
-const runtimeEnv: Record<string, string> = { HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: join(home, "cache") };
+// AB_LAUNCHER: what is tested here, in that launcher's own words, whatever an ab-* script runs by default.
+const runtimeEnv: Record<string, string> = { AB_LAUNCHER: "old", HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: join(home, "cache") };
 if (runtime === "claude") {
   mkdirSync(config, { mode: 0o700 });
   copyFileSync(join(signedIn, ".credentials.json"), join(config, ".credentials.json"));
@@ -343,7 +344,8 @@ try {
   await exchange(3);
 
   phase = "face-kill";
-  const faceProcs = () => descendants(proc!.pid).filter(p => /^\S*bun \S*mcp\/server\.(js|ts) ?$/.test(cmdline(p)));
+  // Today's launcher has a bun face; the one inside agent-bus has a connector.
+  const faceProcs = () => descendants(proc!.pid).filter(p => /^\S*bun \S*mcp\/server\.(js|ts) ?$|^(\S*\/)?agent-bus connector\b/.test(cmdline(p)));
   const faces = faceProcs();
   check(faces.length === 1, `one MCP face under the runtime (${faces})`);
   let mark = output.length;
