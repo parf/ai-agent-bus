@@ -22,7 +22,7 @@ Owner, 2026-12-25: many programs already work on the bus, and each repeats its o
 | **Outside sign-in:** people enter the bus through another system | the outside system | a person uses the account they already have; the bus still decides what they may do |
 | **The bus as a sign-in system:** other programs let people in through the bus | the bus | people and groups are kept in one place |
 
-Outside sign-in comes first. Its OAuth2 part is already planned in [R1.2](../R1.2/oauth-login.md#sign-in-with-an-outside-provider); this page adds the common layer around it.
+Which comes first is [open](#not-yet-decided). The OAuth2 part of outside sign-in is already planned in [R1.2](../R1.2/oauth-login.md#sign-in-with-an-outside-provider); this page adds the common layer around it.
 
 ## The common layer
 
@@ -64,15 +64,23 @@ How a person proves who they are:
 
 - **No forced sign-in, ever.** Owner, 2026-12-25: people set up their services, and those must not stop working while the person is with the company; "for us this is critical". A sign-in has no end date, and every check runs without the person.
 - **Daily check, proposed by the owner:** only Users that came from an outside system are checked once a day, whether they are still active there. The bus is a secondary system, so an instant reaction is not needed.
-- **The check must also stop the token.** Bus tokens [never expire](../../docs/02-access.md#token-lifetime), so refusing a new sign-in alone leaves the old token working. The existing [inactive User](../../docs/01-identity-and-authority.md#user-states) state refuses all the person's tokens, and an administrator can undo it.
-- **The person is turned off at once; their services keep running until handed over.** Owner, 2026-12-25, "for now". This is new work: today an [inactive User](../../docs/01-identity-and-authority.md#user-states) makes every record they own inactive too, so services others rely on would stop.
+- **Sign-in is closed, the person is not banned.** Owner, 2026-12-25: add a way to close a person's sign-in so that everything that exists keeps working but they cannot come in. The daily check uses it, and an administrator can set or undo it by hand. This is a new state between active and [inactive](../../docs/01-identity-and-authority.md#user-states), which stays for a real ban.
+
+| | Active | Sign-in closed (new) | Inactive (today's ban) |
+|---|---|---|---|
+| The person comes in | yes | no | no |
+| Their agents, services and groups work | yes | yes | no |
+
+- **What "closed" refuses, proposed:** bus tokens [never expire](../../docs/02-access.md#token-lifetime) and the person's own token is a way in, so it is refused too, with their web sessions, SSH and keys. It also takes away asking for their agents' tokens.
+- **What it cannot stop:** an agent's token the person copied earlier still works, because the agent does. Whoever takes the agent over rotates it, [twice](../../docs/02-access.md#token-lifetime), because one rotation keeps the previous token valid.
 - **Handing over means replacing one person with another.** A transfer already [keeps the service's tokens working](../../docs/01-identity-and-authority.md#ownership), but it moves one record at a time. Moving everything a person owns in one step is part of this work. Personal records and groups named after the person need their own rule.
 - **An unanswered check is not a "left" answer:** a directory that is down must not lock everybody out.
-- **Where a daily check is possible:** LDAP can be asked about anyone. OIDC has no standard question "is this person still active", so each provider needs its own silent way; where there is none, an administrator turns the person off.
+- **Where a daily check is possible:** LDAP can be asked about anyone. OIDC has no standard question "is this person still active", so each provider needs its own silent way; where there is none, an administrator closes the sign-in.
 
 ## Not yet decided
 
+- A script or service that runs on the person's own token, not an agent's: refusing that token when sign-in is closed stops it, and keeping the token leaves the person a way in.
 - Whether outside groups become bus groups.
 - The order. The owner agreed on 2026-12-25 to outside sign-in in R1.2, then the bus as a sign-in system, then LDAP with the daily check and handover. The reason above, given right after, speaks for the bus as a sign-in system first; not confirmed.
 - Whether these programs must still work without the bus, and what sign-in they have then.
-- Who owns a group that comes from LDAP, and what happens to the groups of a person who left: an inactive owner makes them inactive too. Proposed: the daemon Owner owns LDAP groups and only LDAP changes their members; a leaver's groups keep working until handed over, as services do.
+- Who owns a group that comes from LDAP. Proposed: the daemon Owner owns it, and only LDAP changes its members.
