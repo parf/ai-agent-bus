@@ -1059,7 +1059,13 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 	}
 	// `confirm` is a reader that confirms: its value is the message its
 	// session has, and `take=none` confirms that alone
-	// (docs/04-messaging.md#confirmed-hand-over).
+	// (docs/04-messaging.md#confirmed-hand-over). It is for the one
+	// unfiltered reader that does not share, and refused on any other read.
+	if q.Has("confirm") && (filtered || asksOnly || q.Has("share") || q.Has("original_to")) {
+		s.bus.RecordRefusal(inbox)
+		s.reply(w, nil, fmt.Errorf("%w: confirm goes with an unfiltered read that does not share, not with topic, tag, original_to, share or asks", core.ErrBadName))
+		return
+	}
 	if q.Has("take") {
 		if q.Get("take") != "none" || !q.Has("confirm") {
 			s.bus.RecordRefusal(inbox)
