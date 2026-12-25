@@ -178,7 +178,7 @@ def covered(path, code, argvs, ambiguous, smoke_code):
         for d, p in re.findall(r"discover -s (\S+) -p '?([^'\s]+)'?", source):
             if os.path.normpath(d) == directory and fnmatch.fnmatch(name, p):
                 return "discover"
-    for d in re.findall(r"smoke-agent-pool\.py \./(agents/\w+)", code):
+    for d in re.findall(r"smoke-agent-pool\.py \./(agents/[\w-]+)", code):
         if directory == d and fnmatch.fnmatch(name, "*.test.ts"):
             return "pool"
     for glob, file, snippet in DIRECTORY_RULES:
