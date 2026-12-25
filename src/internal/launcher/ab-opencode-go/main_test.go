@@ -33,6 +33,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"--restart", "", 1, "agent-bus: ab-opencode-go has no --restart yet; use ab-opencode\n"},
 		{"--restart=5 x", "", 1, "agent-bus: ab-opencode-go has no --restart yet; use ab-opencode\n"},
 		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: ab-opencode-go cannot start Ask AI yet; use ab-opencode\n"},
+		{"-m x -3", "", 1, "agent-bus: -3 selects another account, which OpenCode does not have\n"},
 		{"serve", "", 1, "agent-bus: the launcher starts and owns the server; give it interactive arguments only\n"},
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh -s ses_1", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
