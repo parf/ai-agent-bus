@@ -214,6 +214,23 @@ its collision suffix, even after a crash or long idle period.
 - A holder that is told to let go can lose one message taken at that instant: reads are at-most-once ([durability](04-messaging.md#durability)), except for a client that asks for [confirmation](04-messaging.md#confirmed-hand-over).
 - The pid in a face mark is checked against its process start time before any signal, so a recycled pid is never signalled.
 
+## Choose the session
+
+A start without any of these takes the session that the [Session row](#smart-launchers) names. The launcher reads them itself, before the runtime does:
+
+| Option | What the launcher does with it |
+|---|---|
+| `ab-claude -n <name>`, `--name` | Makes the session's bus name from it: `-n "Fix the build"` gives `#claude/fix-the-build`, with a number when that name is taken. `AGENT_BUS_NAME` wins over it. It names the session that the start takes, also one that is resumed; Claude gets the option too, as its title. The other three launchers do not read it: use `AGENT_BUS_NAME` there |
+| `ab-claude -r <id or title>`, `--resume` | Finds the one session of this directory with that ID or title and gives Claude its ID. Refused without a value, and when none or several match |
+| `ab-claude -c`, `--continue` | The same as a start without it: the launcher picks the session and gives Claude its ID |
+| `ab-claude --session-id <uuid>` | Opens a new session under that ID. Refused when it is no UUID, or names a session that another launcher has open or that Ask AI opened |
+| `ab-codex resume <id or title>` | As `ab-claude -r`. `resume` alone, also with `--last`, is the same as a start without it |
+| `ab-opencode -s <id or title>`, `--session` | As `ab-claude -r`. `-c` and `--continue` are the same as a start without them |
+| `ab-agy -r <id>`, `--resume`, `--conversation` | Resumes the conversation with that ID; a title is refused. With `-c` or `--continue` agy itself picks its latest conversation |
+
+- This holds with the bus configured. Without one, the options go to the runtime.
+- `--fresh` goes with none of them that pick a session ([start fresh](#start-fresh)).
+
 ## Start fresh
 
 - A start resumes the session bound to its name. `--fresh` starts that name in a new session instead.
@@ -227,9 +244,8 @@ its collision suffix, even after a crash or long idle period.
 | `--fresh` with no bus configured | Refused: a plain runtime start binds no name |
 | `--fresh` against a live name | The same refusal as any start; `--take-over` is what takes a live name |
 
-Resume the old conversation by its ID with `--resume <id>` (or the runtime's own selector).
+Resume the old conversation by its ID ([choose the session](#choose-the-session)).
 
-- With the bus configured, `ab-claude --resume <title>` finds the one session with that title and passes Claude its ID.
 - With the bus configured, a Claude, Codex or OpenCode session that [Ask AI](user/ask-ai.md#which-cli-it-runs) opened is never resumed: a start passes over it, and a selector that names it is refused. A start with no bus configured continues the runtime's own latest session.
 - A saved session binding that cannot be read refuses a start that needs it, and names its file; remove the file to go on.
 

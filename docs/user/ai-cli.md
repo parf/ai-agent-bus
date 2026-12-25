@@ -50,6 +50,7 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 ```
 
 - Start with a request: `ab-claude -- "fix the build"`. The other three take `--` too ([what `--` does](../06-launchers.md#smart-launchers)).
+- `ab-claude -n "Fix the build"` names the session: on the bus it is `#claude/fix-the-build`. To name it in the others, or to go back to an earlier session, see [choose the session](../06-launchers.md#choose-the-session).
 - `ab-claude --help` lists the launcher's own options: another account (`-2`), tags, restart after a crash.
 - **A name that a running session holds is refused.** `ab-claude --take-over` moves it to the new session; the old one keeps its conversation and says that it lost the name ([one live session per name](../06-launchers.md#one-live-session-per-name)).
 
