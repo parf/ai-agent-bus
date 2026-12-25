@@ -1,0 +1,219 @@
+package opencode
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+)
+
+const password = "the-password"
+
+// fake answers as OpenCode 2 does: under /api, with the answer under "data". It
+// refuses what OpenCode would not understand.
+type fake struct {
+	asked   []string
+	prompts []map[string]any
+	list    string
+	broken  map[string]int // status by path
+}
+
+func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if user, pass, _ := r.BasicAuth(); user != "opencode" || pass != password {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	f.asked = append(f.asked, r.Method+" "+r.URL.RequestURI())
+	if status := f.broken[r.URL.Path]; status != 0 {
+		w.Header().Set("Location", "/api/config")
+		w.WriteHeader(status)
+		io.WriteString(w, "no: a private text")
+		return
+	}
+	say := func(data string) { fmt.Fprintf(w, `{"data":%s}`, data) }
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/config":
+		say("[]")
+	case "GET /api/session":
+		say(f.list)
+	case "POST /api/session":
+		say(`{"id":"ses_new","title":null}`)
+	case "GET /api/session/ses_1":
+		say(`{"id":"ses_1","title":"A title"}`)
+	case "POST /api/session/ses_1/prompt":
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "bad", http.StatusBadRequest)
+			return
+		}
+		f.prompts = append(f.prompts, body)
+		say(`{"id":"msg_1"}`)
+	case "POST /api/session/ses_1/interrupt":
+		say(`{"interrupted":true}`)
+	case "POST /api/experimental/session/ses_1/wait":
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func client(t *testing.T, f *fake) *Client {
+	server := httptest.NewServer(f)
+	t.Cleanup(server.Close)
+	return New(server.URL, password, func() error { return nil })
+}
+
+func TestSessions(t *testing.T) {
+	f := &fake{list: `[
+		{"id":"ses_3","title":"Newest","location":{"directory":"/work/"}},
+		{"id":"ses_child","title":"A subagent's","parentID":"ses_3"},
+		{"id":"ses_other","title":"Elsewhere","location":{"directory":"/other"}},
+		{"id":"ses_1","title":null}]`}
+	c := client(t, f)
+	got, err := c.Sessions(t.Context(), "/work")
+	if want := []Session{{"ses_3", "Newest"}, {"ses_1", ""}}; err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if _, err := c.Sessions(t.Context(), "/a b&c"); err != nil || f.asked[1] != "GET /api/session?parentID=null&directory=%2Fa+b%26c" {
+		t.Fatalf("asked %q, %v", f.asked, err)
+	}
+	for _, list := range []string{"null", "{}", `[{"title":"no ID"}]`, `[{"id":"--server=http://x"}]`} {
+		f.list = list
+		if got, err := c.Sessions(t.Context(), "/work"); err == nil {
+			t.Errorf("%s gave %v", list, got)
+		}
+	}
+}
+
+func TestOneSession(t *testing.T) {
+	f := &fake{}
+	c := client(t, f)
+	if s, err := c.NewSession(t.Context()); err != nil || s != (Session{ID: "ses_new"}) {
+		t.Fatalf("got %v, %v", s, err)
+	}
+	if title, err := c.Title(t.Context(), "ses_1"); err != nil || title != "A title" {
+		t.Fatalf("got %q, %v", title, err)
+	}
+	if err := c.Prompt(t.Context(), "ses_1", "Hello <you>\nthere", "m1"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"text": "Hello <you>\nthere", "delivery": "queue", "metadata": map[string]any{"source": "agent-bus", "message_id": "m1"}}
+	if len(f.prompts) != 1 || !reflect.DeepEqual(f.prompts[0], want) {
+		t.Fatalf("got %v", f.prompts)
+	}
+	f.asked = nil
+	if err := c.Interrupt(t.Context(), "ses_1"); err != nil {
+		t.Fatal(err)
+	}
+	// Idle is asked for only after the turn was told to end.
+	if want := []string{"POST /api/session/ses_1/interrupt?resume=false", "POST /api/experimental/session/ses_1/wait"}; !reflect.DeepEqual(f.asked, want) {
+		t.Fatalf("asked %q", f.asked)
+	}
+}
+
+func TestNoIsAnError(t *testing.T) {
+	for _, status := range []int{302, 400, 500} {
+		f := &fake{broken: map[string]int{"/api/session/ses_1/prompt": status, "/api/session/ses_1/interrupt": status}}
+		c := client(t, f)
+		err := c.Prompt(t.Context(), "ses_1", "a private text", "m1")
+		var no *Refused
+		if !errors.As(err, &no) || no.Status != status || strings.Contains(err.Error(), "private") {
+			t.Errorf("%d: %v", status, err)
+		}
+		if err := c.Interrupt(t.Context(), "ses_1"); err == nil {
+			t.Errorf("%d: a turn that goes on counts as ended", status)
+		}
+		if len(f.asked) != 2 {
+			t.Errorf("%d: asked %q: a redirect was followed, or the wait was asked for", status, f.asked)
+		}
+	}
+}
+
+func TestReady(t *testing.T) {
+	f := &fake{}
+	if err := client(t, f).Ready(t.Context()); err != nil || len(f.asked) != 1 {
+		t.Fatalf("asked %q, %v", f.asked, err)
+	}
+	// It is still starting.
+	f = &fake{broken: map[string]int{"/api/config": 503}}
+	c := client(t, f)
+	checks := 0
+	c.check = func() error {
+		if checks++; checks == 3 {
+			delete(f.broken, "/api/config")
+		}
+		return nil
+	}
+	if err := c.Ready(t.Context()); err != nil || checks != 3 {
+		t.Fatalf("%d checks, %v", checks, err)
+	}
+}
+
+type never struct{}
+
+func (never) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("not yet") }
+
+func TestReadyGivesUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New("http://127.0.0.1:1", password, func() error { return nil })
+		c.http.Transport = never{}
+		began := time.Now()
+		if err := c.Ready(t.Context()); err == nil || err.Error() != "the OpenCode server did not become ready" {
+			t.Fatalf("got %v", err)
+		}
+		if took := time.Since(began); took != readyWait {
+			t.Fatalf("it took %s", took)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := c.Ready(ctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("got %v", err)
+		}
+	})
+}
+
+// The password goes nowhere once the server is not ours any more, to no proxy,
+// and into no text.
+func TestPasswordStaysHere(t *testing.T) {
+	proxied := false
+	proxy := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { proxied = true }))
+	defer proxy.Close()
+	for _, name := range []string{"HTTP_PROXY", "http_proxy", "ALL_PROXY"} {
+		t.Setenv(name, proxy.URL)
+	}
+	f := &fake{list: "[]"}
+	c := client(t, f)
+	if p := c.http.Transport.(*http.Transport).Proxy; p != nil {
+		t.Fatal("it asks for a proxy")
+	}
+	if _, err := c.Sessions(t.Context(), "/work"); err != nil || proxied {
+		t.Fatalf("proxied %v, %v", proxied, err)
+	}
+	f.asked = nil
+	gone := errors.New("not ours")
+	c.check = func() error { return gone }
+	_, listed := c.Sessions(t.Context(), "/work")
+	_, made := c.NewSession(t.Context())
+	_, titled := c.Title(t.Context(), "ses_1")
+	for _, err := range []error{listed, made, titled, c.Ready(t.Context()), c.Prompt(t.Context(), "ses_1", "x", "m"), c.Interrupt(t.Context(), "ses_1")} {
+		if err != gone {
+			t.Errorf("got %v", err)
+		}
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("asked %q", f.asked)
+	}
+	for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+		if text := fmt.Sprintf(format, c); strings.Contains(text, password) {
+			t.Errorf("%s shows it: %s", format, text)
+		}
+	}
+}
