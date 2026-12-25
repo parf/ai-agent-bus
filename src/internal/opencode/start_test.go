@@ -47,6 +47,7 @@ func TestParseArgs(t *testing.T) {
 		{"--model m --auto hello", Args{Rest: []string{"--model", "m", "--auto", "hello"}}},
 		{"--dir /work -c --auto", Args{Dir: "/work", Selects: true, Rest: []string{"--auto"}}},
 		{"--dir=/a=b --continue", Args{Dir: "/a=b", Selects: true}},
+		{"--dir /work", Args{Dir: "/work"}},
 		{"-s ses_1 --auto", Args{Session: "ses_1", Selects: true, Rest: []string{"--auto"}}},
 		{"--session=ses_1", Args{Session: "ses_1", Selects: true}},
 		{"-s=ses_1", Args{Session: "ses_1", Selects: true}},
