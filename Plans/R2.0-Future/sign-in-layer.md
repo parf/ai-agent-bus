@@ -22,6 +22,7 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 | GitHub | OAuth2 only: GitHub [does not issue ID tokens for users](https://docs.github.com/en/apps/github-authentication-discovery-endpoints), so a small adapter asks its API who signed in |
 | LDAP and AD | not OAuth2: its own adapter, by the [LDAP design](ldap-ad.md#one-source-not-two) |
 
+- **New people:** someone in the connected LDAP directory appears on the bus by themselves; for the other providers an administrator's rule decides [who gets in](../R1.2/oauth-login.md#who-gets-in).
 - **For the reverse direction,** offer OIDC first. An LDAP server is worth building only for a named program that can use nothing else.
 
 ## People who left
@@ -36,6 +37,5 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 
 ## Not yet decided
 
-- How an outside account becomes a bus User: [Q475](../R1.2/QUESTIONS.md#open-questions).
 - Whether outside groups become bus groups.
 - Which release takes the layer.

@@ -705,3 +705,13 @@
   > 💬 👤parf (in chat to #ab-ceo, 2026-12-22) local connectors of unix sockets
   >
   > 💬👾 → A small local connector per session, talking to the backend over the Unix socket. No network port.
+
+<a id="Q475"></a>
+
+- ✅ Q475 How an account signed in through an outside provider becomes a bus User: only a User an administrator created and mapped, or a new User on first sign-in, limited by an allowed list
+  - Settled by: the owner
+  > ✅ 💡👾 Both: LDAP people appear by themselves; for Google, Clerk and GitHub only an account the administrator's rule admits appears by itself, and the rest are created by hand.
+  >
+  > 💬 👤parf (in a cloud session, 2026-12-25) Да, да
+  >
+  > 💬👾 → [Who gets in](oauth-login.md#who-gets-in).

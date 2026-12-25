@@ -51,6 +51,7 @@ Migrated 2026-09-13. Related historical rows are consolidated by their owning de
 | Light client: one backend per user, started on demand, for the `ab-*` commands, with very small connectors for channels and apps | [the shape](light-client.md#the-shape), [tasks](TODO.md#light-client) | Owner, in chat to #ab-ceo, 2026-12-22: "one on-demand started backend service for ab-* commands + super lightweight connectors to it for channels/apps/..." |
 | Q480 The light client is in Go, backend and connectors, for now | [language](light-client.md#language), [resolved](resolved.md#Q480) | Owner, 2026-12-22 |
 | Q481 The light client comes to Linux and macOS first, Windows later; revises the 2026-10-30 order | [stages](light-client.md#stages), [resolved](resolved.md#Q481) | Owner, 2026-12-22, relayed by #claude/parf-home |
+| Q475 An outside account gets in by an administrator's rule or by mapping to a User created by hand; LDAP people appear by themselves | [who gets in](oauth-login.md#who-gets-in), [resolved](resolved.md#Q475) | Owner, 2026-12-25 |
 | Q482 Every session reaches the light client backend through a local connector over the Unix socket, no network port | [backend rules](light-client.md#rules-for-the-backend), [resolved](resolved.md#Q482) | Owner, 2026-12-22 |
 | Additional storage backends assigned to R1.1 | [storage](storage.md#backends) | 2026-09-20 owner instruction; implement SQLite first in 0.7 |
 | Registry sync | [definition](registry.md#registry-sync) | D79 |
