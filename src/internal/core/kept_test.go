@@ -79,8 +79,14 @@ func TestAPlainReaderIsNotHandedAKeptMessageTwice(t *testing.T) {
 		t.Fatalf("a plain read beside a kept message took %q, want three", e.Body)
 	}
 	b.mu.Lock()
-	b.inboxes["#svc@h"].kept.at = time.Now().Add(-keptFor)
+	k := b.inboxes["#svc@h"].kept
+	if k != nil {
+		k.at = time.Now().Add(-keptFor)
+	}
 	b.mu.Unlock()
+	if k == nil {
+		t.Fatal("nothing is kept for the confirming reader")
+	}
 	if e := plain(t, b, "#svc@h"); e.Body != "two" {
 		t.Fatalf("a plain read after the kept time took %q, want two", e.Body)
 	}
