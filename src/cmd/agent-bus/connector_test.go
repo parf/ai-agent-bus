@@ -52,9 +52,12 @@ func TestConnectorStartsItsOwnExecutableInTheSelectedPlace(t *testing.T) {
 // Only the attach runs, so the bus needs to prove a name and nothing more.
 type connectorBus struct{ closed *atomic.Bool }
 
-func (connectorBus) Who(context.Context) (string, error)  { return "#parent@h", nil }
-func (connectorBus) Take(context.Context) ([]byte, error) { panic("a refused fork must not read") }
-func (b connectorBus) Close()                             { b.closed.Store(true) }
+func (connectorBus) Who(context.Context) (string, error) { return "#parent@h", nil }
+func (connectorBus) Take(context.Context) ([]byte, bool, error) {
+	panic("a refused fork must not read")
+}
+func (connectorBus) Confirm(string) {}
+func (b connectorBus) Close()       { b.closed.Store(true) }
 
 // Run the CLI against a real backend with one name held. Discovery has to
 // select the scratch bus even though the environment points elsewhere.
