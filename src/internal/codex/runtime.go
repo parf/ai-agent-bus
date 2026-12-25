@@ -616,8 +616,9 @@ func soon(err error) error {
 	return fmt.Errorf("%w: %v", launcher.ErrNotNow, err)
 }
 
-// Tools end with their conversation, as soon as nobody watches it.
-func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsEnd }
+// Tools of a conversation that still runs, such as a helper's, go on after a reset. The
+// next conversation has its own beside them, so nothing waits for their end.
+func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsServe }
 
 // Down is closed when the connection ends, and it does with the server.
 func (r *Runtime) Down() <-chan struct{} { return r.client.Done() }
