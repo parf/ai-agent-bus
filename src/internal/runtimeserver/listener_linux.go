@@ -1,36 +1,25 @@
 package runtimeserver
 
 import (
-	"encoding/binary"
-	"encoding/hex"
 	"net/netip"
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/parf/ai-agent-bus/internal/loopback"
 )
 
 // listens asks the kernel, not whoever answers there, whether child or a process
 // it started listens at that address. Nobody listening yet is no error; somebody
 // else, or somebody who cannot be told, is.
 func listens(at netip.AddrPort, child int) (bool, error) {
+	listeners, err := loopback.Listeners(at)
+	if err != nil {
+		return false, err
+	}
 	sockets := map[string]bool{}
-	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
-		text, err := os.ReadFile(file)
-		if os.IsNotExist(err) && file == "/proc/net/tcp6" {
-			continue // a machine without IPv6
-		} else if err != nil {
-			return false, err
-		}
-		for line := range strings.Lines(string(text)) {
-			fields := strings.Fields(line)
-			if len(fields) < 10 || fields[3] != "0A" {
-				continue
-			}
-			address, port, _ := strings.Cut(fields[1], ":")
-			if n, err := strconv.ParseUint(port, 16, 16); err == nil && uint16(n) == at.Port() && covers(kernelAddr(address), at.Addr()) {
-				sockets["socket:["+fields[9]+"]"] = true
-			}
-		}
+	for _, l := range listeners {
+		sockets["socket:["+l.Inode+"]"] = true
 	}
 	if len(sockets) == 0 {
 		return false, nil
@@ -61,17 +50,4 @@ func listens(at netip.AddrPort, child int) (bool, error) {
 		return false, foreign(at)
 	}
 	return true, nil
-}
-
-// kernelAddr reads an address of /proc/net/tcp: words in the machine's own order.
-func kernelAddr(text string) netip.Addr {
-	b, err := hex.DecodeString(text)
-	if err != nil || len(b)%4 != 0 {
-		return netip.Addr{}
-	}
-	for i := 0; i < len(b); i += 4 {
-		binary.NativeEndian.PutUint32(b[i:], binary.BigEndian.Uint32(b[i:]))
-	}
-	addr, _ := netip.AddrFromSlice(b)
-	return addr
 }

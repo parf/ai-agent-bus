@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -267,25 +266,5 @@ func TestAddress(t *testing.T) {
 		if address != tc.address || (err == nil) != (tc.fault == "") || err != nil && !strings.Contains(err.Error(), tc.fault) {
 			t.Errorf("%q: %q, %v; want %q, %q", tc.output, address, err, tc.address, tc.fault)
 		}
-	}
-}
-
-func TestCovers(t *testing.T) {
-	four, six := netip.MustParseAddr("127.0.0.1"), netip.IPv6Loopback()
-	for _, tc := range []struct {
-		that string
-		ours netip.Addr
-		want bool
-	}{
-		{"127.0.0.1", four, true}, {"0.0.0.0", four, true}, {"::", four, true}, {"::ffff:127.0.0.1", four, true}, {"::ffff:0.0.0.0", four, true},
-		{"127.0.0.2", four, false}, {"::1", four, false}, {"::ffff:127.0.0.2", four, false},
-		{"::1", six, true}, {"::", six, true}, {"0.0.0.0", six, false}, {"127.0.0.1", six, false},
-	} {
-		if got := covers(netip.MustParseAddr(tc.that), tc.ours); got != tc.want {
-			t.Errorf("%s for %s: %v", tc.that, tc.ours, got)
-		}
-	}
-	if !covers(netip.Addr{}, four) {
-		t.Error("an address that cannot be read was passed over")
 	}
 }
