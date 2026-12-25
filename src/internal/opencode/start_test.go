@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
 )
 
 func TestFind(t *testing.T) {
@@ -106,18 +108,24 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPlain(t *testing.T) {
-	for args, want := range map[string]string{
-		"--dir x -m y":      "--continue -m y -- one",
-		"-c":                "--continue -- one",
-		"--session=ses_1 a": "--session ses_1 a -- one",
+	for args, want := range map[string][2]string{
+		"--dir x -m y":      {"--continue -m y -- one", "--continue -m y"},
+		"-c":                {"--continue -- one", "--continue"},
+		"--session=ses_1 a": {"--session ses_1 a -- one", "--session ses_1"},
 	} {
 		own, err := ParseArgs(strings.Fields(args))
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := Plain("/bin/opencode", "/work", own, []string{"--", "one"}, []string{"A=b", "AGENT_BUS_TOKEN=x", "AB_TAB_TITLE=y"})
-		if got := strings.Join(cmd.Args[1:], " "); got != want || cmd.Dir != "/work" || strings.Join(cmd.Env, " ") != "A=b PWD=/work" {
-			t.Errorf("%s: %s in %s with %q", args, got, cmd.Dir, cmd.Env)
+		plain := Plain("/bin/opencode", "/work", launcher.Options{Prompt: []string{"--", "one"}}, own, []string{"A=b", "AGENT_BUS_TOKEN=x", "AB_TAB_TITLE=y"})
+		for i, first := range []bool{true, false} {
+			cmd, err := plain.Command([]string{"T=1"}, first)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Join(cmd.Args[1:], " "); got != want[i] || cmd.Dir != "/work" || strings.Join(cmd.Env, " ") != "A=b PWD=/work T=1" {
+				t.Errorf("%s: %s in %s with %q", args, got, cmd.Dir, cmd.Env)
+			}
 		}
 	}
 }

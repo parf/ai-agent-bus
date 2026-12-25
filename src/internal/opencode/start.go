@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
 )
 
 // Find is the OpenCode to run: OPENCODE_BIN, else the person's own under
@@ -74,16 +76,24 @@ func personal(env []string, dir string) []string {
 }
 
 // Plain is OpenCode where there is no bus: by itself, without a server of the
-// launcher's, in the conversation asked for or else the newest of dir. prompt is what
-// stands from "--" on.
-func Plain(program, dir string, own Args, prompt, env []string) *exec.Cmd {
+// launcher's, in the conversation asked for or else the newest of dir.
+func Plain(program, dir string, options launcher.Options, own Args, env []string) launcher.Plain {
 	which := []string{"--continue"}
 	if own.Session != "" {
 		which = []string{"--session", own.Session}
 	}
-	cmd := exec.Command(program, slices.Concat(which, own.Rest, prompt)...)
-	cmd.Dir, cmd.Env = dir, personal(env, dir)
-	return cmd
+	return launcher.Plain{Runtime: "opencode", Cwd: dir, Options: options, Command: func(more []string, first bool) (*exec.Cmd, error) {
+		args := slices.Concat(own.Rest, options.Prompt)
+		if !first {
+			var err error
+			if args, err = arity.WithoutPrompt(args); err != nil {
+				return nil, err
+			}
+		}
+		cmd := exec.Command(program, append(slices.Clone(which), args...)...)
+		cmd.Dir, cmd.Env = dir, append(personal(env, dir), more...)
+		return cmd, nil
+	}}
 }
 
 // Terminal is the command of the terminal program, in the conversation id of the

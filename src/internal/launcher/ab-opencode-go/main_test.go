@@ -1,11 +1,15 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
 )
 
 func TestMain(m *testing.M) {
@@ -37,7 +41,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh -s ses_1", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--dir nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
-		{"--help", "", 0, help},
+		{"--help", "", 0, launcher.Help("opencode", "")},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)
 		cmd.Dir = home
@@ -49,5 +53,31 @@ func TestWhatItRefuses(t *testing.T) {
 		if locks, _ := filepath.Glob(filepath.Join(home, ".local/state/agent-bus/sessions/*.lock")); len(locks) != 0 {
 			t.Errorf("%q leaves %q", c.args, locks)
 		}
+	}
+}
+
+// Where no bus is to be found: FindBus itself is not asked here, since it may see this machine's.
+func TestPlain(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.MkdirAll(filepath.Join(root, "a/b"), 0o700), os.Symlink(filepath.Join(root, "a/b"), filepath.Join(root, "link"))); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(filepath.Join(root, "link")) // and PWD names the link
+	start, err := plain("/bin/opencode", []string{"--dir", "..", "--restart=3", "-m", "x", "--", "hello"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := start.Command(nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmd.Args[1:], " "); got != "--continue -m x -- hello" || cmd.Dir != filepath.Join(root, "a") || start.Cwd != cmd.Dir || start.Options.Restart != 3*time.Second {
+		t.Errorf("%s in %s, %+v", got, cmd.Dir, start)
+	}
+	if _, err := plain("/bin/opencode", []string{"serve"}); err == nil {
+		t.Error("a server is started for a session in this terminal")
 	}
 }

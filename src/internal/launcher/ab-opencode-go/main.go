@@ -13,19 +13,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
 	"github.com/parf/ai-agent-bus/internal/opencode"
 	"github.com/parf/ai-agent-bus/internal/version"
 )
-
-const help = `ab-opencode-go: ab-opencode in Go, to try. It starts, resumes, resets and takes over as ab-opencode does,
-with the same names and sessions; go back to ab-opencode whenever you like.
-Not here yet, use ab-opencode: Ask AI, a start without a bus, renaming a session.
---fresh, --take-over, --restart, --tag <a,b> and --descr <purpose> work as in ab-opencode --help; other arguments go to OpenCode.
-`
 
 func main() {
 	args := os.Args[1:]
@@ -34,7 +27,7 @@ func main() {
 	}
 	switch {
 	case slices.Contains(args, "-h") || slices.Contains(args, "--help"):
-		fmt.Print(help)
+		fmt.Print(launcher.Help("opencode", ""))
 		return
 	case slices.Contains(args, "-V") || slices.Contains(args, "--version"):
 		fmt.Print(version.Text())
@@ -73,13 +66,17 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	addr, err := launcher.FindBus(os.Getenv)
+	if err != nil {
+		start, bad := plain(program, args)
+		if bad != nil {
+			return 1, bad
+		}
+		return f.RunPlain(start, err), nil // which refuses all but ErrNoBus
+	}
 	tools, err := exec.LookPath("agent-bus")
 	if err != nil {
 		return 1, err
-	}
-	addr, err := launcher.FindBus(os.Getenv)
-	if err != nil {
-		return 1, fmt.Errorf("%w; without a bus, use ab-opencode", err)
 	}
 	claim, err := launcher.NewClaim("opencode", addr, home)
 	if err != nil {
@@ -91,6 +88,23 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 		return 1, errors.Join(err, claim.Locks.Close())
 	}
 	return f.Run(claim, tools, runtime), nil
+}
+
+// plain is the start on a machine without a bus.
+func plain(program string, args []string) (launcher.Plain, error) {
+	options, err := launcher.ParseOptions(args)
+	if err != nil {
+		return launcher.Plain{}, err
+	}
+	own, err := opencode.ParseArgs(options.Args)
+	if err != nil {
+		return launcher.Plain{}, err
+	}
+	dir, err := launcher.Enter(own.Dir)
+	if err != nil {
+		return launcher.Plain{}, err
+	}
+	return opencode.Plain(program, dir, options, own, os.Environ()), nil
 }
 
 func prepare(claim *launcher.Claim, program, tools string, args []string) (*opencode.Runtime, error) {
@@ -106,11 +120,7 @@ func prepare(claim *launcher.Claim, program, tools string, args []string) (*open
 		return nil, errors.New("--fresh starts a new session; it cannot be combined with a resume selector")
 	}
 	if own.Dir != "" {
-		// The same folder must have the same name every time: sessions are found by it.
-		if own.Dir, err = filepath.Abs(own.Dir); err == nil {
-			claim.Cwd, err = filepath.EvalSymlinks(own.Dir)
-		}
-		if err != nil {
+		if err := claim.In(own.Dir); err != nil {
 			return nil, err
 		}
 	}
