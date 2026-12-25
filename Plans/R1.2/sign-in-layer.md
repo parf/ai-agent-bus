@@ -1,7 +1,7 @@
 # One sign-in layer
 
-📌 **TL;DR:** The bus gets one common sign-in layer instead of separate code for each outside system. Google, a company sign-in, Clerk, GitHub and LDAP plug into it, and later the bus can offer the same kind of sign-in to other programs.
-Idea only, not scheduled. Owner, 2026-12-25: a single authorization layer is "the right, good idea, we must not lose it".
+📌 **TL;DR:** The bus gets one common sign-in layer instead of separate code for each outside system. Google, a company sign-in, Clerk, GitHub and LDAP plug into it, and programs such as mdhouse, memex and TaskTrail let people in through the bus.
+Planned for R1.2, not built. Owner, 2026-12-25: a single authorization layer is "the right, good idea, we must not lose it"; the work starts this year, after 1.1.29.
 
 ## Why
 
@@ -22,7 +22,7 @@ Owner, 2026-12-25: many programs already work on the bus, and each repeats its o
 | **Outside sign-in:** people enter the bus through another system | the outside system | a person uses the account they already have; the bus still decides what they may do |
 | **The bus as a sign-in system:** other programs let people in through the bus | the bus | people and groups are kept in one place |
 
-Both are built [at the same time](#order-of-work). The OAuth2 part of outside sign-in is already planned in [R1.2](../R1.2/oauth-login.md#sign-in-with-an-outside-provider); this page adds the common layer around it.
+Both are built [at the same time](#order-of-work). The OAuth2 part of outside sign-in is already planned in [R1.2](oauth-login.md#sign-in-with-an-outside-provider); this page adds the common layer around it.
 
 ## The common layer
 
@@ -32,9 +32,9 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 |---|---|
 | Google, a company sign-in, Clerk | plain OIDC: the same code, different settings ([Clerk as a provider](https://clerk.com/docs/guides/configure/auth-strategies/oauth/single-sign-on)) |
 | GitHub | OAuth2 only: GitHub [does not issue ID tokens for users](https://docs.github.com/en/apps/github-authentication-discovery-endpoints), so a small adapter asks its API who signed in |
-| LDAP and AD | not OAuth2: its own adapter, by the [LDAP design](ldap-ad.md#one-source-not-two) |
+| LDAP and AD | not OAuth2: its own adapter, by the [LDAP design](../R2.0-Future/ldap-ad.md#one-source-not-two) |
 
-- **New people:** someone in the connected LDAP directory appears on the bus by themselves; for the other providers an administrator's rule decides [who gets in](../R1.2/oauth-login.md#who-gets-in).
+- **New people:** someone in the connected LDAP directory appears on the bus by themselves; for the other providers an administrator's rule decides [who gets in](oauth-login.md#who-gets-in).
 - **For the reverse direction,** offer OIDC first. An LDAP server is worth building only for a named program that can use nothing else.
 
 ## Groups from LDAP
@@ -109,5 +109,4 @@ Owner, 2026-12-25: everything may go in parallel, by different teams, in any ord
 ## Not yet decided
 
 - A script or service that runs on the person's own token, not an agent's: refusing that token when sign-in is closed stops it, and keeping the token leaves the person a way in.
-- Which release takes the layer. Outside sign-in is in R1.2; the rest has none.
 - Whether these programs must still work without the bus, and what sign-in they have then.

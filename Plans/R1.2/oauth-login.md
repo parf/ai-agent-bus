@@ -18,7 +18,7 @@ Owner, 2026-12-25 ([Q475](resolved.md#Q475)). Without a rule, anyone with a Goog
 - **By hand:** everybody else signs in only to a User an administrator created and mapped to the account.
 - **No match:** no User and no token.
 - **Proposed detail:** a mail address counts only when the provider says it is verified.
-- For LDAP, whoever is in the connected directory appears by themselves; that source is in the [sign-in layer](../R2.0-Future/sign-in-layer.md#the-common-layer).
+- For LDAP, whoever is in the connected directory appears by themselves; that source is in the [sign-in layer](sign-in-layer.md#the-common-layer).
 
 ## Rules worth keeping
 

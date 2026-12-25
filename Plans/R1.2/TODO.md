@@ -92,6 +92,14 @@ Proposed 2026-12-22; [plan](light-client.md#stages). It splits GO.1, on Linux an
 | ☐ LC.2 | Codex, OpenCode and agy on the backend | Each runtime's tools and delivery checks pass with no bun face running. Mutant: drop the route from a delivered message and the delivery check fails |
 | ☐ LC.3 | `ab-*` [connectors](light-client.md#the-shape) on Linux and macOS | GO.1's acceptance, with its mutants; the terminal is restored after a runtime crash with the backend down |
 
+## Sign-in layer
+
+[Plan](sign-in-layer.md#order-of-work). The other parts get their tasks once SI.1 is agreed.
+
+| ID | Deliverable | Acceptance |
+|---|---|---|
+| ☐ SI.1 | A description of signing in through the bus by OIDC: what a program is given, what it checks, and how an administrator adds a program. No code | The owner accepts it, and the mdhouse, memex and TaskTrail teams each confirm they can move to the bus's users and groups with it |
+
 ## Federation
 
 `RF` labels federation work moved from R1; it allocates no question IDs.

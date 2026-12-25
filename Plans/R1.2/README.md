@@ -21,6 +21,7 @@ of the stage are marked in [the catalogue](services.md#the-catalogue). Tools bui
 | Agent credentials | [Agent-to-agent credentials](access.md#agent-to-agent) |
 | Contact routes | [Contact routes](people.md#how-to-reach-a-person) |
 | Voice agent | [Voice agent](voice-agent.md#voice-agent), with the owner's credit-union sample |
+| One sign-in layer | [Plan](sign-in-layer.md#one-sign-in-layer), owner 2026-12-25; [task](TODO.md#sign-in-layer) |
 | Outside sign-in (OAuth2) | [Sign in with an outside provider](oauth-login.md#sign-in-with-an-outside-provider), owner 2026-12-17 |
 | Asana and Linear | [Work trackers](trackers.md#work-trackers) |
 | Fetch engines | [Plan](fetch-engines.md#fetch-engines), owner 2026-12-18; [FE.1–FE.2](TODO.md#fetch-engines) |
