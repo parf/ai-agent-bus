@@ -28,7 +28,7 @@ import { superviseDelivery as superviseDeliveryOf, sleep, RENAME_READER_RETRY_MS
 import { pushBinders, quitInOrder, unsentNotices } from "./push-binding.ts";
 import type { Held } from "../mcp/push.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
-import { loopbackDirect } from "../mcp/loopback.ts";
+import { loopbackDirect } from "../agents/shared/loopback.ts";
 import { lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, resumeByID, claudeTitle, sameBase, type Session } from "./sessions.ts";

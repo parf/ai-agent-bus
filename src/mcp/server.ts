@@ -25,7 +25,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { markFace, markFork, holders, evict } from "./face-mark.ts";
-import { loopbackDirect } from "./loopback.ts";
+import { loopbackDirect } from "../agents/shared/loopback.ts";
 import { cards, descriptor, read } from "./resources.ts";
 import descriptions from "./tools.yaml";
 import general from "./instructions.yaml";

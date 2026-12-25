@@ -21,7 +21,7 @@ import { tlsDir } from "../web/config.ts";
 import { X509Certificate } from "node:crypto";
 import { isIP } from "node:net";
 import { addAdminPrompts } from "./admin-skills.ts";
-import { loopbackDirect } from "./loopback.ts";
+import { loopbackDirect } from "../agents/shared/loopback.ts";
 import { version } from "./version.ts";
 import { runningFromUserInstall, userStateSocketDir } from "./bus.ts";
 import { statSync } from "node:fs";

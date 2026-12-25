@@ -7,7 +7,7 @@
 // answers a result, and one boundary turns it into text or JSON: nothing of the login, of an address or
 // of a stack leaves the agent.
 import { Bus, type Message } from "../../clients/typescript/src/index.js";
-import { loopbackDirect } from "../../mcp/loopback.ts";
+import { loopbackDirect } from "../shared/loopback.ts";
 import { parseEnvFile } from "../shared/envfile.js";
 import { dispatchAsk } from "../shared/metadata.ts";
 import { ChatPort, ChatSubscriptions, KINDS, staff, subscriptionList } from "../shared/subscription-port.ts";

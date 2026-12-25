@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { claudeHook, CodexState, opencodeEvent, readTail, STOP_MARK, type TabState } from "./state-events.ts";
 import { HOOK_EVENTS, HOOK_TIMEOUT_S, withStateHooks } from "./claude-hooks.ts";
-import { loopbackNoProxy } from "../mcp/loopback.ts";
+import { loopbackNoProxy } from "../agents/shared/loopback.ts";
 import { serveControl } from "./control.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode, SSE_LINE_MAX } from "../mcp/opencode.ts";
@@ -247,7 +247,7 @@ test("after loopbackDirect every loopback address is called directly, by a child
   const [v4, v6, second] = servers.map(s => s.port);
   const own = [`http://127.0.0.1:${v4}/`, `http://localhost:${v4}/`, `http://[::1]:${v6}/`, ...(second ? [`http://127.0.0.2:${second}/`] : [])];
   const calls = `for (const u of ${JSON.stringify([...own, "http://bus.example.invalid/"])}) console.log(await fetch(u).then(r => r.text(), String));`;
-  const program = `import { loopbackDirect } from ${JSON.stringify(new URL("../mcp/loopback.ts", import.meta.url).pathname)};
+  const program = `import { loopbackDirect } from ${JSON.stringify(new URL("../agents/shared/loopback.ts", import.meta.url).pathname)};
     loopbackDirect(); ${calls} const child = Bun.spawn([process.execPath, "-e", ${JSON.stringify(calls)}], { stdout: "inherit", env: { ...process.env } }); await child.exited;`;
   const rest = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/_proxy$/i.test(k))); // this test names its own
   try {
