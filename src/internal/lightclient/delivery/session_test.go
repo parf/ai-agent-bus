@@ -941,6 +941,7 @@ func TestAMessageCutOffBeforeItIsWrittenOutlivesItsBackend(t *testing.T) {
 	only := d.send(t, protocol.Envelope{Body: "only"})
 	c.gone()
 	c.logged("#face@h: detached")
+	time.Sleep(300 * time.Millisecond) // for the end of that session's work, which comes after the line
 	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
