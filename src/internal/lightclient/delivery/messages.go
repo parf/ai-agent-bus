@@ -174,12 +174,16 @@ func routed(e protocol.Envelope) string {
 // handed is a message for a launcher that hands it to the conversation itself, as
 // for Codex and OpenCode: launcher.Message. Its text is today's launchers'
 // (sidecarMessage in src/mcp/messages.ts), and each field is one line.
-func (m message) handed() []byte {
+func (m message) handed(again bool) []byte {
+	text := routed(m.Envelope)
+	if again {
+		text = maybeShown + text
+	}
 	return encode(struct {
 		ID   string `json:"message_id"`
 		From string `json:"from"`
 		Text string `json:"text"`
-	}{ascii(m.ID), Label(m.From), routed(m.Envelope)})
+	}{ascii(m.ID), Label(m.From), text})
 }
 
 // notification is what Claude Code takes from a channel. It shows the fields of

@@ -228,6 +228,59 @@ func TestOnlyWhatWasSentCounts(t *testing.T) {
 	}
 }
 
+// The bus hands out again what this backend keeps for a session whose connector has
+// ended. The next session of the name gets it once that one is over, with a word if it
+// may have been shown. Until then the bus hears that it is done with, and only that
+// session can still be shown it.
+func TestTheBusHandsOutWhatAnotherSessionHadInHand(t *testing.T) {
+	runs, ended := httptest.NewServer(http.NotFoundHandler()), httptest.NewServer(http.NotFoundHandler())
+	defer runs.Close()
+	ended.Close()
+	for _, c := range []struct {
+		what, launcher string
+		again, sent    bool
+		gets, marked   bool
+	}{
+		{"its launcher runs", runs.URL, false, true, false, false},
+		{"its launcher runs, and it was sent nothing", runs.URL, false, false, false, false},
+		{"its launcher has ended", ended.URL, false, true, true, true},
+		{"its launcher has ended, and it was sent nothing", ended.URL, false, false, true, false},
+		{"its launcher has ended, and one before it may have been shown it", ended.URL, true, false, true, true},
+		{"it had no launcher", "", false, true, true, true},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			b, s := New(Options{Log: new(syncLog)}), &Session{attach: link.Attach{Attachment: "next"}}
+			was := holder{s.id, "old"}
+			b.held[was] = &held{id: "m", kept: true, again: c.again, sent: c.sent, by: link.Attach{ControlAddr: c.launcher}}
+			h, old, owed := b.hold(s, []byte(`{"message_id":"m"}`), true, true), b.held[was], b.owed[s.id]
+			if c.gets && (h == nil || h != b.held[s.holder()] || h.again != c.marked || old != nil || owed != "") {
+				t.Errorf("the next one gets %+v; kept for the old one: %+v; done with: %q", h, old, owed)
+			}
+			if !c.gets && (h != nil || old == nil || owed != "m") {
+				t.Errorf("the next one gets %+v; kept for the old one: %+v; done with: %q", h, old, owed)
+			}
+		})
+	}
+}
+
+// A launcher that hands messages on knows what its earlier bus tools brought it, so its
+// next ones bring it without a word. Another launcher does not know it.
+func TestOnlyAnotherLauncherIsToldThatAMessageMayNotBeNew(t *testing.T) {
+	launcher := httptest.NewServer(http.NotFoundHandler())
+	of := func(attachment, addr string) *Session {
+		return &Session{attach: link.Attach{Attachment: attachment, Runtime: "codex", ControlAddr: addr, Control: link.NewSecret("k")}}
+	}
+	b, first, second, other := New(Options{Log: new(syncLog)}), of("first", launcher.URL), of("second", launcher.URL), of("other", "http://127.0.0.1:1")
+	b.held[first.holder()] = &held{id: "m", kept: true, sent: true, by: first.attach}
+	if b.passOn(second); b.held[second.holder()] == nil || b.held[second.holder()].again {
+		t.Errorf("the next one of the same launcher gets %+v", b.held[second.holder()])
+	}
+	launcher.Close()
+	if h := b.hold(other, []byte(`{"message_id":"m"}`), true, true); h == nil || !h.again {
+		t.Errorf("one of another launcher gets %+v", h)
+	}
+}
+
 // A confirm that its connector wrote as its last word counts, although the session was
 // ended before it was read.
 func TestAConfirmBesideTheEnd(t *testing.T) {

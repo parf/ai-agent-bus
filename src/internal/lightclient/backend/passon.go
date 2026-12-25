@@ -45,9 +45,37 @@ func (b *Backend) passOn(s *Session) {
 			continue
 		}
 		delete(b.held, to)
-		h.again, h.sent, h.by = h.again || h.sent, false, s.attach
+		h.by = s.attach
+		if !link.Handed(s.attach.Runtime) { // else its launcher is the same, and knows what it was sent
+			h.again, h.sent = h.again || h.sent, false
+		}
 		b.held[s.holder()] = h
 	}
+}
+
+// elsewhere finds the message id where this backend keeps it for another connector of
+// s's name. The caller holds b.mu.
+func (b *Backend) elsewhere(s *Session, id string) (holder, *held) {
+	for to, h := range b.held {
+		if to.identity == s.id && to != s.holder() && h.id == id && id != "" {
+			return to, h
+		}
+	}
+	return holder{}, nil
+}
+
+// isOver says whether the message id, which the bus has handed to s, was in hand in
+// another session that has ended, as after a quit and a new start. While its launcher
+// runs, it may still come back for it: then only its bus tools have died.
+func (b *Backend) isOver(s *Session, id string) bool {
+	var by link.Attach
+	b.mu.Lock()
+	_, h := b.elsewhere(s, id)
+	if h != nil {
+		by = h.by
+	}
+	b.mu.Unlock()
+	return h != nil && (by.ControlAddr == "" || launcherGone(by))
 }
 
 // watch gives up a message whose connector has ended as soon as its launcher has

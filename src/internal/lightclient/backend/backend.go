@@ -115,7 +115,7 @@ type held struct {
 	id       string      // its message_id
 	kept     bool        // the bus keeps it until a confirm names it
 	by       link.Attach // the connector that it was last taken or kept for
-	sent     bool        // to that connector, as far as this backend knows
+	sent     bool        // to that connector, or to its launcher by an earlier one, as far as this backend knows
 	again    bool        // to an earlier one, so it may have been shown
 	mark     string      // what a delivered copy leaves in the session's state
 	cut      time.Time   // when the last session it was for ended

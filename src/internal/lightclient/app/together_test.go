@@ -337,7 +337,7 @@ func TestAPlannedStopLosesNothingAndRepeatsNothing(t *testing.T) {
 
 // Claude's bus tools die with a message that they have not read yet. The next ones of
 // that session, after /mcp or a reset, get it with a word that it may not be new, and
-// those of another session never do.
+// those of another session do not get it while its launcher runs.
 func TestAKilledConnectorsMessageStaysInItsSession(t *testing.T) {
 	const note = "may have been shown already"
 	for _, c := range []struct {

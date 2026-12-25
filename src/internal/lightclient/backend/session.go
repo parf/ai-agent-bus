@@ -39,6 +39,7 @@ const (
 	// was written. It is in the state from the start and never changes size,
 	// so the block always has room for it.
 	deliveredKey = "link/delivered"
+	nothing      = "none" // its mark until then
 	markSize     = 48
 )
 
@@ -441,7 +442,7 @@ func readFault(err error) error {
 // restored begins the session's work: its state is known, so its face can use it.
 func (s *Session) restored() error {
 	if _, ok := s.state.Get(deliveredKey); !ok {
-		if err := s.save(link.Change{Key: deliveredKey, Value: mark("none")}); err != nil {
+		if err := s.save(link.Change{Key: deliveredKey, Value: mark(nothing)}); err != nil {
 			return err
 		}
 	}
@@ -457,6 +458,12 @@ func (s *Session) restored() error {
 }
 
 func mark(text string) []byte { return []byte(fmt.Sprintf("%-*s", markSize, text)) }
+
+// written says whether this connector was ever written a message, by any backend.
+func (s *Session) written() bool {
+	v, _ := s.State(deliveredKey)
+	return string(v) != string(mark(nothing))
+}
 
 // markOf is what a delivered message leaves in its session's state. It is the
 // message's own, so a later backend that is handed it again by the bus knows it
@@ -584,7 +591,9 @@ func (s *Session) inbox() {
 			s.b.owe(s.id, taken.Owe)
 			s.b.mu.Unlock()
 		}
-		envelope, again := taken.Envelope, taken.Again
+		// What the bus hands out again after this connector was written the one before it
+		// was for this connector, and never written.
+		envelope, again := taken.Envelope, taken.Again && !s.written()
 		if !errors.Is(err, ErrHeld) || time.Since(began) >= s.b.opts.readSure {
 			heldSince = time.Time{}
 		}
@@ -596,11 +605,9 @@ func (s *Session) inbox() {
 			// Handed out again by the bus, after an earlier backend took it and
 			// ended without a word, or after a restart of the bus that does not
 			// say so: its mark says whether the runtime has it.
-			if v, ok := s.State(deliveredKey); string(v) == h.mark {
+			if v, _ := s.State(deliveredKey); string(v) == h.mark {
 				s.has(h)
 				continue
-			} else if again && ok && strings.TrimSpace(string(v)) != "" {
-				h.again = false // this connector was there all along, and was never written it
 			}
 			if !s.deliver(h) {
 				return
@@ -879,27 +886,27 @@ func (b *Backend) mayRead(s *Session) bool {
 	return s.reading
 }
 
-// hold ends a read, and keeps the message it brought, if any, from then on.
-// again is a message the bus handed out before, to whichever backend.
+// hold ends a read, and keeps the message it brought, if any, from then on. again is
+// one that an earlier connector may have been written, whichever backend that had.
 func (b *Backend) hold(s *Session, envelope []byte, again, kept bool) *held {
+	var e struct {
+		ID string `json:"message_id"`
+	}
+	_ = json.Unmarshal(envelope, &e)
+	over := kept && b.isOver(s, e.ID)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.reading = false
 	if envelope == nil {
 		return nil
 	}
-	var e struct {
-		ID string `json:"message_id"`
-	}
-	_ = json.Unmarshal(envelope, &e)
-	for to, other := range b.held {
-		// Handed out again by the bus while this backend keeps it for another
-		// connector of the name: that one alone may be shown it (passOn), and the
-		// bus need not keep it any more.
-		if kept && to.identity == s.id && to != s.holder() && other.id == e.ID && e.ID != "" {
+	if to, other := b.elsewhere(s, e.ID); kept && other != nil {
+		if !over { // that one alone may be shown it (passOn), and the bus need not keep it any more
 			b.owe(s.id, e.ID)
 			return nil
 		}
+		delete(b.held, to)
+		again = other.again || other.sent
 	}
 	h := &held{envelope: envelope, id: e.ID, by: s.attach, mark: markOf(s.id, e.ID), again: again, kept: kept}
 	b.held[s.holder()] = h

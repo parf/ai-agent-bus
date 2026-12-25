@@ -94,7 +94,7 @@ func (f face) Notice(text string) []byte {
 // Render makes a message into the line that Claude is sent, or a launcher that
 // hands it on, and what the session's state gains once that is done. Nothing is kept
 // for a launcher: it has said that the message arrived. It knows one by its id, so
-// again says nothing there.
+// again is one that another launcher had, before a quit and a new start.
 func (f face) Render(envelope []byte, again bool) ([]byte, []link.Change) {
 	var m message
 	if err := json.Unmarshal(envelope, &m); err != nil {
@@ -103,7 +103,7 @@ func (f face) Render(envelope []byte, again bool) ([]byte, []link.Change) {
 	if link.Handed(f.d.s.Attach().Runtime) {
 		f.d.mu.Lock()
 		defer f.d.mu.Unlock()
-		return m.handed(), route(f.d.s.Entries(), m.Envelope)
+		return m.handed(again), route(f.d.s.Entries(), m.Envelope)
 	}
 	return m.notification(again), f.d.gains(m)
 }
