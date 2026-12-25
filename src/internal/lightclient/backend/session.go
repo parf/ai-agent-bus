@@ -583,11 +583,12 @@ func (s *Session) inbox() {
 		}
 		if h != nil {
 			// Handed out again by the bus, after an earlier backend took it and
-			// ended without a word: its mark says whether the runtime has it.
-			if v, ok := s.State(deliveredKey); again && string(v) == h.mark {
+			// ended without a word, or after a restart of the bus that does not
+			// say so: its mark says whether the runtime has it.
+			if v, ok := s.State(deliveredKey); string(v) == h.mark {
 				s.has(h)
 				continue
-			} else if again && ok && len(v) > 0 && strings.TrimSpace(string(v)) != "" {
+			} else if again && ok && strings.TrimSpace(string(v)) != "" {
 				h.again = false // this connector was there all along, and was never written it
 			}
 			if !s.deliver(h) {

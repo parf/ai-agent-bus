@@ -42,22 +42,27 @@ type Client struct {
 	mu   sync.Mutex
 	late []json.RawMessage  // taken from the inbox by a tool, and still to be shown
 	wake context.CancelFunc // ends the wait that Take is in
-	// confirm is the message the session has, for the bus to hear at the next
-	// read; taken is the last that the inbox's read brought. Only that one is
-	// kept by the bus (docs/04-messaging.md#confirmed-hand-over).
-	confirm, taken string
-	old            bool // the bus knows no confirm, and hands each message over once
+	// confirm is the message the session has, or that is given up, for the bus
+	// to hear at the next read (docs/04-messaging.md#confirmed-hand-over).
+	confirm string
+	// tools are the messages a tool took, which the bus does not keep: their
+	// confirm would make it hand out the one it does keep again.
+	tools map[string]bool
+	old   bool // the bus knows no confirm, and hands each message over once
 }
 
 const confirmWait = 2 * time.Second // for the bus to hear the last confirm of a session that ends
 
-// Confirm notes that the session has the message the inbox's read brought last,
-// or that it is given up. Any other id, as of a message a tool took, is not the
-// bus's to hear.
+// Confirm notes that the session has a message, or that it is given up, also
+// one an earlier client of the name took. That of a message a tool took is not
+// the bus's to hear.
 func (c *Client) Confirm(id string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if id != "" && id == c.taken {
+	switch {
+	case c.tools[id]:
+		delete(c.tools, id)
+	case id != "":
 		c.confirm = id
 	}
 }
@@ -140,9 +145,6 @@ func (c *Client) Take(ctx context.Context) ([]byte, bool, error) {
 			if c.confirm == confirm {
 				c.confirm = ""
 			}
-			if m != nil {
-				c.taken = m.ID
-			}
 			c.mu.Unlock()
 		}
 		if m != nil { // also when ctx has ended: the inbox has it no more
@@ -205,6 +207,15 @@ func (d *Delivery) Late(raw json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.late = append(c.late, raw)
+	var e struct {
+		ID string `json:"message_id"`
+	}
+	if json.Unmarshal(raw, &e) == nil && e.ID != "" {
+		if c.tools == nil {
+			c.tools = map[string]bool{}
+		}
+		c.tools[e.ID] = true
+	}
 	if c.wake != nil {
 		c.wake() // which loses nothing: see Consume
 	}

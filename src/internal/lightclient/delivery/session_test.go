@@ -110,6 +110,22 @@ type daemon struct {
 	// end without an answer before it reaches the bus
 	cut bool
 	old bool // it answers a read with confirm as a daemon that knows none
+	// fresh has every message look handed over for the first time, as after a
+	// restart of the bus
+	fresh bool
+}
+
+// noAgain takes the mark of a message handed out again off its answer.
+type noAgain struct{ http.ResponseWriter }
+
+func (w noAgain) WriteHeader(code int) {
+	w.Header().Del(api.AgainHeader)
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w noAgain) Write(b []byte) (int, error) {
+	w.Header().Del(api.AgainHeader)
+	return w.ResponseWriter.Write(b)
 }
 
 func newDaemon(t *testing.T) *daemon {
@@ -139,8 +155,11 @@ func newDaemon(t *testing.T) *daemon {
 		name := names[r.Header.Get(api.HeaderToken)]
 		d.mu.Lock()
 		d.seen[r.URL.Path+" "+name]++
-		hold, cut, old := d.hold, d.cut, d.old
+		hold, cut, old, fresh := d.hold, d.cut, d.old, d.fresh
 		d.mu.Unlock()
+		if fresh {
+			w = noAgain{w}
+		}
 		if old && r.URL.Query().Has("confirm") {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadRequest)
@@ -946,4 +965,51 @@ func TestADaemonWithoutConfirmIsReadAsBefore(t *testing.T) {
 	one, two := d.send(t, protocol.Envelope{Body: "one"}), d.send(t, protocol.Envelope{Body: "two"})
 	c.sees(one, two)
 	c.logged("this bus knows no confirm")
+}
+
+// The bus may hand a message out again without saying so, as after its own
+// restart: the connector's state still tells that the session has it.
+func TestAMessageTheSessionHasIsNotShownAgainUnmarked(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	d.mu.Lock()
+	d.fresh = true
+	d.mu.Unlock()
+	c := newSeat(t, d, "1ms").attach().ready()
+	pid := c.pid()
+	var once sync.Once
+	c.mu.Lock()
+	c.delivered = func() (confirm bool) {
+		confirm = true
+		once.Do(func() { _ = syscall.Kill(pid, syscall.SIGKILL); confirm = false })
+		return confirm
+	}
+	c.mu.Unlock()
+	first := d.send(t, protocol.Envelope{Body: "first"})
+	c.sees(first)
+	c.gone()
+	c.attach().ready()
+	second := d.send(t, protocol.Envelope{Body: "second"})
+	c.sees(first, second)
+}
+
+// A backend that gives a message up confirms it to the bus from the client of
+// whichever attachment it has then, which never took that message itself.
+func TestAGivenUpMessageIsConfirmedByAnyClientOfTheName(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	d.send(t, protocol.Envelope{Body: "only"})
+	m, err := d.client(t, "#face@h").Consume(t.Context(), busclient.Read{Wait: time.Second, Confirms: true})
+	if err != nil || m == nil {
+		t.Fatalf("took %v, %v", m, err)
+	}
+	c, err := Open(link.Attach{Name: "#face@h", Token: link.NewSecret(d.token["#face@h"]), Addr: d.addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Confirm(m.ID)
+	c.Close()
+	if again, err := d.client(t, "#face@h").Consume(t.Context(), busclient.Read{Wait: 300 * time.Millisecond, Confirms: true}); again != nil || err != nil {
+		t.Errorf("handed out again: %+v, %v", again, err)
+	}
 }
