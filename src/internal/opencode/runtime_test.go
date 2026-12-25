@@ -198,8 +198,9 @@ func TestDeliver(t *testing.T) {
 	defer server.Close()
 	ours := error(nil)
 	r := &Runtime{client: New(server.URL, password, func() error { return ours })}
+	session := "ses_1"
 	deliver := func() error {
-		return r.Deliver(t.Context(), "ses_1", launcher.Message{ID: "a1", From: "#peer", Text: text})
+		return r.Deliver(t.Context(), session, launcher.Message{ID: "a1", From: "#peer", Text: text})
 	}
 	for _, c := range []struct {
 		status       int
@@ -228,9 +229,15 @@ func TestDeliver(t *testing.T) {
 		}
 	}
 	mu.Lock()
+	status, answer, session = 409, `{"_tag":"ConflictError","message":"m","resource":"msg_a1"}`, "ses_2"
+	mu.Unlock()
+	if err := deliver(); err != nil {
+		t.Errorf("the conversation before a reset has it: %v", err)
+	}
+	mu.Lock()
 	defer mu.Unlock() // no request comes any more
 	want := `/api/session/ses_1/prompt {"delivery":"queue","id":"msg_a1","metadata":{"message_id":"a1","source":"agent-bus"},"text":"` + text + `"}`
-	if len(got) != 7 || slices.ContainsFunc(got, func(one string) bool { return one != want }) {
+	if len(got) != 8 || got[7] != strings.Replace(want, "ses_1", "ses_2", 1) || slices.ContainsFunc(got[:7], func(one string) bool { return one != want }) {
 		t.Errorf("sent %q", got)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
@@ -239,7 +246,7 @@ func TestDeliver(t *testing.T) {
 		t.Errorf("cut off by a reset: %v", err)
 	}
 	ours = errors.New("not ours")
-	if err := deliver(); !errors.Is(err, launcher.ErrNotNow) || len(got) != 7 {
+	if err := deliver(); !errors.Is(err, launcher.ErrNotNow) || len(got) != 8 {
 		t.Errorf("a server that is not ours: %v, asked %d times", err, len(got))
 	}
 	if r.Tools() != launcher.ToolsServe {
