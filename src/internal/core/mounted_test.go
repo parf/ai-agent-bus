@@ -46,7 +46,7 @@ func TestEveryLocalCreatePathRefusesAMountedName(t *testing.T) {
 	}{
 		{"register", func(r protocol.Record) error { _, err := b.Register(r); return err }},
 		{"register-new", func(r protocol.Record) error { _, err := b.RegisterNew(r); return err }},
-		{"register-issuing", func(r protocol.Record) error { _, _, err := b.RegisterIssuing(r, true, nil); return err }},
+		{"register-issuing", func(r protocol.Record) error { _, _, err := b.RegisterIssuing(r, true, nil, nil); return err }},
 	}
 	for _, via := range register {
 		for _, shape := range []struct {

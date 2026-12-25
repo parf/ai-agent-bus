@@ -664,8 +664,12 @@ func (b *Bus) RegisterNew(r protocol.Record) (protocol.Record, error) {
 // mint must only touch the credential store, never call back into Bus: it runs
 // under the hold the record was created in, after the commit that cleared
 // whatever credential the name held, so what it mints is new.
-func (b *Bus) RegisterIssuing(r protocol.Record, createOnly bool, mint func(string, ports.CredentialPair) (string, error)) (protocol.Record, string, error) {
-	iss := &issue{mint: mint}
+//
+// check, when given, runs under the same hold before anything is created, on
+// the registrations that would answer a credential: its error refuses the
+// call and leaves nothing behind. Like mint, it never calls back into Bus.
+func (b *Bus) RegisterIssuing(r protocol.Record, createOnly bool, mint func(string, ports.CredentialPair) (string, error), check func() error) (protocol.Record, string, error) {
+	iss := &issue{mint: mint, check: check}
 	rec, err := b.register(r, false, createOnly, ports.DirectoryProfile{}, iss)
 	return rec, iss.token, err
 }
@@ -674,6 +678,7 @@ func (b *Bus) RegisterIssuing(r protocol.Record, createOnly bool, mint func(stri
 // creates; register fills token.
 type issue struct {
 	mint  func(string, ports.CredentialPair) (string, error)
+	check func() error
 	token string
 }
 
@@ -918,6 +923,12 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	}
 	r.At = time.Now()
 
+	issues := iss != nil && !existed && r.Kind == protocol.KindAgent && caller != r.Owner
+	if issues && iss.check != nil {
+		if err := iss.check(); err != nil {
+			return protocol.Record{}, err
+		}
+	}
 	if enrolled {
 		user := b.users[name]
 		user.Name = name
@@ -953,7 +964,7 @@ func (b *Bus) register(r protocol.Record, enrolled, createOnly bool, profile por
 	if stored, ok := b.records[name]; ok {
 		r = stored
 	}
-	if iss != nil && !existed && r.Kind == protocol.KindAgent && caller != r.Owner {
+	if issues {
 		pair, err := b.pairFor(name)
 		if err == nil {
 			iss.token, err = iss.mint(name, pair)

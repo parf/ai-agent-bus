@@ -675,7 +675,15 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request, caller protoco
 	in.Owner = caller.String()
 	// An agent this call created comes back with its credential, which is
 	// how an Agent starts one for its User (docs/02-access.md#getting-a-token).
-	rec, tok, err := s.bus.RegisterIssuing(in, r.Header.Get("If-None-Match") == "*", s.tokens.IssuePair)
+	// The credential is checked again before an agent that would come with
+	// its token is created, and again as the token is minted.
+	via := credentialOf(r)
+	rec, tok, err := s.bus.RegisterIssuing(in, r.Header.Get("If-None-Match") == "*",
+		s.tokens.IssuePairFor(caller.String(), via), func() error { return s.tokens.Recheck(caller.String(), via) })
+	if errors.Is(err, auth.ErrCredentialGone) {
+		s.refuse(w, http.StatusUnauthorized, "credential", "bad token")
+		return
+	}
 	if err != nil || tok == "" {
 		s.reply(w, rec, err)
 		return

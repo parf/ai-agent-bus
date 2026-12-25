@@ -67,6 +67,20 @@ func (t *Tokens) StartSession(who, via string) (string, error) {
 	return id, nil
 }
 
+// Recheck is ErrCredentialGone when via, the credential a request came with,
+// no longer stands for caller; nil for "", a request no credential made.
+func (t *Tokens) Recheck(caller, via string) error {
+	if via == "" {
+		return nil
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	if !t.standsFor(via, caller) {
+		return ErrCredentialGone
+	}
+	return nil
+}
+
 // standsFor says whether via, a token or a live session, still stands for
 // who. Caller holds the lock.
 func (t *Tokens) standsFor(via, who string) bool {

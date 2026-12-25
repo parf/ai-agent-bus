@@ -34,8 +34,13 @@ func (b *heldBody) Close() error { return nil }
 // tokenAfter sends POST /token with cred, runs between once the headers were
 // accepted and before the body is read, and returns the answer.
 func tokenAfter(h http.Handler, cred, body string, between func()) *httptest.ResponseRecorder {
+	return postAfter(h, "/token", cred, body, between)
+}
+
+// postAfter is tokenAfter for any path.
+func postAfter(h http.Handler, path, cred, body string, between func()) *httptest.ResponseRecorder {
 	held := &heldBody{body: strings.NewReader(body), reached: make(chan struct{}), release: make(chan struct{})}
-	r := httptest.NewRequest("POST", "/token", nil)
+	r := httptest.NewRequest("POST", path, nil)
 	r.Body = held
 	r.ContentLength = int64(len(body))
 	r.Header.Set(HeaderToken, cred)
@@ -162,5 +167,38 @@ func TestSignInChecksItsCredentialAgainAsTheSessionStarts(t *testing.T) {
 	rotateTwice(t, s, "alice@h")
 	if w := signIn(s.HandlerFor(alice), stray, func() {}); w.Code != 200 || !strings.Contains(w.Body.String(), `"session"`) {
 		t.Errorf("a plain socket sign-in was refused: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A registration that would answer a new agent's token, authenticated before
+// two rotations of the caller's token and carried out after them, is refused
+// before anything is created: no token, and no record.
+func TestARegistrationOnACredentialRetiredMeanwhileCreatesNothing(t *testing.T) {
+	b := core.New()
+	s, tok := serverFor(t, b, "admin@h")
+	known(t, b, "alice@h")
+	reg := httptest.NewRequest("POST", "/register", strings.NewReader(`{"kind":"agent","name":"#svc@h"}`))
+	reg.Header.Set(HeaderToken, tok("alice@h"))
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, reg)
+	if w.Code != 200 {
+		t.Fatalf("register: %d %s", w.Code, w.Body.String())
+	}
+	// The control: the same call with a live token answers the new agent's token.
+	if w := postAfter(s.Handler(), "/register", tok("#svc@h"), `{"kind":"agent","name":"#made@h"}`, func() {}); w.Code != 200 || !strings.Contains(w.Body.String(), `"token"`) {
+		t.Fatalf("an agent's registration for its User answers no token: %d %s", w.Code, w.Body.String())
+	}
+	w = postAfter(s.Handler(), "/register", tok("#svc@h"), `{"kind":"agent","name":"#new@h"}`, func() { rotateTwice(t, s, "#svc@h") })
+	if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), `"token"`) {
+		t.Errorf("a registration on a token retired meanwhile: %d %s", w.Code, w.Body.String())
+	}
+	if _, has := b.Lookup(b.DaemonOwner(), "#made@h"); !has {
+		t.Fatal("the lookup does not see a registered agent; the check below proves nothing")
+	}
+	if _, has := b.Lookup(b.DaemonOwner(), "#new@h"); has {
+		t.Error("the refused registration left its record behind")
+	}
+	if _, held := s.tokens.Pairs()["#new@h"]; held {
+		t.Error("the refused registration left a token behind")
 	}
 }
