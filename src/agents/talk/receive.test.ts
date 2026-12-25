@@ -34,6 +34,8 @@ class Run {
   saveFails = 0;
   /** So many entries the bus does not take: it refuses them, or does not say. */
   entryFails = 0;
+  /** Set: only those of this level. */
+  entryFailsAt?: "alert" | "notice";
   entryFailure: false | undefined = false;
   /** Set: the bus takes its time with an entry until this ends. */
   entryWaits?: Promise<void>;
@@ -55,7 +57,7 @@ class Run {
       happened: (e, room) => tell(e, `#${room.token}`, async line => { await this.eventHook?.(line); this.got.push(line); }),
       needed: async () => this.need, maxPolls: () => this.polls,
       load: async () => this.kept, save: async v => { if (this.saveFails-- > 0) throw Error("KV is away"); this.saves.push(this.kept = v); },
-      log: line => this.lines.push(line), entry: async (level, text) => { await this.entryWaits; if (this.entryFails-- > 0) return this.entryFailure; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
+      log: line => this.lines.push(line), entry: async (level, text) => { await this.entryWaits; if ((this.entryFailsAt ?? level) === level && this.entryFails-- > 0) return this.entryFailure; this.entries.push(`${level}: ${text}`); return true; }, signal: this.stop.signal,
     }, { ...fast, ...timing }, keepAtMost);
   }
   async start(): Promise<this> { await this.receiver.load(); this.done = this.receiver.run(); await until("the first list", () => this.receiver.status() === "ok"); return this; }
@@ -405,9 +407,8 @@ test("the notice comes after the alert, is written again until the bus takes it,
   await running;
   await r.looks(3);
   expect(r.entries).toEqual([]);
+  r.entryFailsAt = "notice"; r.entryFails = 2; // before the alert is taken: the notice follows it at once
   taken();
-  await until("the alert", () => r.entries.length > 0);
-  r.entryFails = 2;
   await until("the notice", () => r.entries.length > 1);
   await r.looks(5);
   expect(r.entries).toEqual([expect.stringMatching(/^alert: stopped: the server refused the login/), "notice: the server accepts the login again"]);
