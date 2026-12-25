@@ -109,6 +109,7 @@ type daemon struct {
 	// cut has every read of #face that confirms a message, and takes one too,
 	// end without an answer before it reaches the bus
 	cut bool
+	old bool // it answers a read with confirm as a daemon that knows none
 }
 
 func newDaemon(t *testing.T) *daemon {
@@ -138,8 +139,14 @@ func newDaemon(t *testing.T) *daemon {
 		name := names[r.Header.Get(api.HeaderToken)]
 		d.mu.Lock()
 		d.seen[r.URL.Path+" "+name]++
-		hold, cut := d.hold, d.cut
+		hold, cut, old := d.hold, d.cut, d.old
 		d.mu.Unlock()
+		if old && r.URL.Query().Has("confirm") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			io.WriteString(w, `{"error":"unknown query key \"confirm\"","kind":"malformed"}`)
+			return
+		}
 		if q := r.URL.Query(); cut && r.URL.Path == "/consume" && name == "#face@h" && q.Get("confirm") != "" && !q.Has("take") {
 			d.mu.Lock()
 			d.seen[" cut"]++
@@ -925,4 +932,18 @@ func TestAMessageCutOffBeforeItIsWrittenOutlivesItsBackend(t *testing.T) {
 	c.mu.Unlock()
 	c.attach().ready()
 	c.sees(only)
+}
+
+// A daemon that knows no confirm refuses the key; the light client then reads
+// as it did before, and the session is shown each message.
+func TestADaemonWithoutConfirmIsReadAsBefore(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	d.mu.Lock()
+	d.old = true
+	d.mu.Unlock()
+	c := newSeat(t, d, "1ms").attach().ready()
+	one, two := d.send(t, protocol.Envelope{Body: "one"}), d.send(t, protocol.Envelope{Body: "two"})
+	c.sees(one, two)
+	c.logged("this bus knows no confirm")
 }
