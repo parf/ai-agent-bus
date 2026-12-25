@@ -284,8 +284,10 @@ zero. The [count](04-messaging.md#verbs) belongs to the response only.
 | `share` | absent | present, even `share=false`, says this reader is one of a pool; two readers of one inbox need both to say so |
 | `host` | none | where the reader is, a hostname for the listing; not a hostname is `400` |
 | `asks` | none | `only` takes only messages that carry an `ask`; any other value is `400` |
+| `confirm` | absent | present, even empty, asks for a [confirmed hand-over](04-messaging.md#confirmed-hand-over); its value is the `message_id` the reader's session has. With `topic`, `tag`, `original_to`, `share` or `asks` it is `400` |
+| `take` | absent | `none`, beside `confirm`, confirms and takes nothing: `204`. Any other value, or no `confirm`, is `400` |
 
-- **Answers:** `200` with the envelope; `204` with no body when nothing arrived in time, or the caller went away (the message goes back); `409 second-reader` for an incompatible reader; `409 no_readers` when a call's reply wait ends early. The send remains accepted.
+- **Answers:** `200` with the envelope, and the header `Agent-Bus-Again: 1` when a confirming reader is handed a message it was handed before; `204` with no body when nothing arrived in time, or the caller went away (the message goes back); `409 second-reader` for an incompatible reader; `409 no_readers` when a call's reply wait ends early. The send remains accepted.
 - **Delivery:** see [cancellation and reader behavior](04-messaging.md#one-reader-per-inbox) and [crash durability](04-messaging.md#durability); a crash can redeliver a message consumed since the last checkpoint.
 
 ### Key-value
