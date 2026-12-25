@@ -46,6 +46,7 @@ func TestLauncherCommand(t *testing.T) {
 		{"claude --help", 0, "ab-claude: launch claude"},
 		{"agy --help", 0, "ab-agy: launch agy"},
 		{"agy --bind-this-session", 1, "this is no ab-agy session"},
+		{"codex --help", 0, "ab-codex: launch codex"},
 		{"opencode --help", 0, "ab-opencode: launch opencode"},
 		{"opencode -2", 1, "-2 selects another account, which OpenCode does not have"},
 		{"claude x --version", 0, "build_info: "},
@@ -65,15 +66,6 @@ func TestLauncherCommand(t *testing.T) {
 		run("claude", "--", "a secret")
 		if seen, _ := os.ReadFile(filepath.Join(home, "seen")); !strings.HasPrefix(string(seen), "agent-bus launcher") || strings.Contains(string(seen), "secret") {
 			t.Errorf("its command line is %q", seen)
-		}
-	}
-	for runtime, start := range launchers {
-		if start != nil {
-			continue
-		}
-		want := "launcher: agent-bus cannot start " + runtime + " yet; use AB_LAUNCHER=old ab-" + runtime + "\n"
-		if text, code := run(runtime, "--help"); code != 1 || text != want {
-			t.Errorf("%s: %d, %s", runtime, code, text)
 		}
 	}
 }

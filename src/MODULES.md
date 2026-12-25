@@ -127,7 +127,7 @@ cd src && go list -deps ./internal/core | grep -E 'internal/(store|directory|sig
 | Work | Library |
 |---|---|
 | SQLite | `modernc.org/sqlite`, pure Go |
-| The App Server's WebSocket in `ab-codex-go`, over a Unix socket | `golang.org/x/net/websocket`, pure Go |
+| The App Server's WebSocket in `ab-codex`'s Go launcher, over a Unix socket | `golang.org/x/net/websocket`, pure Go |
 | Stored activity days, compressed | `github.com/klauspost/compress/zstd`, pure Go ([activity history](../docs/05-discovery.md#activity-history)) |
 | The runner's system-call filter, compiled for bubblewrap | `github.com/elastic/go-seccomp-bpf`, pure Go, Apache-2.0 ([notices](../licenses/NOTICE.md)) |
 

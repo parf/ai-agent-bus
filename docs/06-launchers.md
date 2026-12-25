@@ -402,7 +402,7 @@ An explicit override that cannot run is an error, not a fallback.
 | Value | What starts |
 |---|---|
 | `old`, or not set | The usual launcher |
-| `new` | The launcher inside `agent-bus`, from the same installation. `ab-claude` and `ab-agy` have one, on Linux; any other start is refused. Ask AI always uses the old one |
+| `new` | The launcher inside `agent-bus`, from the same installation. On Linux only; a Mac refuses it. Ask AI always uses the old one |
 
 - Both use the same names and sessions. To go back, start the session again with `AB_LAUNCHER=old`.
 - Programs started inside the session inherit the variable.
