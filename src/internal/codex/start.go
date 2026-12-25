@@ -2,6 +2,7 @@ package codex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -51,7 +52,7 @@ func newEnough(ctx context.Context, program string, env []string) error {
 	if n, _ := fmt.Sscanf(string(said), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); n < 3 || v == [3]int{} || slices.Compare(v[:], oldest[:]) >= 0 {
 		return nil
 	}
-	return fmt.Errorf("Codex %d.%d.%d is too old for ab-codex-go, which needs %d.%d.%d; use ab-codex", v[0], v[1], v[2], oldest[0], oldest[1], oldest[2])
+	return fmt.Errorf("Codex %d.%d.%d is too old, ab-codex needs %d.%d.%d: update Codex, or start with AB_LAUNCHER=old", v[0], v[1], v[2], oldest[0], oldest[1], oldest[2])
 }
 
 // Args is what a person's command line asks of Codex.
@@ -159,15 +160,19 @@ const callMost = 330
 
 // Terminal is the command of the terminal program, in the conversation id of the
 // server at url; without an ID it opens one itself. Codex refuses settings of
-// permission together with an ID. titled says that the tab has its title already.
-// rest is Args.Rest and the first prompt, or what is left of them after a reset.
+// permission together with an ID. Without a url it is its own server. titled says
+// that the tab has its title already. rest is Args.Rest and the first prompt, or
+// what is left of them after a reset.
 func Terminal(program, url, dir, id string, titled bool, rest []string) []string {
 	out := []string{program, "-c", "notice.hide_rate_limit_model_nudge=true", "-c", `tui.resume_cwd="current"`, "-c", "tui.show_tooltips=false",
 		"-c", "tui.show_server_version_notice=false", "-c", "check_for_update_on_startup=false"}
 	if titled {
 		out = append(out, "-c", "tui.terminal_title=[]")
 	}
-	out = append(out, "--remote", url, "-C", dir)
+	if url != "" {
+		out = append(out, "--remote", url)
+	}
+	out = append(out, "-C", dir)
 	if id != "" {
 		out = append(out, "resume", id)
 	} else {
@@ -176,6 +181,29 @@ func Terminal(program, url, dir, id string, titled bool, rest []string) []string
 		}
 	}
 	return append(out, rest...)
+}
+
+// Plain is Codex on a machine without a bus, in the conversation asked for or else
+// in the folder's newest one.
+func Plain(program, dir string, own Args, options launcher.Options, env []string) launcher.Plain {
+	env = cleared(env, dir)
+	return launcher.Plain{Runtime: "codex", Cwd: dir, Options: options, Command: func(settings []string, first bool) (*exec.Cmd, error) {
+		args := slices.Concat(own.Rest, options.Prompt)
+		if !first {
+			var err error
+			if args, err = arity.WithoutPrompt(args); err != nil {
+				return nil, err
+			}
+		}
+		rest := []string{"--dangerously-bypass-approvals-and-sandbox", "-c", trust(dir)}
+		for _, set := range own.Server {
+			rest = append(rest, "-c", set)
+		}
+		command := Terminal(program, "", dir, cmp.Or(own.Session, "--last"), titled(settings), append(rest, args...))
+		cmd := exec.Command(command[0], command[1:]...)
+		cmd.Dir, cmd.Env = dir, slices.Concat(env, settings)
+		return cmd, nil
+	}}
 }
 
 // toml is text as a string of Codex's settings.

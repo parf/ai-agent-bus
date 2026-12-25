@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
 )
 
 func TestParseArgs(t *testing.T) {
@@ -125,9 +127,45 @@ func TestCommand(t *testing.T) {
 	}
 }
 
+// Without a bus: the newest conversation or the one asked for, and nothing of the bus.
+func TestPlain(t *testing.T) {
+	for _, c := range []struct {
+		args, session string
+		first         bool
+		rest          string
+	}{
+		{"", "--last", true, ""},
+		{"-m x -c a=b -s read-only", "--last", true, `-c a=b -c sandbox_mode="read-only" -m x -- go on`},
+		{"-m x go", "--last", false, "-m x"},
+		{"resume an-id -m x", "an-id", false, "-m x"},
+	} {
+		own, err := ParseArgs(strings.Fields(c.args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var prompt []string
+		if _, after, given := strings.Cut(c.rest, "-- "); given || !c.first {
+			prompt = append([]string{"--"}, strings.Fields(orElse(after, "go on"))...)
+		}
+		p := Plain("codex", "/w", own, launcher.Options{Prompt: prompt}, []string{"X=1", "AGENT_BUS_TOKEN=the-person's"})
+		cmd, err := p.Command([]string{"AGENT_BUS_TITLE_OWNER=1"}, c.first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.Index(cmd.Args, "-C")
+		want := append([]string{"-C", "/w", "resume", c.session, "--dangerously-bypass-approvals-and-sandbox", "-c", trust("/w")}, strings.Fields(c.rest)...)
+		if at < 0 || !slices.Equal(cmd.Args[at:], want) || cmd.Dir != "/w" || !slices.Contains(cmd.Args, "tui.terminal_title=[]") || slices.Contains(cmd.Args, "--remote") {
+			t.Errorf("%q, first %v: %q in %s", c.args, c.first, cmd.Args, cmd.Dir)
+		}
+		if want := []string{"X=1", "PWD=/w", "AGENT_BUS_TITLE_OWNER=1"}; !slices.Equal(cmd.Env, want) {
+			t.Errorf("its environment has %d settings, not these: %q", len(cmd.Env), want)
+		}
+	}
+}
+
 func TestOldCodex(t *testing.T) {
 	for version, want := range map[string]string{
-		"0.153.9": "Codex 0.153.9 is too old for ab-codex-go, which needs 0.154.0; use ab-codex", "0.154.0": "", "0.181.0-alpha.2": "", "1.0.0": "", "0.0.0": "", "unknown": "",
+		"0.153.9": "Codex 0.153.9 is too old, ab-codex needs 0.154.0: update Codex, or start with AB_LAUNCHER=old", "0.154.0": "", "0.181.0-alpha.2": "", "1.0.0": "", "0.0.0": "", "unknown": "",
 	} {
 		said := ""
 		if err := newEnough(t.Context(), os.Args[0], append(os.Environ(), "STAND_IN_VERSION="+version)); err != nil {

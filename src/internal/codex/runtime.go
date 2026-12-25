@@ -82,11 +82,15 @@ type turn struct{ ID, Status string }
 // prompt is what stands from "--" on; tools is the command of the session's bus
 // tools. env is the person's, of which the launcher's own settings are left out.
 func NewRuntime(program, dir string, own Args, prompt, env, tools []string) *Runtime {
+	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: cleared(env, dir), tools: tools,
+		woken: make(chan struct{}, 1), open: map[string]bool{}}
+}
+
+func cleared(env []string, dir string) []string {
 	env = slices.DeleteFunc(slices.Clone(env), func(set string) bool {
 		return strings.HasPrefix(set, "AGENT_BUS_") || strings.HasPrefix(set, "AB_TAB_TITLE=")
 	})
-	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: append(env, "PWD="+dir), tools: tools,
-		woken: make(chan struct{}, 1), open: map[string]bool{}}
+	return append(env, "PWD="+dir)
 }
 
 func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
@@ -235,11 +239,15 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 	case settings != nil:
 		r.keep(id)
 	}
-	titled := slices.ContainsFunc(settings, func(set string) bool { return strings.HasPrefix(set, "AGENT_BUS_TITLE_OWNER=") })
-	command := Terminal(r.program, r.server.URL, r.dir, id, titled, args)
+	command := Terminal(r.program, r.server.URL, r.dir, id, titled(settings), args)
 	cmd := exec.Command(command[0], command[1:]...)
 	cmd.Dir, cmd.Env = r.dir, slices.Concat(r.env, settings)
 	return cmd, nil
+}
+
+// titled says whether the launcher gives the tab its title.
+func titled(settings []string) bool {
+	return slices.ContainsFunc(settings, func(set string) bool { return strings.HasPrefix(set, "AGENT_BUS_TITLE_OWNER=") })
 }
 
 func (r *Runtime) lost(id string) bool {

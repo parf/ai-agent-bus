@@ -1,4 +1,4 @@
-package main
+package abcodex
 
 import (
 	"os"
@@ -6,12 +6,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
 )
 
 func TestMain(m *testing.M) {
 	if os.Getenv("AB_CODEX_GO") != "" {
-		main()
-		os.Exit(0)
+		os.Exit(Main(os.Args[1:]))
 	}
 	os.Exit(m.Run())
 }
@@ -30,14 +31,13 @@ func TestWhatItRefuses(t *testing.T) {
 		code      int
 		want      string
 	}{
-		{"--restart", "", 1, "agent-bus: ab-codex-go has no --restart yet; use ab-codex\n"},
-		{"--restart=5 x", "", 1, "agent-bus: ab-codex-go has no --restart yet; use ab-codex\n"},
-		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: ab-codex-go cannot start Ask AI yet; use ab-codex\n"},
+		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: Ask AI needs the launcher before this one: start it with AB_LAUNCHER=old\n"},
+		{"-m x -3", "", 1, "agent-bus: -3 selects a Claude account and applies to ab-claude only\n"},
 		{"exec", "", 1, "agent-bus: the launcher supports interactive start and resume\n"},
 		{"resume --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh resume an-id", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"-C nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
-		{"--help", "", 0, help},
+		{"--help", "", 0, launcher.Help("codex", own)},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)
 		cmd.Dir = home
@@ -52,7 +52,7 @@ func TestWhatItRefuses(t *testing.T) {
 	}
 }
 
-// -2 is Codex's second account, beside the home in force, and nothing behind "--".
+// -2 is Codex's second account, beside the home in force. Behind "--" it is nothing.
 func TestSecondAccount(t *testing.T) {
 	for _, c := range []struct{ set, args, want, left string }{
 		{"", "-m x -- -2", "", "-m x -- -2"},
@@ -64,10 +64,14 @@ func TestSecondAccount(t *testing.T) {
 			c.set = home + c.set
 		}
 		t.Setenv("CODEX_HOME", c.set)
-		args, err := second(home, strings.Fields(c.args))
+		said := ""
+		args, err := account(home, strings.Fields(c.args), func(line string) { said += line })
 		want := c.set
 		if c.want != "" {
 			want = home + strings.TrimPrefix(c.want, "/h")
+			if said != "account 2: "+want {
+				t.Errorf("%q: it says %q", c.args, said)
+			}
 			if info, err := os.Stat(want); err != nil || info.Mode().Perm() != 0o700 {
 				t.Errorf("%s: %v, %v", want, info, err)
 			}

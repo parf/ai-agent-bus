@@ -719,7 +719,7 @@ func TestAnOldCodexIsNotStarted(t *testing.T) {
 	r := NewRuntime(os.Args[0], t.TempDir(), Args{}, nil, os.Environ(), []string{os.Args[0], "connector"})
 	defer r.Close()
 	err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(t.TempDir(), "bus-env.json")}})
-	if err == nil || !strings.Contains(err.Error(), "use ab-codex") || len(events(t, "server")) != 0 {
+	if err == nil || !strings.Contains(err.Error(), "AB_LAUNCHER=old") || len(events(t, "server")) != 0 {
 		t.Errorf("got %v, and %q", err, events(t, "server"))
 	}
 }
