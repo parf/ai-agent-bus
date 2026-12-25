@@ -297,16 +297,17 @@ func kvValueOf(b *core.Bus, name string) string {
 	return string(v.Bytes)
 }
 
-// A KV write whose body arrives after two rotations of the caller's token is
-// refused and writes nothing; one under way during a single rotation is made.
+// A KV write by the record's owner whose body arrives after two rotations of
+// her token is refused and writes nothing; one under way during a single
+// rotation is made.
 func TestAStalledKVWriteOnACredentialRetiredMeanwhileWritesNothing(t *testing.T) {
 	b, s, tok := withStore(t)
-	w := postAfter(s.Handler(), "/kv/set", tok("admin@h"), `{"record":"#svc@h","name":"k","value":"stalled"}`, func() { rotateTwice(t, s, "admin@h") })
+	w := postAfter(s.Handler(), "/kv/set", tok("alice@h"), `{"record":"#svc@h","name":"k","value":"stalled"}`, func() { rotateTwice(t, s, "alice@h") })
 	if w.Code != http.StatusUnauthorized || kvValueOf(b, "k") != "" {
 		t.Errorf("a KV write on a token retired meanwhile: %d %s, stored %q", w.Code, w.Body.String(), kvValueOf(b, "k"))
 	}
-	w = postAfter(s.Handler(), "/kv/set", tok("admin@h"), `{"record":"#svc@h","name":"k","value":"once"}`, func() {
-		if _, err := s.tokens.Rotate("admin@h"); err != nil {
+	w = postAfter(s.Handler(), "/kv/set", tok("alice@h"), `{"record":"#svc@h","name":"k","value":"once"}`, func() {
+		if _, err := s.tokens.Rotate("alice@h"); err != nil {
 			t.Fatal(err)
 		}
 	})
