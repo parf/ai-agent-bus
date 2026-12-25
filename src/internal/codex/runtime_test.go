@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -78,7 +79,7 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 		t.Fatal(err)
 	}
 	h := &held{file: filepath.Join(run, "bus-env.json")}
-	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), []string{os.Args[0], "connector"})
+	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), []string{os.Args[0], "connector"}, func(line string) { t.Error("it says " + line) })
 	t.Cleanup(func() { r.Close() })
 	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + h.file, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-bus"}, Rebind: h.rebind, State: h.mark}); err != nil {
 		t.Fatal(err)
@@ -241,6 +242,91 @@ func TestGoingAlong(t *testing.T) {
 
 // Codex's answer that the launcher watches a conversation may come when the terminal
 // program has just left that. Then it is let go of too, or its bus tools would stay.
+// The one that the terminal program opened last counts, in whichever way.
+func TestTwoQuickSwitches(t *testing.T) {
+	read := make(chan string, 9)
+	r := beside(t, func(ws *websocket.Conn, id int, method string) {
+		if id > 0 && method != "thread/read" {
+			ws.Write(yes(id))
+		} else if id > 0 {
+			fmt.Fprintf(ws, `{"id":%d,"result":{"thread":{"id":"seen","cwd":"/w","status":{"type":"idle"}}}}`, id)
+			read <- method
+		}
+	})
+	r.rebind = func(string) error { return nil }
+	older := func(id, status string) { // /resume
+		r.told("thread/status/changed", json.RawMessage(`{"threadId":"`+id+`","status":{"type":"`+status+`"}}`))
+	}
+	started := func(id string) { // /new
+		r.told("thread/started", json.RawMessage(`{"thread":{"id":"`+id+`","cwd":"/w","status":{"type":"idle"}}}`))
+	}
+	in := func(want, what string) {
+		t.Helper()
+		r.settle()
+		if id, _, _ := r.now(); id != want {
+			t.Errorf("%s: the session is in %q, not %q", what, id, want)
+		}
+	}
+	older("a", "idle")
+	started("b")
+	in("b", "/resume, then /new")
+	started("c")
+	older("d", "idle")
+	in("d", "/new, then /resume")
+	older("e", "idle")
+	older("f", "idle")
+	in("f", "/resume twice")
+	older("g", "idle")
+	older("g", "notLoaded")
+	in("f", "one that is closed again")
+	older("h", "idle")
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	in("", "/resume, then a reset")
+}
+
+// Until Codex has answered, and until the launcher can go along, both are tried again.
+func TestGoingAlongLater(t *testing.T) {
+	busy := true
+	r := beside(t, func(ws *websocket.Conn, id int, method string) {
+		if busy && method == "thread/read" {
+			fmt.Fprintf(ws, `{"id":%d,"error":{"code":%d,"message":"overloaded"}}`, id, overloaded)
+		} else if method == "thread/read" {
+			fmt.Fprintf(ws, `{"id":%d,"result":{"thread":{"id":"y","cwd":"/w","status":{"type":"idle"}}}}`, id)
+		} else if id > 0 {
+			ws.Write(yes(id))
+		}
+	})
+	var said []string
+	held := errors.New("another launcher has that session")
+	r.rebind, r.warn = func(string) error { return held }, func(line string) { said = append(said, line) }
+	r.told("thread/status/changed", json.RawMessage(`{"threadId":"y","status":{"type":"idle"}}`))
+	if r.settle() {
+		t.Error("Codex had no time, and nobody asks it again")
+	}
+	busy = false
+	for range 3 {
+		if id, _, _ := r.now(); r.settle() || r.watches() {
+			t.Errorf("in %q: it goes on without the launcher", id)
+		}
+	}
+	if len(said) != 0 {
+		t.Errorf("said at once: %q", said)
+	}
+	r.since = time.Now().Add(-time.Minute)
+	for range 3 {
+		r.settle()
+	}
+	if len(said) != 1 || !strings.Contains(said[0], held.Error()) {
+		t.Errorf("after a while it says %q", said)
+	}
+	held = nil
+	if id, _, _ := r.now(); !r.settle() || !r.watches() || id != "y" {
+		t.Errorf("the session is in %q", id)
+	}
+}
+
 func TestALateWatch(t *testing.T) {
 	left := make(chan bool, 1)
 	r := beside(t, func(ws *websocket.Conn, id int, method string) {
@@ -705,7 +791,7 @@ func TestATitleNeverEndsTheSession(t *testing.T) {
 func TestAnOldCodexIsNotStarted(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("STAND_IN_VERSION", "0.150.0")
-	r := NewRuntime(os.Args[0], t.TempDir(), Args{}, nil, os.Environ(), []string{os.Args[0], "connector"})
+	r := NewRuntime(os.Args[0], t.TempDir(), Args{}, nil, os.Environ(), []string{os.Args[0], "connector"}, func(line string) { t.Error("it says " + line) })
 	defer r.Close()
 	err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(t.TempDir(), "bus-env.json")}})
 	if err == nil || !strings.Contains(err.Error(), "AB_LAUNCHER=old") || len(events(t, "server")) != 0 {

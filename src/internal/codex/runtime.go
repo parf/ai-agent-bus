@@ -21,6 +21,7 @@ import (
 const (
 	restWait  = 10 * time.Second       // for the end of a turn that is stopped
 	busyWait  = 2 * time.Second        // for another Codex that is letting go of a conversation
+	staysWait = 15 * time.Second       // for the launcher to go along
 	lookEvery = 200 * time.Millisecond // while something is waited for
 )
 
@@ -43,6 +44,9 @@ type Runtime struct {
 	mark         func(mark string)
 	woken        chan struct{} // follow has something to do
 	steps        sync.Mutex    // for what takes several requests about the conversation
+	warn         func(string)  // one line for the person
+	refused      string        // the conversation to which the launcher does not go along
+	since        time.Time     // when that began; zero: the person has been told
 
 	mu      sync.Mutex
 	id      string          // the session's conversation, "" until Codex has told it
@@ -54,7 +58,7 @@ type Runtime struct {
 	stops   string          // the turn whose last answer ends with the stop marker
 	left    []string        // those before it, as long as this connection watches them
 	open    map[string]bool // every conversation in the server's memory, helpers too
-	opened  []string        // those of them that nobody has looked at yet
+	opened  []string        // those of them that nobody has looked at yet, of the time since id
 }
 
 // thread is a conversation, as Codex describes it.
@@ -69,9 +73,10 @@ type turn struct{ ID, Status string }
 
 // NewRuntime is for one start in dir. program is Codex; own is its command line and
 // prompt is what stands from "--" on; tools is the command of the session's bus
-// tools. env is the person's, of which the launcher's own settings are left out.
-func NewRuntime(program, dir string, own Args, prompt, env, tools []string) *Runtime {
-	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: cleared(env, dir), tools: tools,
+// tools. env is the person's, of which the launcher's own settings are left out, and
+// warn says one line to them.
+func NewRuntime(program, dir string, own Args, prompt, env, tools []string, warn func(string)) *Runtime {
+	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: cleared(env, dir), tools: tools, warn: warn,
 		woken: make(chan struct{}, 1), open: map[string]bool{}}
 }
 
@@ -151,7 +156,7 @@ func (r *Runtime) turnTo(id, status string, bound bool) {
 	if r.watched {
 		r.left = append(r.left, r.id)
 	}
-	r.id, r.status, r.bound, r.watched, r.gone, r.turn = id, status, bound, false, false, ""
+	r.id, r.status, r.bound, r.watched, r.gone, r.turn, r.opened = id, status, bound, false, false, "", nil
 	r.wake()
 }
 
@@ -354,6 +359,7 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 		known := r.open[p.ThreadID]
 		if p.Status.Type == "notLoaded" {
 			delete(r.open, p.ThreadID)
+			r.opened = slices.DeleteFunc(r.opened, func(id string) bool { return id == p.ThreadID })
 		} else if r.open[p.ThreadID] = true; !known && p.ThreadID != r.id {
 			r.opened = append(r.opened, p.ThreadID)
 			r.wake()
@@ -427,23 +433,47 @@ func (r *Runtime) follow() {
 	}
 }
 
+// newest goes along to the last conversation that was opened, of those that the
+// terminal program shows. An error is no answer: Codex has to be asked again.
+func (r *Runtime) newest() error {
+	for {
+		r.mu.Lock()
+		if len(r.opened) == 0 {
+			r.mu.Unlock()
+			return nil
+		}
+		id := r.opened[len(r.opened)-1]
+		r.mu.Unlock()
+		is, err := get[struct{ Thread thread }](context.Background(), r.client, askWait, "thread/read", map[string]any{"threadId": id})
+		if err != nil && !saysNo(err) {
+			return err
+		}
+		r.mu.Lock()
+		if at := slices.Index(r.opened, id); at < 0 {
+			// Meanwhile it was closed, or the session went elsewhere.
+		} else if later := r.opened[at+1:]; err == nil && r.takes(is.Thread) {
+			r.turnTo(id, is.Thread.Status.Type, false)
+			r.opened = later
+		} else {
+			r.opened = slices.Delete(r.opened, at, at+1)
+		}
+		r.mu.Unlock()
+	}
+}
+
+// saysNo is an answer of Codex's that does not change when it is asked again.
+func saysNo(err error) bool {
+	var no *Refused
+	return errors.As(err, &no) && no.Code != overloaded
+}
+
 // settle says whether there is nothing to do until the server tells something. A
 // conversation can be watched once it has a message, so from its first turn on.
 func (r *Runtime) settle() bool {
 	r.steps.Lock()
 	defer r.steps.Unlock()
-	r.mu.Lock()
-	before, opened := r.id, r.opened
-	r.opened = nil
-	r.mu.Unlock()
-	for _, id := range opened {
-		is, err := get[struct{ Thread thread }](context.Background(), r.client, askWait, "thread/read", map[string]any{"threadId": id})
-		r.mu.Lock()
-		if err == nil && r.takes(is.Thread) && r.id == before {
-			r.turnTo(id, is.Thread.Status.Type, false)
-			before = id
-		}
-		r.mu.Unlock()
+	if r.newest() != nil {
+		return false
 	}
 	r.mu.Lock()
 	id, bound, watched, left := r.id, r.bound, r.watched, r.left
@@ -452,8 +482,7 @@ func (r *Runtime) settle() bool {
 	// First these: the bus tools of only one conversation at a time have the session's
 	// name. A turn that still runs there goes on to its end.
 	for i, old := range left {
-		var no *Refused
-		if err := r.client.ask(context.Background(), askWait, "thread/unsubscribe", map[string]any{"threadId": old}, nil); err != nil && !(errors.As(err, &no) && no.Code != overloaded) {
+		if err := r.client.ask(context.Background(), askWait, "thread/unsubscribe", map[string]any{"threadId": old}, nil); err != nil && !saysNo(err) {
 			r.mu.Lock()
 			r.left = append(r.left, left[i:]...)
 			r.mu.Unlock()
@@ -461,9 +490,11 @@ func (r *Runtime) settle() bool {
 		}
 	}
 	if id != "" && !bound {
-		if r.rebind(id) != nil {
-			return false // the launcher is not ready for it
+		if err := r.rebind(id); err != nil {
+			r.stays(id, err)
+			return false
 		}
+		r.refused = ""
 		r.mu.Lock()
 		r.bound = r.id == id
 		r.mu.Unlock()
@@ -473,6 +504,18 @@ func (r *Runtime) settle() bool {
 	}
 	_, status, _ := r.now()
 	return status != "active"
+}
+
+// stays tells the person when the launcher does not go along for longer than a start
+// or a reset takes.
+func (r *Runtime) stays(id string, why error) {
+	switch {
+	case r.refused != id:
+		r.refused, r.since = id, time.Now()
+	case !r.since.IsZero() && time.Since(r.since) > staysWait:
+		r.since = time.Time{}
+		r.warn("the session does not go along to the conversation that Codex shows, and its messages wait: " + why.Error())
+	}
 }
 
 // Deliver gives a running turn the message, or begins one with it. Once it is sent,
