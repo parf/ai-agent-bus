@@ -10,5 +10,5 @@ lead2  claude-1  Lead-2
 w2a    claude-3  Worker-2a
 w2b    claude-3-new  Worker-2b
 w2c    codex     Worker-2c
-qa2    glm       QA-2
+qa2    glm-new   QA-2
 gate   none      Lands branches on main (script)
