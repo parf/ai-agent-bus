@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"slices"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
@@ -70,7 +69,7 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 		}
 		return f.RunPlain(start, err), nil // which refuses all but ErrNoBus
 	}
-	tools, err := exec.LookPath("agent-bus")
+	tools, err := launcher.BusTools(os.Environ(), "opencode")
 	if err != nil {
 		return 1, err
 	}

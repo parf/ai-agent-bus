@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -64,7 +63,7 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 	if err != nil {
 		return plain(f, program, args, err)
 	}
-	tools, err := exec.LookPath("agent-bus")
+	tools, err := launcher.BusTools(os.Environ(), "codex")
 	if err != nil {
 		return 1, err
 	}

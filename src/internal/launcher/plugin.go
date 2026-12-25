@@ -40,16 +40,29 @@ func LightPlugin(configHome string) error {
 	return nil
 }
 
+// BusTools finds the agent-bus on env's PATH, which the runtime starts as the
+// session's bus tools.
+func BusTools(env []string, runtime string) (string, error) {
+	program, err := lookIn(env, "agent-bus")
+	if err != nil {
+		return "", fmt.Errorf("%w%s", err, without(runtime))
+	}
+	return program, nil
+}
+
+func without(runtime string) string {
+	return fmt.Sprintf("; AB_LAUNCHER=old ab-%s starts without it", runtime)
+}
+
 // busProgram says why the agent-bus on env's PATH, which the runtime starts as the
 // session's bus tools, cannot serve a session of this launcher, or nil. It must be of
 // version or later. And for a runtime without a channel it must know how to hand a
 // message to the launcher: an older one writes Claude's form to the runtime, which
 // drops it, and the message counts as delivered.
 func busProgram(ctx context.Context, env []string, runtime, version string) error {
-	instead := fmt.Sprintf("; AB_LAUNCHER=old ab-%s starts without it", runtime)
-	program, err := lookIn(env, "agent-bus")
+	program, err := BusTools(env, runtime)
 	if err != nil {
-		return fmt.Errorf("%w%s", err, instead)
+		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -65,10 +78,10 @@ func busProgram(ctx context.Context, env []string, runtime, version string) erro
 		return first
 	}
 	if !atLeast(says("--version"), version) {
-		return fmt.Errorf("%s is not of version %s or later%s", program, version, instead)
+		return fmt.Errorf("%s is not of version %s or later%s", program, version, without(runtime))
 	}
 	if link.Handed(runtime) && says("connector", "--hands-over") != "yes" {
-		return fmt.Errorf("%s cannot hand messages to this launcher%s", program, instead)
+		return fmt.Errorf("%s cannot hand messages to this launcher%s", program, without(runtime))
 	}
 	return nil
 }

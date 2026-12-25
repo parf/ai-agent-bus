@@ -28,6 +28,10 @@ func TestWhatItRefuses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	alone := filepath.Join(home, "alone") // without agent-bus
+	if err := errors.Join(os.Mkdir(alone, 0o700), os.Symlink(filepath.Join(home, "opencode"), filepath.Join(alone, "opencode"))); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		args, env string
 		code      int
@@ -40,6 +44,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh -s ses_1", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--dir nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
+		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-opencode starts without it\n"},
 		{"--help", "", 0, launcher.Help("opencode", "")},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)

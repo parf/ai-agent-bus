@@ -109,7 +109,7 @@ func run(f *launcher.Foreground, args, words []string) (int, error) {
 	if err != nil {
 		return plain(f, program, home, args, err)
 	}
-	tools, err := exec.LookPath("agent-bus")
+	tools, err := launcher.BusTools(os.Environ(), "agy")
 	if err != nil {
 		return 1, err
 	}

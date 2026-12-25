@@ -38,6 +38,10 @@ func TestWhatItRefuses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	alone := filepath.Join(home, "alone") // without agent-bus
+	if err := errors.Join(os.Mkdir(alone, 0o700), os.Symlink(filepath.Join(home, "agy"), filepath.Join(alone, "agy"))); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		args, env string
 		code      int
@@ -48,6 +52,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"models", "", 1, "agent-bus: ab-agy starts sessions only; for this, use agy models\n"},
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{bindWord, "", 1, "agent-bus: this is no ab-agy session: AGENT_BUS_SESSION_FILE is not set\n"},
+		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-agy starts without it\n"},
 		{"--help", "", 0, help},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)

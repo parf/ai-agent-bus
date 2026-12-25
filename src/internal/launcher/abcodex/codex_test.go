@@ -1,6 +1,7 @@
 package abcodex
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,6 +27,10 @@ func TestWhatItRefuses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	alone := filepath.Join(home, "alone") // without agent-bus
+	if err := errors.Join(os.Mkdir(alone, 0o700), os.Symlink(filepath.Join(home, "codex"), filepath.Join(alone, "codex"))); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		args, env string
 		code      int
@@ -37,6 +42,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"resume --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh resume an-id", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"-C nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
+		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-codex starts without it\n"},
 		{"--help", "", 0, launcher.Help("codex", own)},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)
