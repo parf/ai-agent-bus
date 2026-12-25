@@ -176,3 +176,14 @@ func TestOldCodex(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexThatIsNotInstalled(t *testing.T) {
+	const want = "codex executable not found; install the runtime or set CODEX_BIN"
+	t.Setenv("PATH", t.TempDir())
+	for _, named := range []string{"", "/nonexistent/codex"} {
+		t.Setenv("CODEX_BIN", named)
+		if program, err := Find(); program != "" || err == nil || err.Error() != want {
+			t.Errorf("CODEX_BIN=%s: %q, %v", named, program, err)
+		}
+	}
+}

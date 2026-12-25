@@ -79,7 +79,7 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 		claude = "claude"
 	}
 	if claude, err = exec.LookPath(claude); err != nil {
-		return 1, err
+		return 1, errors.New("claude executable not found; install the runtime or set CLAUDE_BIN")
 	}
 	addr, err := findBus(os.Getenv)
 	if err != nil {

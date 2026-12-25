@@ -81,6 +81,8 @@ func TestWhatItCannotDoYet(t *testing.T) {
 		{"-2 -3", "", 1, "agent-bus: select one account at a time\n"},
 		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: the new ab-claude cannot start Ask AI yet; use AB_LAUNCHER=old ab-claude\n"},
 		{"", "", 1, noBus},
+		{"", "CLAUDE_BIN=/nonexistent/claude", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"},
+		{"", "PATH=/nonexistent", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"},
 		{"--help", "", 0, help},
 		{"x -h", "", 0, help},
 	} {

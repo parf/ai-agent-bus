@@ -27,10 +27,11 @@ var arity = launcher.Arity{
 
 // Find is the Codex to run: CODEX_BIN, else the one in PATH.
 func Find() (string, error) {
-	if named := os.Getenv("CODEX_BIN"); named != "" {
-		return exec.LookPath(named)
+	program, err := exec.LookPath(cmp.Or(os.Getenv("CODEX_BIN"), "codex"))
+	if err != nil {
+		return "", errors.New("codex executable not found; install the runtime or set CODEX_BIN")
 	}
-	return exec.LookPath("codex")
+	return program, nil
 }
 
 // oldest is the first Codex that has all this needs: both its programs know a
