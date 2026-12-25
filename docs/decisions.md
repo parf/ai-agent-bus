@@ -48,6 +48,7 @@ Follow each link for the full behavior and limits.
 - [Timeouts](04-messaging.md#timeouts-and-uncertain-outcomes) leave uncertain outcomes; automatic repetition could duplicate an external effect.
 - [Deliver-To and ACL](04-messaging.md#deliver-to) answer separate questions: who receives and who may publish. Forwarding moves a message; PubSub makes recipient copies.
 - [Shared readers](04-messaging.md#several-readers-may-wait-when-they-say-so) must opt in so an accidental second reader is visible instead of silently taking another client's work.
+- [Confirmed hand-over](04-messaging.md#confirmed-hand-over): a message is handed over once and gone, except for a client that asks for confirmation; that client's reader may die with a message and the next one is handed it again.
 
 ### Daemon and storage
 

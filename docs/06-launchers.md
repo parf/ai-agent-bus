@@ -211,7 +211,7 @@ its collision suffix, even after a crash or long idle period.
 | A changed session id on a free name | Nothing: `/clear` and an MCP reconnect change the id and keep the name |
 
 - A face never changes its parent's session file, and nothing sets takeover automatically.
-- A holder that is told to let go can lose one message taken at that instant: reads are at-most-once ([durability](04-messaging.md#durability)).
+- A holder that is told to let go can lose one message taken at that instant: reads are at-most-once ([durability](04-messaging.md#durability)), except for a client that asks for [confirmation](04-messaging.md#confirmed-hand-over).
 - The pid in a face mark is checked against its process start time before any signal, so a recycled pid is never signalled.
 
 ## Start fresh
