@@ -880,6 +880,15 @@ func (b *Backend) hold(s *Session, envelope []byte, again bool) *held {
 		ID string `json:"message_id"`
 	}
 	_ = json.Unmarshal(envelope, &e)
+	for to, other := range b.held {
+		// Handed out again by the bus while this backend keeps it for another
+		// connector of the name: that one alone may be shown it (passOn), and the
+		// bus need not keep it any more.
+		if to.identity == s.id && to != s.holder() && other.id == e.ID && e.ID != "" {
+			s.client.Confirm(e.ID)
+			return nil
+		}
+	}
 	h := &held{envelope: envelope, id: e.ID, by: s.attach, mark: markOf(s.id, e.ID), again: again}
 	b.held[s.holder()] = h
 	return h
