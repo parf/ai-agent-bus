@@ -27,9 +27,9 @@ type session struct {
 	seen *atomic.Int64 // unix nanoseconds
 }
 
-// ErrSignInGone is StartSession's answer when the credential the sign-in came
-// with no longer stands for who.
-var ErrSignInGone = errors.New("the credential no longer answers for this name")
+// ErrCredentialGone is the answer when the credential a request came with no
+// longer stands for its caller by the time the request is carried out.
+var ErrCredentialGone = errors.New("the credential no longer answers for its caller")
 
 // StartSession hands back a credential standing for who, expiring when it
 // stops being used. It authenticates exactly as a token does and is not one:
@@ -50,12 +50,8 @@ func (t *Tokens) StartSession(who, via string) (string, error) {
 	now.Store(time.Now().UnixNano())
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if via != "" {
-		if got, ok := t.who[via]; !ok || got != who {
-			if s, live := t.sess[via]; !live || idle(s) || s.who != who {
-				return "", ErrSignInGone
-			}
-		}
+	if via != "" && !t.standsFor(via, who) {
+		return "", ErrCredentialGone
 	}
 	if t.sess == nil {
 		t.sess = map[string]*session{}
@@ -69,6 +65,16 @@ func (t *Tokens) StartSession(who, via string) (string, error) {
 	}
 	t.sess[id] = &session{who: who, seen: now}
 	return id, nil
+}
+
+// standsFor says whether via, a token or a live session, still stands for
+// who. Caller holds the lock.
+func (t *Tokens) standsFor(via, who string) bool {
+	if got, ok := t.who[via]; ok {
+		return got == who
+	}
+	s, live := t.sess[via]
+	return live && !idle(s) && s.who == who
 }
 
 // EndSession drops one. Signing out is the holder's to do and nothing checks

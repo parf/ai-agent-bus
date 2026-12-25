@@ -148,6 +148,31 @@ func (t *Tokens) Issue(name string) (string, error) {
 
 // IssuePair is Issue with the pair core decided while it still holds.
 func (t *Tokens) IssuePair(name string, pair ports.CredentialPair) (string, error) {
+	return t.issue(name, pair, "", "", false)
+}
+
+// IssuePairFor is IssuePair for a request authenticated with via, which must
+// still stand for caller when the lock is taken; "" when no credential made
+// the caller. RotatePairFor is the same for RotatePair. A request whose body
+// arrives after its credential stopped working is refused, not answered with
+// whatever the name holds by then.
+func (t *Tokens) IssuePairFor(caller, via string) func(string, ports.CredentialPair) (string, error) {
+	return func(name string, pair ports.CredentialPair) (string, error) {
+		return t.issue(name, pair, caller, via, false)
+	}
+}
+
+// RotatePairFor: see IssuePairFor.
+func (t *Tokens) RotatePairFor(caller, via string) func(string, ports.CredentialPair) (string, error) {
+	return func(name string, pair ports.CredentialPair) (string, error) {
+		return t.issue(name, pair, caller, via, true)
+	}
+}
+
+// issue reads or rotates name's token, all under one hold of the lock: the
+// check that via still stands for caller, the mint, and on a rotation the end
+// of the name's browser sessions.
+func (t *Tokens) issue(name string, pair ports.CredentialPair, caller, via string, rotate bool) (string, error) {
 	n, err := protocol.ParseName(name)
 	if err != nil {
 		return "", err
@@ -157,10 +182,25 @@ func (t *Tokens) IssuePair(name string, pair ports.CredentialPair) (string, erro
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if h, has := t.tok[n.String()]; has {
-		return h.current, nil
+	if via != "" && !t.standsFor(via, caller) {
+		return "", ErrCredentialGone
 	}
-	return t.mint(n.String(), held{}, pair)
+	h, has := t.tok[n.String()]
+	if !rotate {
+		if has {
+			return h.current, nil
+		}
+		return t.mint(n.String(), held{}, pair)
+	}
+	tok, err := t.mint(n.String(), h, pair)
+	if err != nil {
+		return "", err
+	}
+	// A browser session stands for the name, not for the token it came
+	// from, so a rotation that left them would leave the name signed in on
+	// whatever the replaced token opened (docs/02-access.md#token-lifetime).
+	t.endSessionsFor(n.String())
+	return tok, nil
 }
 
 // Journal is where a credential write the store refused is reported: a
@@ -194,24 +234,7 @@ func (t *Tokens) Rotate(name string) (string, error) {
 // RotatePair is Rotate with the pair core decided while it still holds. It
 // ends every browser session of the name, under the same lock as the mint.
 func (t *Tokens) RotatePair(name string, pair ports.CredentialPair) (string, error) {
-	n, err := protocol.ParseName(name)
-	if err != nil {
-		return "", err
-	}
-	if err := validPair(n.String(), pair); err != nil {
-		return "", err
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	tok, err := t.mint(n.String(), t.tok[n.String()], pair)
-	if err != nil {
-		return "", err
-	}
-	// A browser session stands for the name, not for the token it came
-	// from, so a rotation that left them would leave the name signed in on
-	// whatever the replaced token opened (docs/02-access.md#token-lifetime).
-	t.endSessionsFor(n.String())
-	return tok, nil
+	return t.issue(name, pair, "", "", true)
 }
 
 // pairFor asks core outside this index's lock to preserve lock order.

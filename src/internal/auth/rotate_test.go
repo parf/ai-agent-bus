@@ -3,6 +3,7 @@ package auth
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
@@ -114,10 +115,10 @@ func TestSignInOnARetiredCredentialOpensNothing(t *testing.T) {
 	current, _ := tok.Rotate("goes@h")
 	other, _ := tok.Issue("stays@h")
 
-	if _, err := tok.StartSession("goes@h", original); !errors.Is(err, ErrSignInGone) {
+	if _, err := tok.StartSession("goes@h", original); !errors.Is(err, ErrCredentialGone) {
 		t.Errorf("a retired token opened a session: %v", err)
 	}
-	if _, err := tok.StartSession("goes@h", other); !errors.Is(err, ErrSignInGone) {
+	if _, err := tok.StartSession("goes@h", other); !errors.Is(err, ErrCredentialGone) {
 		t.Errorf("another name's token opened a session: %v", err)
 	}
 	live, err := tok.StartSession("goes@h", current)
@@ -128,7 +129,33 @@ func TestSignInOnARetiredCredentialOpensNothing(t *testing.T) {
 		t.Errorf("a live session did not sign in: %v", err)
 	}
 	tok.Rotate("goes@h")
-	if _, err := tok.StartSession("goes@h", live); !errors.Is(err, ErrSignInGone) {
+	if _, err := tok.StartSession("goes@h", live); !errors.Is(err, ErrCredentialGone) {
 		t.Errorf("an ended session opened a session: %v", err)
+	}
+}
+
+// A session that has gone idle but is not swept yet, and another name's live
+// session, both open nothing.
+func TestSignInOnAnIdleOrForeignSessionOpensNothing(t *testing.T) {
+	tok, err := testTokens(&brittle{Tokens: memory.NewTokens()}, "owner@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok.Issue("goes@h")
+	tok.Issue("stays@h")
+	stale, _ := tok.StartSession("goes@h", "")
+	theirs, _ := tok.StartSession("stays@h", "")
+	tok.sess[stale].seen.Store(time.Now().Add(-IdleLife - time.Minute).UnixNano())
+	if _, held := tok.sess[stale]; !held {
+		t.Fatal("the idle session was swept, so this is not the unswept case")
+	}
+	if _, err := tok.StartSession("goes@h", stale); !errors.Is(err, ErrCredentialGone) {
+		t.Errorf("an idle session opened a session: %v", err)
+	}
+	if _, err := tok.StartSession("goes@h", theirs); !errors.Is(err, ErrCredentialGone) {
+		t.Errorf("another name's session opened a session: %v", err)
+	}
+	if _, err := tok.StartSession("stays@h", theirs); err != nil {
+		t.Errorf("a live session of the same name did not sign in: %v", err)
 	}
 }

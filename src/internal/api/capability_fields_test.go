@@ -272,7 +272,8 @@ func typeName(t types.Type) string {
 // the types cannot follow. Each is handed no request: a call that is given
 // the request, or its body, is never known.
 var knownOpaque = map[string]string{
-	"error.Error": "an error's text",
+	"error.Error":           "an error's text",
+	"context.Context.Value": "what the guard noted about the request",
 	"github.com/parf/ai-agent-bus/internal/ports.Journal.Audit": "the audit log, written after the decode",
 	"net/http.ResponseWriter.Header":                            "the answer's headers",
 	"net/http.ResponseWriter.Write":                             "the answer's body",

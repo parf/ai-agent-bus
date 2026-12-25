@@ -463,6 +463,22 @@ func (s *Server) ownAgent(owner protocol.Name, token string) (protocol.Name, boo
 	return name, true
 }
 
+// credentialOf is the token or session a request was authenticated with, for
+// the places that check it again as they act: none when the local socket
+// alone made the caller.
+func credentialOf(r *http.Request) string {
+	if local, _ := r.Context().Value(localSocketKey{}).(bool); local {
+		if byToken, _ := r.Context().Value(socketTokenKey{}).(bool); !byToken {
+			return ""
+		}
+	}
+	return r.Header.Get(HeaderToken)
+}
+
+// sessionHook runs between a sign-in's authentication and its session's
+// start; tests use it to change credentials in between.
+var sessionHook func()
+
 // session turns the credential a person already holds into a shorter-lived
 // one for a browser. The dashboard forwards what was typed once and keeps
 // nothing of its own: the session lives here, in the process that holds state,
@@ -475,16 +491,11 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request, caller protocol
 		s.reply(w, nil, err)
 		return
 	}
-	// The credential the caller came with, checked again as the session
-	// starts; none when the local socket alone made the caller.
-	via := r.Header.Get(HeaderToken)
-	if local, _ := r.Context().Value(localSocketKey{}).(bool); local {
-		if byToken, _ := r.Context().Value(socketTokenKey{}).(bool); !byToken {
-			via = ""
-		}
+	if sessionHook != nil {
+		sessionHook()
 	}
-	id, err := s.tokens.StartSession(caller.String(), via)
-	if errors.Is(err, auth.ErrSignInGone) {
+	id, err := s.tokens.StartSession(caller.String(), credentialOf(r))
+	if errors.Is(err, auth.ErrCredentialGone) {
 		s.refuse(w, http.StatusUnauthorized, "credential", "bad token")
 		return
 	}
@@ -521,10 +532,13 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request, caller protocol.N
 		s.refuse(w, http.StatusBadRequest, "malformed", err.Error())
 		return
 	}
-	issue := s.tokens.IssuePair
+	// The credential is checked again when the token is read or rotated:
+	// the body arrives after the headers were authenticated, and a credential
+	// that stopped working meanwhile gets nothing.
+	issue := s.tokens.IssuePairFor(caller.String(), credentialOf(r))
 	op := "issue-token"
 	if in.Rotate {
-		issue, op = s.tokens.RotatePair, "rotate-token"
+		issue, op = s.tokens.RotatePairFor(caller.String(), credentialOf(r)), "rotate-token"
 	}
 	// A credential minted for another name is a secret reached through
 	// authority, so it is audited, with the name only and whatever the
@@ -550,6 +564,10 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request, caller protocol.N
 	// decides and is still holding while the store is written.
 	// See docs/02-access.md#getting-a-token.
 	tok, err := s.bus.IssueFor(caller.String(), want.String(), issue)
+	if errors.Is(err, auth.ErrCredentialGone) {
+		s.refuse(w, http.StatusUnauthorized, "credential", "bad token")
+		return
+	}
 	if err != nil {
 		s.reply(w, nil, err)
 		return
