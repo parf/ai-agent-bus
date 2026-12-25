@@ -287,7 +287,8 @@
         "src/agents/shared/subscription-port.ts",
         "src/agents/shared/subscriptions.test.ts",
         "src/agents/shared/test-network.ts",
-        "src/agents/shared/image.ts"
+        "src/agents/shared/image.ts",
+        "src/agents/shared/loopback.ts"
       ]
     },
     "agent_server_info": {
