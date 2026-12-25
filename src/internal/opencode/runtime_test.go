@@ -2,14 +2,18 @@ package opencode
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -172,5 +176,73 @@ func TestOpenFails(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), r.password) {
 		t.Errorf("the password is in %q", err)
+	}
+}
+
+func TestDeliver(t *testing.T) {
+	const text = "From #peer: the secret text"
+	var mu sync.Mutex // the server keeps nobody waiting that it gives no answer
+	status, answer := 0, ""
+	var got []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, r.URL.Path+" "+string(body))
+		if status == 0 {
+			panic(http.ErrAbortHandler) // no answer
+		}
+		w.WriteHeader(status)
+		io.WriteString(w, answer)
+	}))
+	defer server.Close()
+	ours := error(nil)
+	r := &Runtime{client: New(server.URL, password, func() error { return ours })}
+	deliver := func() error {
+		return r.Deliver(t.Context(), "ses_1", launcher.Message{ID: "a1", From: "#peer", Text: text})
+	}
+	for _, c := range []struct {
+		status       int
+		answer, want string // "" for a yes, "later", or a refusal
+	}{
+		{200, `{"data":{"id":"msg_a1"}}`, ""},
+		{409, `{"_tag":"ConflictError","message":"m","resource":"msg_a1"}`, ""},
+		{409, `{"_tag":"ConflictError","message":"m","resource":"ses_1"}`, "OpenCode answered 409 to POST /api/session/ses_1/prompt"},
+		{409, text, "OpenCode answered 409 to POST /api/session/ses_1/prompt"},
+		{404, text, "OpenCode answered 404 to POST /api/session/ses_1/prompt"},
+		{400, `{"resource":"msg_a1"}`, "OpenCode answered 400 to POST /api/session/ses_1/prompt"},
+		{0, "", "later"},
+	} {
+		mu.Lock()
+		status, answer = c.status, c.answer
+		mu.Unlock()
+		err := deliver()
+		said := ""
+		if errors.Is(err, launcher.ErrNotNow) {
+			said = "later"
+		} else if err != nil {
+			said = err.Error()
+		}
+		if said != c.want || err != nil && strings.Contains(err.Error(), "secret") {
+			t.Errorf("%d %s: %v", c.status, c.answer, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock() // no request comes any more
+	want := `/api/session/ses_1/prompt {"delivery":"queue","id":"msg_a1","metadata":{"message_id":"a1","source":"agent-bus"},"text":"` + text + `"}`
+	if len(got) != 7 || slices.ContainsFunc(got, func(one string) bool { return one != want }) {
+		t.Errorf("sent %q", got)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.Deliver(ctx, "ses_1", launcher.Message{ID: "a1"}); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("cut off by a reset: %v", err)
+	}
+	ours = errors.New("not ours")
+	if err := deliver(); !errors.Is(err, launcher.ErrNotNow) || len(got) != 7 {
+		t.Errorf("a server that is not ours: %v, asked %d times", err, len(got))
+	}
+	if r.Tools() != launcher.ToolsServe {
+		t.Error("the server's bus tools are asked to end")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -102,6 +103,25 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 	cmd.Dir, cmd.Env = r.dir, TerminalEnv(slices.Concat(r.env, settings), r.password)
 	return cmd, nil
 }
+
+// Deliver may be told to come again whenever OpenCode did not say no: Prompt
+// adds nothing the second time.
+func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Message) error {
+	err := r.client.Prompt(ctx, session, m.Text, m.ID)
+	var no *Refused
+	switch {
+	case err == nil:
+		return nil
+	case !errors.As(err, &no):
+		return fmt.Errorf("%w: %w", launcher.ErrNotNow, err)
+	case no.conflict == "msg_"+m.ID:
+		return nil // the conversation before a reset has it
+	}
+	return err
+}
+
+// Tools belong to the server, which goes on after a reset.
+func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsServe }
 
 func (r *Runtime) Down() <-chan struct{} { return r.server.Done() }
 

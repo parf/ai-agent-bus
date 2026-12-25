@@ -38,10 +38,11 @@ type Client struct {
 	http          http.Client
 }
 
-// Refused is an answer that is no yes. It has no word of what was sent.
+// Refused is an answer that is no yes. Its text has no word of what was sent.
 type Refused struct {
-	Asked  string
-	Status int
+	Asked    string
+	Status   int
+	conflict string // what a 409 is about: a message's ID, or a session's
 }
 
 func (r *Refused) Error() string { return fmt.Sprintf("OpenCode answered %d to %s", r.Status, r.Asked) }
@@ -135,10 +136,11 @@ func (c *Client) Title(ctx context.Context, id string) (string, error) {
 }
 
 // Prompt puts text into a session. OpenCode saves it and answers at once; the
-// text waits there until the running turn has ended.
+// text waits there until the running turn has ended. It may be sent again: OpenCode
+// adds nothing for an ID that the session has, and refuses one that another has.
 func (c *Client) Prompt(ctx context.Context, id, text, messageID string) error {
 	return c.ask(ctx, askWait, http.MethodPost, of(id)+"/prompt", map[string]any{
-		"text": text, "delivery": "queue",
+		"id": "msg_" + messageID, "text": text, "delivery": "queue",
 		"metadata": map[string]string{"source": "agent-bus", "message_id": messageID},
 	}, nil)
 }
@@ -187,7 +189,14 @@ func (c *Client) send(ctx context.Context, wait time.Duration, method, path stri
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return &Refused{method + " " + r.URL.Path, resp.StatusCode}
+		no := &Refused{Asked: method + " " + r.URL.Path, Status: resp.StatusCode}
+		if no.Status == http.StatusConflict {
+			var said struct{ Resource string }
+			if json.NewDecoder(io.LimitReader(resp.Body, answerMost)).Decode(&said) == nil {
+				no.conflict = said.Resource
+			}
+		}
+		return no
 	}
 	if answer == nil {
 		return nil

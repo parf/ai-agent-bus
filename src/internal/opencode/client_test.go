@@ -107,7 +107,7 @@ func TestOneSession(t *testing.T) {
 	if err := c.Prompt(t.Context(), "ses_1", "Hello <you>\nthere", "m1"); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"text": "Hello <you>\nthere", "delivery": "queue", "metadata": map[string]any{"source": "agent-bus", "message_id": "m1"}}
+	want := map[string]any{"id": "msg_m1", "text": "Hello <you>\nthere", "delivery": "queue", "metadata": map[string]any{"source": "agent-bus", "message_id": "m1"}}
 	if len(f.prompts) != 1 || !reflect.DeepEqual(f.prompts[0], want) {
 		t.Fatalf("got %v", f.prompts)
 	}
