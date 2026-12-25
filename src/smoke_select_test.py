@@ -244,7 +244,7 @@ class Selection(unittest.TestCase):
     def test_a_go_launcher_runs_the_tests_of_its_packages(self):
         fast = json.loads((ROOT/'src/smoke-map.json').read_text())['fast']['mcp_rpc']
         tested = {arg.removesuffix('/...') for command in fast for arg in command['argv'] if arg.startswith('./internal/')}
-        for package in ('launcher', 'launcher/abopencode', 'opencode', 'runtimeserver'):
+        for package in ('launcher', 'launcher/abcodex', 'launcher/abopencode', 'codex', 'opencode', 'runtimeserver'):
             self.assertIn('./internal/' + package, tested)
             self.assertEqual(self.plan([f'src/internal/{package}/x.go'], 'fast')['checks']['mcp_rpc'], 'fast', package)
 

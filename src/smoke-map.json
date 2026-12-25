@@ -948,8 +948,10 @@
           "go",
           "test",
           "-count=1",
+          "./internal/codex",
           "./internal/opencode",
           "./internal/runtimeserver",
+          "./internal/launcher/abcodex",
           "./internal/launcher/abopencode"
         ],
         "beside": true
