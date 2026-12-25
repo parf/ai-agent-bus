@@ -526,6 +526,11 @@ func handle(ag agent, e protocol.Envelope) {
 	if e.Receipt != "" {
 		return
 	}
+	// So is an answer (docs/06-dedicated-runner.md#script-agents).
+	if e.IsAnswer() {
+		fmt.Fprintf(ag.say, "%s: %s from %s is an answer; not run\n", ag.Name, e.ID, e.From)
+		return
+	}
 	// Receipts and the answer all go where the request said they should,
 	// which is the sender unless it named a third party.
 	// See docs/04-messaging.md#reply-routing.

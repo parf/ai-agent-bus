@@ -219,7 +219,7 @@ test("an evicted dispatch's session reply gets the named answer, never a chat po
  expect(JSON.parse(f.saved()!).answers?.["bus-1"]).toBeUndefined();
  await r.answer({message_id:"late",re:"bus-1",from:"#beta@t",topic:reply.topic,tag:reply.tag,body:"done"});
  expect(f.told).toEqual([]);
- expect(f.sent.at(-1)).toEqual({route:{to:"#beta@t",topic:reply.topic,tag:reply.tag},body:`error: ${routeGone}; your answer was not posted to the chat`});
+ expect(f.sent.at(-1)).toEqual({route:{to:"#beta@t",topic:reply.topic,tag:reply.tag,re:"late"},body:`error: ${routeGone}; your answer was not posted to the chat`});
  expect(f.logs.some(line=>line.includes(`warning: ${routeGone}: session reply late`))).toBe(true);
 });
 
@@ -419,4 +419,19 @@ test("what reaches the bot is never guessed",async()=>{
  const silent=await botInGroup("42","-100",async m=>m==="getMe"?{ok:false,description:"down"}:{ok:true,result:{status:"member"}});
  expect(silent.fields).toEqual({bot_status:"member",reaches_bot:"unknown, Telegram did not say whether privacy mode is on"});
  expect(reaches({status:"restricted",is_member:true},"on")).toBe("only replies to its posts and commands to it");
+});
+
+test("the router's notice is an answer; a person's Reply is a request that says where its answer goes",async()=>{
+ const f=fixture(),sent:{to?:string;re?:string;body:string;reply?:unknown}[]=[];
+ const send=async(route:Partial<Route>,body:string,reply?:unknown)=>{sent.push({to:route.to,re:route.re,body,reply});return "bus-"+sent.length;};
+ let r=new Router({...f.deps,send});await r.load();
+ await r.answer({message_id:"late",re:"unknown",from:"#beta@t",topic:"x",tag:"y",body:"done"});
+ expect(sent).toEqual([{to:"#beta@t",re:"late",body:`error: ${routeGone}; your answer was not posted to the chat`,reply:undefined}]);
+ await r.posted("100",7,{to:"#beta@t",topic:"x",tag:"y",re:"m1"});
+ await r.incoming({...message(),reply_to:7},"100");
+ expect(sent[1]).toMatchObject({to:"#beta@t",re:"m1",reply:{name:"#telegram@t"}});
+ r=new Router({...f.deps,send,tell:async()=>{throw Error("platform refused");}});await r.load();
+ const route=Object.values(JSON.parse(f.saved()!).answers)[0] as {topic:string;tag:string};
+ await r.answer({message_id:"posted",re:"bus-2",from:"#beta@t",topic:route.topic,tag:route.tag,body:"done"});
+ expect(sent[2]).toEqual({to:"#beta@t",re:"posted",body:"error: could not post your answer to the chat",reply:undefined});
 });

@@ -1,16 +1,25 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/auth"
+	"github.com/parf/ai-agent-bus/internal/core"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/sandbox"
+	"github.com/parf/ai-agent-bus/internal/store/memory"
 )
 
 func TestRunReceiptsOnlyForSlowScripts(t *testing.T) {
@@ -143,5 +152,73 @@ func TestRunMarksEveryAnswerAsOne(t *testing.T) {
 				t.Fatalf("sent %+v", sent)
 			}
 		})
+	}
+}
+
+// An answer is news about a request, like a receipt: the script isn't run on
+// it. A request runs the script whatever else it carries.
+func TestRunDoesNotRunOnAnAnswer(t *testing.T) {
+	b := core.New()
+	tokens, err := auth.Load(memory.NewTokens())
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := api.New(b, tokens, "owner@h")
+	defer daemon.Close()
+	server := httptest.NewServer(daemon.Handler())
+	defer server.Close()
+	const self = "#script@h"
+	if _, err := b.Register(protocol.Record{Name: self, Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliProtocolTransport(t, server)
+	t.Setenv("AGENT_BUS_TOKEN", token)
+	dir := t.TempDir()
+	runs, script := filepath.Join(dir, "runs"), filepath.Join(dir, "answer.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$AGENT_BUS_MESSAGE_ID\" >>"+runs+"\necho 'an answer'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	ag := agent{Name: self, Script: script, Algo: algoArgs, Instances: 1, box: sandbox.Off{}, work: dir, say: &log}
+	var want []string
+	for _, e := range []protocol.Envelope{
+		{Re: "earlier", Topic: "t", Tag: "1"},
+		// A person's Reply in a chat reaches the agent like this.
+		{Re: "earlier", ReplyTo: &protocol.ReplyTo{Name: "owner@h", Topic: "t", Tag: "2"}},
+		// And a session's `reply` like this.
+		{Topic: "t", Tag: "3"},
+	} {
+		e.From, e.To, e.Body = "owner@h", self, "a request"
+		sent, err := b.Send(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Tag != "1" {
+			want = append(want, sent.ID)
+		}
+	}
+	// The one reader, until its inbox is empty.
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		e, err := b.Consume(ctx, self, "", "", false, false)
+		cancel()
+		if err != nil {
+			break
+		}
+		handle(ag, e)
+	}
+	raw, err := os.ReadFile(runs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(string(raw)); !slices.Equal(got, want) {
+		t.Fatalf("the script ran %d times, for %v; want %d, for %v", len(got), got, len(want), want)
+	}
+	if n := strings.Count(log.String(), "is an answer; not run"); n != 1 {
+		t.Fatalf("the log names %d answers, want 1:\n%s", n, log.String())
 	}
 }

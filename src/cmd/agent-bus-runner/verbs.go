@@ -80,10 +80,14 @@ func bodyVerbList() string {
 	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
-// handle answers one call. A receipt is news, not a call, and is not
-// answered.
+// handle answers one call. A receipt or an answer is news, not a call, and is
+// not answered.
 func (r *runner) handle(e protocol.Envelope) {
 	if e.Receipt != "" {
+		return
+	}
+	if e.IsAnswer() {
+		fmt.Fprintf(r.say, "%s: %s from %s is an answer; not run\n", r.name, e.ID, e.From)
 		return
 	}
 	if e.Ask != "" {

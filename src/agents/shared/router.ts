@@ -42,7 +42,8 @@ export type RouterDeps<Id = number> = {
   get: () => Promise<string | undefined>;
   set: (value: State<Id>) => Promise<void>;
   config: () => Promise<Config>;
-  send: (route: Omit<Route, "re"> & { re?: string }, body: string, reply: { name: string; topic: string; tag: string }) => Promise<string>;
+  /** Without a reply the message is an answer: re names what it is about, and it asks for nothing back. */
+  send: (route: Omit<Route, "re"> & { re?: string }, body: string, reply?: { name: string; topic: string; tag: string }) => Promise<string>;
   tell: (chat: string, message: Id, text: string) => Promise<Id>;
   self: string;
   platform?: { label: string; name: string; topic: string };
@@ -423,8 +424,8 @@ export class Router<Id = number> {
         this.deps.log(`reply routing: warning: ${routeGone}: session reply ${message.message_id} from ${message.from}`);
         if (message.body.startsWith("error: ")) return;
         try {
-          await this.deps.send({ to: message.from, topic: message.topic, tag: message.tag },
-            `error: ${routeGone}; your answer was not posted to the chat`, { name: this.deps.self, topic: message.topic ?? "", tag: message.tag ?? "" });
+          await this.deps.send({ to: message.from, topic: message.topic, tag: message.tag, re: message.message_id },
+            `error: ${routeGone}; your answer was not posted to the chat`);
         } catch { this.deps.log("reply routing: could not notify the session of an expired or evicted route"); }
         return;
       }
@@ -440,8 +441,8 @@ export class Router<Id = number> {
         catch {
           this.deps.log("reply routing: could not post a session answer");
           try {
-            await this.deps.send({ to: message.from, topic: message.topic, tag: message.tag },
-              "error: could not post your answer to the chat", { name: this.deps.self, topic: message.topic ?? "", tag: message.tag ?? "" });
+            await this.deps.send({ to: message.from, topic: message.topic, tag: message.tag, re: message.message_id },
+              "error: could not post your answer to the chat");
           } catch { this.deps.log("reply routing: could not notify the session of a posting failure"); }
           return;
         }

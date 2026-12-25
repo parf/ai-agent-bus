@@ -985,6 +985,10 @@ func (r *runner) runOne(s *served, e protocol.Envelope) {
 	if e.Receipt != "" {
 		return
 	}
+	if e.IsAnswer() {
+		fmt.Fprintf(r.say, "%s: %s from %s is an answer; not run\n", s.name, e.ID, e.From)
+		return
+	}
 	if e.TooLate(time.Now()) {
 		fmt.Fprintf(r.say, "%s: %s arrived after its caller gave up; not run\n", s.name, e.ID)
 		return

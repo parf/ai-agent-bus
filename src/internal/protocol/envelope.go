@@ -109,6 +109,13 @@ func (e Envelope) TooLate(now time.Time) bool {
 	return !e.Deadline.IsZero() && now.After(e.Deadline)
 }
 
+// IsAnswer says this answers a message and asks for nothing back: it names one
+// in re and states no reply-to. A person's Reply in a chat names a message too,
+// but states where its answer goes, so it is a request.
+func (e Envelope) IsAnswer() bool {
+	return e.Receipt == "" && e.Re != "" && e.ReplyTo == nil
+}
+
 // ReplyTo is a route, not a promise: registered says the name owns a queue,
 // never that anything is reading it.
 // See docs/04-messaging.md#reply-routing.
