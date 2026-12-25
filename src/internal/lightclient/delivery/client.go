@@ -172,13 +172,26 @@ func (c *Client) next(ctx context.Context) (json.RawMessage, context.Context) {
 // so it goes out as every message does: of any size, held until it is written,
 // and kept.
 func (d *Delivery) Late(raw json.RawMessage) {
-	c := d.client
+	d.s.Reader(func(c backend.Client) { c.(*Client).bring(raw) })
+}
+
+// bring has Take hand on messages that a tool took.
+func (c *Client) bring(late ...json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.late = append(c.late, raw)
-	if c.wake != nil {
+	if c.late = append(c.late, late...); len(late) > 0 && c.wake != nil {
 		c.wake() // which loses nothing: see Consume
 	}
+}
+
+// Follow has c bring what the client of a connector that has ended still had.
+func (c *Client) Follow(ended backend.Client) {
+	e := ended.(*Client)
+	e.mu.Lock()
+	late := e.late
+	e.late = nil
+	e.mu.Unlock()
+	c.bring(late...)
 }
 
 // AnswerAsk says whether a message was a question to this session about itself,

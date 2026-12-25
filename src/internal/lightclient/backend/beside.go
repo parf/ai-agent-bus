@@ -64,6 +64,7 @@ func (b *Backend) leaves(s *Session) {
 	if b.sessions[s.id] != s {
 		beside = slices.DeleteFunc(beside, func(o *Session) bool { return o == s })
 	} else if delete(b.sessions, s.id); len(beside) > 0 && !s.parting {
+		beside[0].client.Follow(s.client)
 		b.reads(beside[0])
 		beside = beside[1:]
 	}
@@ -100,11 +101,23 @@ func (s *Session) hadTurn() bool {
 
 // reader is the connector that reads the inbox of s's session: s, or the one that it
 // stands beside.
-func (s *Session) reader() *Session {
+func (s *Session) reader() (r *Session) {
+	s.withReader(func(it *Session) { r = it })
+	return r
+}
+
+// Reader gives f the client of the connector that reads the session's inbox. Until f
+// returns, no other one takes its place.
+func (s *Session) Reader(f func(Client)) {
+	s.withReader(func(r *Session) { f(r.client) })
+}
+
+func (s *Session) withReader(f func(*Session)) {
 	s.b.mu.Lock()
 	defer s.b.mu.Unlock()
 	if r := s.b.sessions[s.id]; r != nil && standsBeside(r.attach, s.attach) {
-		return r
+		f(r)
+	} else {
+		f(s)
 	}
-	return s
 }

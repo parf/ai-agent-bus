@@ -92,10 +92,11 @@ func (s *session) written() {
 	}
 }
 
-func (s *session) Attach() link.Attach    { return s.attach }
-func (s *session) Client() backend.Client { return s.client }
-func (s *session) InboxHeld() bool        { return s.held }
-func (s *session) Entries() []link.Change { s.mu.Lock(); defer s.mu.Unlock(); return s.block.Entries() }
+func (s *session) Attach() link.Attach           { return s.attach }
+func (s *session) Client() backend.Client        { return s.client }
+func (s *session) InboxHeld() bool               { return s.held }
+func (s *session) Reader(f func(backend.Client)) { f(s.client) }
+func (s *session) Entries() []link.Change        { s.mu.Lock(); defer s.mu.Unlock(); return s.block.Entries() }
 func (s *session) State(key string) ([]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

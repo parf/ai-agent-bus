@@ -225,6 +225,7 @@ func (c *fakeClient) Take(ctx context.Context, _ string) (Taken, error) {
 	return Taken{Envelope: b, Heard: true}, nil
 }
 func (c *fakeClient) Confirm(context.Context, string) error { return nil }
+func (c *fakeClient) Follow(Client)                         {}
 func (c *fakeClient) Close() {
 	if c.fault == "panic in close" {
 		panic("close with " + c.token.Reveal())

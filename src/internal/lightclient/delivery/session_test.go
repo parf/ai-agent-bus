@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -418,11 +419,17 @@ func (c *seat) show(conn *link.Conn, p link.Piece) error {
 	if err != nil {
 		return err
 	}
-	var n notification
+	var n struct {
+		notification
+		ID   string `json:"message_id"` // of one for a launcher, which has no params
+		Text string `json:"text"`
+	}
 	if err := json.Unmarshal(line, &n); err != nil {
 		c.t.Errorf("%s: %v", line, err)
 	}
-	c.note(func() { c.pushed = append(c.pushed, pushedLine{time.Now(), n.Params.Meta.ID, n.Params.Content}) })
+	c.note(func() {
+		c.pushed = append(c.pushed, pushedLine{time.Now(), cmp.Or(n.ID, n.Params.Meta.ID), cmp.Or(n.Text, n.Params.Content)})
+	})
 	return nil
 }
 
@@ -720,6 +727,41 @@ func TestAMessageTakenForACancelledCallIsShownAsAnyOther(t *testing.T) {
 	c.tool("ab_reply", map[string]string{"message_id": "2222222222222222", "text": "answer"})
 	if m := d.answer(t, 30*time.Second); m == nil || m.Topic != "late" {
 		t.Errorf("its answer arrives as %+v", m)
+	}
+}
+
+// A tool of any connector of a Codex session can take a message for a cancelled call. The
+// one that reads the inbox shows it, or the next one if that ends first.
+func TestAMessageTakenBesideTheReaderIsShown(t *testing.T) {
+	t.Parallel()
+	d := newDaemon(t)
+	launcher := httptest.NewServer(http.NotFoundHandler())
+	defer launcher.Close()
+	one, two := newSeat(t, d, "1ms"), newSeat(t, d, "1ms")
+	two.place, two.command = one.place, one.command
+	for _, c := range []*seat{one, two} {
+		c.a.Runtime, c.a.ControlAddr, c.a.Control = "codex", launcher.URL, link.NewSecret("key")
+		c.attach().ready()
+	}
+	late := func(id string) {
+		two.tool("ab_send", map[string]string{"to": "-", "text": string(encode(protocol.Envelope{ID: id, From: "#peer@h", To: "#face@h", Body: "late"}))})
+	}
+	late("1111111111111111")
+	one.sees("1111111111111111")
+	one.mu.Lock()
+	one.delivered = func() bool { return false } // the launcher is not done with the next one
+	one.mu.Unlock()
+	waits := d.send(t, protocol.Envelope{Body: "waits"})
+	one.sees("1111111111111111", waits)
+	late("2222222222222222")
+	time.Sleep(100 * time.Millisecond)
+	_ = one.c.Close()
+	two.sees(waits, "2222222222222222")
+	if got := one.shown(); len(got) != 2 {
+		t.Errorf("the first one was shown %v", got)
+	}
+	if log, _ := os.ReadFile(one.place.Log()); strings.Contains(string(log), "is lost") {
+		t.Errorf("the log says that a message is lost: %s", log)
 	}
 }
 

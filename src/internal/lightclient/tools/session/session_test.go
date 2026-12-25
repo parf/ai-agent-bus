@@ -51,10 +51,11 @@ type fake struct {
 func (s *fake) note(what string) { s.mu.Lock(); defer s.mu.Unlock(); s.did = append(s.did, what) }
 func (s *fake) done() string     { s.mu.Lock(); defer s.mu.Unlock(); return strings.Join(s.did, ", ") }
 
-func (s *fake) Attach() link.Attach    { return s.attach }
-func (s *fake) Client() backend.Client { return s.client }
-func (s *fake) InboxHeld() bool        { return s.held }
-func (s *fake) Entries() []link.Change { s.mu.Lock(); defer s.mu.Unlock(); return s.block.Entries() }
+func (s *fake) Attach() link.Attach           { return s.attach }
+func (s *fake) Client() backend.Client        { return s.client }
+func (s *fake) InboxHeld() bool               { return s.held }
+func (s *fake) Reader(f func(backend.Client)) { f(s.client) }
+func (s *fake) Entries() []link.Change        { s.mu.Lock(); defer s.mu.Unlock(); return s.block.Entries() }
 func (s *fake) State(key string) ([]byte, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

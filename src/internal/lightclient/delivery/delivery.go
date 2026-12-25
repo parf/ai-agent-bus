@@ -31,6 +31,7 @@ type Session interface {
 	Save(link.Change) error
 	Notify(message []byte) error
 	InboxHeld() bool
+	Reader(func(backend.Client)) // the client that the session's inbox is read with
 	Logf(format string, args ...any)
 }
 

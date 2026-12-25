@@ -40,6 +40,9 @@ type Client interface {
 	// Confirm tells the bus that the session has the message with this id, or
 	// that it is given up, and takes nothing.
 	Confirm(ctx context.Context, id string) error
+	// Follow has this client take what the one of a connector that has ended had
+	// still to bring.
+	Follow(ended Client)
 	Close()
 }
 

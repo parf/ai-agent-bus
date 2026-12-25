@@ -57,6 +57,7 @@ func (connectorBus) Take(context.Context, string) (backend.Taken, error) {
 	panic("a refused fork must not read")
 }
 func (connectorBus) Confirm(context.Context, string) error { return nil }
+func (connectorBus) Follow(backend.Client)                 {}
 func (b connectorBus) Close()                              { b.closed.Store(true) }
 
 // Run the CLI against a real backend with one name held. Discovery has to
