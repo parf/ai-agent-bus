@@ -25,6 +25,28 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 - **New people:** someone in the connected LDAP directory appears on the bus by themselves; for the other providers an administrator's rule decides [who gets in](../R1.2/oauth-login.md#who-gets-in).
 - **For the reverse direction,** offer OIDC first. An LDAP server is worth building only for a named program that can use nothing else.
 
+## The bus as a sign-in system
+
+The mirror of outside sign-in, approved by the owner on 2026-12-25.
+
+| Outside sign-in | The bus as a sign-in system |
+|---|---|
+| An administrator adds a provider to the bus | An administrator adds a program to the bus, for example Grafana |
+| The provider tells the bus who signed in | The bus tells the program who signed in |
+| A rule decides who gets into the bus | The program's [access list](../../docs/02-access.md#acl) decides who gets into the program |
+
+- **No new rights system:** the program is a [service](../../docs/03-records-service.md#what-a-service-is) record, and the same people and groups are allowed or refused.
+- **Both directions together:** a person signs in through Google or GitHub, and the programs know only the bus.
+
+How a person proves who they are:
+
+| Way | When |
+|---|---|
+| **The bus token they already hold** | Works today for the [Web Face](../../docs/05-discovery.md#signing-in). The person gets it with `agent-bus token`, over SSH with a key an administrator added, or from an administrator. A program never sees the token |
+| **An outside provider** | With outside sign-in |
+| **Passkey** | Later, for people with neither at hand |
+| Password | Never: the bus has none and gets none |
+
 ## People who left
 
 - **No forced sign-in, ever.** Owner, 2026-12-25: people set up their services, and those must not stop working while the person is with the company; "for us this is critical". A sign-in has no end date, and every check runs without the person.
@@ -38,4 +60,5 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 ## Not yet decided
 
 - Whether outside groups become bus groups.
+- Which of a person's groups the bus tells a program about.
 - Which release takes the layer.
