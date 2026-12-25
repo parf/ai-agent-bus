@@ -247,6 +247,9 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	var naming *titles
 	if of, ok := runtime.(Titled); ok {
 		naming = &titles{of: of, own: ownTitle(claim.Runtime, claim.Explicit, named), warn: f.Warn, label: tab.Label}
+		if claim.Untitled {
+			naming.own, naming.over = "", true
+		}
 		naming.begin(claim.Session.Title)
 	}
 	held.Titles = naming

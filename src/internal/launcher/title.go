@@ -49,7 +49,8 @@ func ownTitle(runtime, explicit string, n Named) string {
 type titles struct {
 	mu    sync.Mutex // over all of it once the session can be renamed
 	of    Titled
-	own   string
+	own   string // what one is called that has none; "": it stays without
+	over  bool   // one that goes along at a reset replaces what the runtime has given
 	warn  func(string)
 	label func(*string) (Labels, error)
 
@@ -95,7 +96,7 @@ func (t *titles) look(ctx context.Context, conversation string) {
 	switch {
 	case errors.Is(err, ErrNotNow):
 		return
-	case err == nil && title != "":
+	case err == nil && title != "" && !t.over:
 		t.last, t.seen = title, title
 	case err == nil:
 		err = t.of.SetTitle(ctx, conversation, t.next)

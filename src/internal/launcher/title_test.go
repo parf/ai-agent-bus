@@ -126,6 +126,29 @@ func TestWhoGivesAConversationItsTitle(t *testing.T) {
 	}
 }
 
+// Codex gives every conversation a title itself, after a while. The launcher adds none
+// of its own, the tab follows, and at a reset the last one goes along.
+func TestTitlesThatTheRuntimeMakes(t *testing.T) {
+	l := &listed{has: map[string]string{}}
+	var labels []string
+	n := &titles{of: l, over: true, label: func(text *string) (Labels, error) { labels = append(labels, *text); return Labels{}, nil }}
+	n.begin("")
+	n.look(t.Context(), "a")
+	n.moved()
+	n.look(t.Context(), "b")
+	l.has["b"] = "First words"
+	n.look(t.Context(), "b")
+	l.has["b"] = "Mine"
+	n.look(t.Context(), "b")
+	n.moved()
+	l.has["c"] = "Other words" // sooner than the launcher
+	n.look(t.Context(), "c")
+	n.look(t.Context(), "c")
+	if set := []string{"c=Mine"}; !slices.Equal(l.set, set) || !slices.Equal(labels, []string{"First words", "Mine"}) {
+		t.Errorf("set %q, not %q; the tab %q", l.set, set, labels)
+	}
+}
+
 func TestClaudesTitles(t *testing.T) {
 	home := t.TempDir()
 	c, err := NewClaude(&Claim{Cwd: "/w", Runtime: "claude"}, []string{"claude"}, []string{"--name", "Mine", "--model", "opus"}, nil, nil, home)

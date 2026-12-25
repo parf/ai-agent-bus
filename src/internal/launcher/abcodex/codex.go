@@ -98,6 +98,7 @@ func prepare(claim *launcher.Claim, program, tools string, args []string) (*code
 		}
 	}
 	claim.AskFor(own.Session)
+	claim.Untitled = true // Codex makes one of the first message, by which the person finds it in its list
 	runtime := codex.NewRuntime(program, claim.Cwd, own, claim.Options.Prompt, os.Environ(), []string{tools, "connector"})
 	claim.Ready = func(ctx context.Context) error { return runtime.Watch(ctx, claim.Session.ID) }
 	return runtime, nil

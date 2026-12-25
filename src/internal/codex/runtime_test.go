@@ -374,7 +374,7 @@ func TestAnOldConversation(t *testing.T) {
 	eventually(t, "it is given up", func() bool { return len(events(t, "closed")) == 1 })
 	known := h.all()
 	list, err := r.Sessions(t.Context())
-	if want := []launcher.Session{{ID: p.id}}; err != nil || !reflect.DeepEqual(list, want) {
+	if want := []launcher.Session{{ID: p.id, Title: "one"}}; err != nil || !reflect.DeepEqual(list, want) {
 		t.Fatalf("got %v, %v", list, err)
 	}
 	writer := filepath.Join(home(), "writer")
@@ -599,7 +599,7 @@ func TestTitles(t *testing.T) {
 	}
 	p.says(t, "hold it")
 	eventually(t, "it is watched", r.watches)
-	is("", nil)
+	is("hold it", nil) // Codex's own
 	if err := r.SetTitle(t.Context(), p.id, "#codex/x"); err != nil {
 		t.Error(err)
 	}
@@ -627,17 +627,6 @@ func TestTitles(t *testing.T) {
 		t.Fatal(err)
 	}
 	is("", launcher.ErrNotNow)
-}
-
-func TestCodexsOwnNames(t *testing.T) {
-	for _, c := range []struct{ name, first, want string }{
-		{"", "", ""}, {"", "hello", ""}, {"hello", "hello", ""}, {"mine", "hello", "mine"}, {"mine", "", "mine"}, {"and more…", "hello and more", "and more…"},
-		{"one two three…", "one\n  two three four", ""}, {"one two three", "one\ttwo three\n", ""},
-	} {
-		if got := (thread{Name: c.name, Preview: c.first}).title(); got != c.want {
-			t.Errorf("%q after %q: %q", c.name, c.first, got)
-		}
-	}
 }
 
 // beside is a runtime with a conversation, whose server's words are the test's own.

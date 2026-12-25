@@ -60,20 +60,9 @@ type Runtime struct {
 // thread is a conversation, as Codex describes it.
 type thread struct {
 	ID, Name, Cwd string
-	Preview       string // its first message
 	Parent        string `json:"parentThreadId"` // of a helper that the model has started
 	Ephemeral     bool
 	Status        struct{ Type string }
-}
-
-// title is what somebody has called it. Codex makes a name itself, of the first
-// words that it hears, and does not say so.
-func (t thread) title() string {
-	words := strings.Join(strings.Fields(t.Preview), " ")
-	if strings.HasPrefix(words, strings.TrimSuffix(t.Name, "…")) {
-		return ""
-	}
-	return t.Name
 }
 
 type turn struct{ ID, Status string }
@@ -132,7 +121,7 @@ func (r *Runtime) Sessions(ctx context.Context) ([]launcher.Session, error) {
 	var out []launcher.Session
 	for _, t := range list.Data {
 		if filepath.Clean(t.Cwd) == r.dir {
-			out = append(out, launcher.Session{ID: t.ID, Title: t.title()})
+			out = append(out, launcher.Session{ID: t.ID, Title: t.Name})
 		}
 	}
 	return out, err
@@ -531,13 +520,14 @@ func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Messag
 
 var _ launcher.Titled = (*Runtime)(nil)
 
-// Title is what somebody has called the conversation.
+// Title is what the person has called the conversation, or else what Codex has made
+// of the first message; nobody can tell which one it is.
 func (r *Runtime) Title(ctx context.Context, conversation string) (string, error) {
 	if !r.ready(conversation) {
 		return "", launcher.ErrNotNow
 	}
 	is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": conversation})
-	return is.Thread.title(), soon(err)
+	return is.Thread.Name, soon(err)
 }
 
 func (r *Runtime) SetTitle(ctx context.Context, conversation, title string) error {

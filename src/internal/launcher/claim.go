@@ -41,6 +41,7 @@ type Claim struct {
 	Explicit string // AGENT_BUS_NAME, in small letters; "" lets the launcher choose
 	AskAI    bool
 	Account  int   // the person's account that a flag chose, for the tab's glyph; 0: the runtime's home says it
+	Untitled bool  // the launcher makes up no title: the runtime gives every conversation one itself
 	Start    Start // which session is asked for
 	Session  Session
 	Saved    *Binding // the session's, or nil
