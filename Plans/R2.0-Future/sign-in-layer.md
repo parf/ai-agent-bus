@@ -39,18 +39,21 @@ The layer speaks OpenID Connect (OIDC), the standard for "who signed in" on top 
 
 ## Groups from LDAP
 
-Owner, 2026-12-25.
+Owner, 2026-12-25: an LDAP group creates its mirror on the bus by itself. It is the same group in both places, and on the bus it can carry additional, bus-only access settings.
 
-- **The LDAP group itself:** the daemon Owner owns it, and only LDAP changes its members.
-- **Its mirror:** an administrator may create a bus group that mirrors it and name people as its [Maintainers](../../docs/01-identity-and-authority.md#record-authority), so that the head of a department manages the group on the bus without rights in LDAP.
+| Part of the group | Where it comes from |
+|---|---|
+| Name and the people from LDAP | LDAP, copied by itself; not edited on the bus |
+| [Maintainers](../../docs/01-identity-and-authority.md#record-authority), extra members, the places the group gives access to | the bus; an update from LDAP never touches them |
+| Owner | the daemon Owner |
 
-Example: LDAP has `developers`. The administrator creates `@developers` on the bus and makes the head of development its Maintainer.
+Example: LDAP has `developers`, so `@developers` appears on the bus with the same people. An administrator makes the head of development its Maintainer, who can then manage the bus part without rights in LDAP, for example add a contractor who is not in LDAP.
 
-**Proposed way:** the mirror is an ordinary bus group with the LDAP group as a member, since [groups may contain groups](../../docs/01-identity-and-authority.md#groups).
+Proposed details:
 
-- People who join or leave in LDAP appear and disappear in the mirror by themselves.
-- The Maintainer adds others next to them, such as a contractor who is not in LDAP.
-- Someone who came from LDAP is removed in LDAP, not in the mirror.
+- **Only chosen groups:** an administrator says which LDAP groups are mirrored, since a company directory may hold hundreds.
+- **A taken name:** a mirror never takes over a bus group that already has its name; the administrator is told.
+- **A group deleted in LDAP:** its mirror loses the LDAP people and keeps the bus part.
 
 ## The bus as a sign-in system
 
