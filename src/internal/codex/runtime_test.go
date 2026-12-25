@@ -84,6 +84,11 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + h.file, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-bus"}, Rebind: h.rebind, State: h.mark}); err != nil {
 		t.Fatal(err)
 	}
+	// The stand-in tells a connection nothing before it has read "initialized" from it,
+	// and Dial does not wait for that. Once it answers a later question, it has read it.
+	if _, err := r.Sessions(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	return r, h
 }
 
