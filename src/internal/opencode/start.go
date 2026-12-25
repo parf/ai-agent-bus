@@ -16,13 +16,18 @@ import (
 // Find is the OpenCode to run: OPENCODE_BIN, else the person's own under
 // ~/.local/bin, which may be a wrapper with their settings, else the one in PATH.
 func Find(home string) (string, error) {
-	if named := os.Getenv("OPENCODE_BIN"); named != "" {
-		return exec.LookPath(named)
+	named := os.Getenv("OPENCODE_BIN")
+	if named == "" {
+		if own, err := exec.LookPath(filepath.Join(home, ".local/bin/opencode")); err == nil {
+			return own, nil
+		}
+		named = "opencode"
 	}
-	if own, err := exec.LookPath(filepath.Join(home, ".local/bin/opencode")); err == nil {
-		return own, nil
+	program, err := exec.LookPath(named)
+	if err != nil {
+		return "", errors.New("opencode executable not found; install the runtime or set OPENCODE_BIN")
 	}
-	return exec.LookPath("opencode")
+	return program, nil
 }
 
 // Args is what a person's command line asks of OpenCode.

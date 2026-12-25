@@ -27,6 +27,8 @@ func TestFind(t *testing.T) {
 		t.Helper()
 		if got, err := Find(home); got != want || (err == nil) != (want != "") {
 			t.Fatalf("got %q, %v; want %q", got, err, want)
+		} else if err != nil && err.Error() != "opencode executable not found; install the runtime or set OPENCODE_BIN" {
+			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", system)
