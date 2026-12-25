@@ -28,7 +28,7 @@ A send may carry `relayed`, for text passed on from somebody else; the bus accep
 
 ## 1.1.26 — 2026-12-22
 
-A script agent's answer no longer starts work at another agent.
+A script agent's answer now names the request it answers.
 A script agent's answer sent to a name on another bus through a mount is refused; the runner's log shows it. Ordinary calls over a mount are answered as before.
 
 ## 1.1.25 — 2026-12-22
