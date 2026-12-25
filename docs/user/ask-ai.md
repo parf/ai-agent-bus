@@ -238,13 +238,13 @@ A refusal names the program and the first unsafe path:
 | `Ask AI could not find your own bus socket: …` | Check that the daemon is running and maps this login to its User |
 | `Ask AI could not start your session: an Ask AI session is already running; Start again ends it` | Choose **Start again** |
 | `The Ask AI session closed. Select Start or Start again in the Ask AI panel.` | The runtime's connection to Ask AI ended. Select **Start again** |
-| `Ask AI did not start within 150 s and the runner gave no reason. Reopen Ask AI to check again.` | The runner did not answer while the panel followed the start. Reopen the panel to check its status |
+| `Ask AI did not start within 150 s and the runner gave no reason. Reopen Ask AI to check again.` | The runner still said that Ask AI is starting. The panel stops checking by itself: reopen it to check again |
 | `The Ask AI session stopped after being idle. Select Start or Start again in the Ask AI panel.` | The lease lapsed. Select **Start** or **Start again** |
 | `The AI is still working on a question. Select Stop this question first.` | Wait for the answer or stop the question, then try again |
 | `The question could not be stopped: the AI did not confirm it and may still be working. …` | The question is still active. Try again, or select **Restart**, which ends the conversation |
 | `Asked Claude to stop. It may still be finishing; …` | Ask your next question. It may wait until Claude has finished the stopped one |
 | `This question was ended because the Ask AI session was stopped.` | Select **Start** or **Start again**, then ask again |
-| `The connection to the Ask AI session was lost before the answer came.` | Reopen the panel to see the session's state, then ask again |
+| `The connection to the Ask AI session was lost before the answer came.` | An open panel checks the session by itself. Ask again when it is ready, or select **Start again** if it has ended |
 | `Ask AI stopped. Select Start or Start again in the Ask AI panel.` | Sign in again, then select **Start** or **Start again** |
 
 `agent-bus cli` adds its own:

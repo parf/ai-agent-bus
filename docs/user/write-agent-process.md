@@ -13,7 +13,7 @@
 
 ## What you get
 
-- ✅ **One serve loop:** the client reads the inbox, runs your handler on bounded workers and sends each answer back to the right caller.
+- ✅ **One serve loop:** the client reads the inbox, runs your handler on bounded workers and sends each answer back to the right caller. A request is carried out even when its sender can't be told, and the log says so.
 - ✅ **Help, status and the same body rules** as the [script version](write-agent-cli.md#the-advanced-service): the body must be one of the supported time or history commands.
 - ✅ **Settings and a key:** Configuration for the format, Secret for the stamp key, read through the client and never echoed.
 - ✅ **A bounded drain:** SIGTERM stops intake and allows five seconds for outstanding work; it does not forcibly cancel a Python handler.
@@ -141,7 +141,7 @@ def serve():
 
 ## Limits of the example
 
-- **No transaction or exactly-once result:** the count increment, history update, log event and answer are separate operations. A failure can leave only some of them completed; do not retry an uncertain call blindly.
+- **No transaction or exactly-once result:** the count increment, history update, log event and answer are separate operations. A failure can leave only some of them completed; do not retry an uncertain call blindly. A request that got no answer may have been carried out: check before you send it again.
 - **A five-second lease:** the code neither extends the lock nor fences writes after expiry. A slow worker can overlap a later holder. Use a transaction or a design that tolerates partial updates for production state.
 - **Narrow Secret parsing:** this example splits lines at `=` without applying the full environment-file grammar. Use a plain `TIME_STAMP_KEY=value` line here; quoted values, comments containing `=` and other syntax need a proper parser.
 - **A demonstration stamp:** a short hash of a key and public time is not a signature. Keep the key disposable and use an established authentication construction for real verification.

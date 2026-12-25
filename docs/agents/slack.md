@@ -64,6 +64,7 @@ agent-bus help '#slack@node.example'
 - To select authors, put `from=@ann,U012AB3CDE4` before the filter; a bot is named by its bot id or @name. Names are checked before saving.
 - `mentions=<names>` matches a message that @mentions any listed user or bot. `thread-reply=<names>` matches a reply in a thread started by any listed user or bot. Names are checked when you add the subscription. Bots resolve to both their user ID and bot ID.
 - When both selectors are set, either can match. `from=` still checks the current message's author, and the text filter still applies. A message that matches both selectors produces one copy per subscription. Edits and user-group mentions do not count.
+- A filter that starts with `kinds=` is refused.
 - A forwarded copy includes a `permalink` when the workspace URL is known. On a reply, the link opens the message in its thread.
 - Slack gives the parent author in some events. Otherwise the agent uses a root it remembers or makes one lookup for an unknown thread. A failed lookup cannot match `thread-reply=`. The agent remembers known parents for up to seven days and failed lookups for up to ten minutes, with 2,000 entries shared between them.
 - An AI's posted question ends with its tag, such as `#b`. Your reply in that thread reaches the session only if your user id is listed; the answer comes back into the same thread.

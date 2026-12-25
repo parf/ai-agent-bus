@@ -62,7 +62,7 @@ agent-bus call '#talk/office@node.example' whoami
 - A text can be Markdown. `@ann` mentions the user `ann`, and `@all` everybody in the conversation.
 - `read` shows ordinary messages only. Its JSON form, `{"method":"read","channel":"#team","limit":5}`, adds the date and the message it replies to.
 - Filter subscriptions by message text. The text command names and refuses an initial `from=`, `mentions=` or `thread-reply=` selector.
-- `kinds=` follows the target directly, before the filter: one or more [kinds](#edits-reactions-and-members) with commas between them. In JSON it is a list: `{"method":"sub.add","channel":"#team","target":"#claude/main@node.example","kinds":["messages","edits"],"filter":"/deploy/i"}`.
+- `kinds=` follows the target directly, before the filter: one or more [kinds](#edits-reactions-and-members) with commas between them. In JSON it is a list: `{"method":"sub.add","channel":"#team","target":"#claude/main@node.example","kinds":["messages","edits"],"filter":"/deploy/i"}`. On the agent's web page it is the field **Kinds** of the subscription form.
 - Subscription management, author checks and refused copies follow the [shared subscription rules](subscriptions.md#the-shared-behaviour).
 
 </details>

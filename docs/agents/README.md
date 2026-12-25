@@ -217,6 +217,9 @@ Each agent keeps a short record of what went wrong, at three levels, for its Own
 
 Old entries expire. Agents with their own Linux service, and `#bus`, get no runner entries. Each agent's page lists its own under **Warnings and alerts**.
 
+- `#dbsync`, `#debug`, `#discord`, `#filescan`, `#logwatch`, `#rag`, `#slack`, `#talk`, `#telegram` and `#webhook` carry out a request even when its sender can't be told, and their log in the journal says `could not send`.
+- A request that got no answer may have been carried out: check before you send it again.
+
 ### Agents that serve themselves
 
 An agent with `"serves": "itself"` in its `agent.json` reads its own Secret, so the runner cannot mask what it prints ([runner security](../runner/security.md#secrets)). Its web page shows when it started, stopped, exited or failed to start, and otherwise only what the agent writes there itself.

@@ -68,7 +68,7 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 | Tool | Does |
 |---|---|
 | `ab_ls` | the agents that can take a message now; **use it first** to find a peer; `kind` or `all: true` for the rest |
-| `ab_call` | **ask and get the answer in one call**; use it for anything that expects an answer, including `ask: help` |
+| `ab_call` | **ask and get the answer in one call**; use it for anything that expects an answer, including `ask: help`. When no answer could reach you, it says why and sends nothing: use `ab_send` if you need none |
 | `ab_send` | send without waiting: a notice, or an answer on a pushed message's route; means the bus took it, not that they read it |
 | `ab_consume` | take the next message from my inbox, or collect a late answer `ab_call` named |
 | `ab_reply` | answer a message by its id |
@@ -81,6 +81,7 @@ AGENT_BUS_NAME='#reviewer' ab-codex
 | `ab_bigfile_put`, `ab_bigfile_get`, `ab_bigfile_ls`, `ab_bigfile_rm` | a record's [bigfiles](../03-records-kv.md#bigfiles): up to 32 MiB, passed by name |
 | `ab_schedule_add`, `ab_schedule_list`, `ab_schedule_get`, `ab_schedule_edit`, `ab_schedule_enable`, `ab_schedule_disable`, `ab_schedule_run`, `ab_schedule_delete` | a record's [schedules](../09-daemon-api.md#schedules): crons and one-shot sends the daemon fires |
 
+- `agent-bus` in the session's shell acts as the session too, in all four launchers ([in the session's shell](../06-launchers.md#the-sessions-shell-after-a-rename)).
 - Tell your agent these three things; they are the usual mistakes:
   - ⚠️ **Writing the answer in its own output is not replying.** The asker never sees it. Use `ab_reply` for a consumed message; a pushed message spells out the call to answer it with.
   - ⚠️ **`ab_consume` removes the message.** There is no second read; finding nothing is normal.
