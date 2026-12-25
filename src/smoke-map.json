@@ -945,6 +945,17 @@
       },
       {
         "argv": [
+          "go",
+          "test",
+          "-count=1",
+          "./internal/opencode",
+          "./internal/runtimeserver",
+          "./internal/launcher/abopencode"
+        ],
+        "beside": true
+      },
+      {
+        "argv": [
           "bun",
           "test",
           "launchers/agy.test.ts",
