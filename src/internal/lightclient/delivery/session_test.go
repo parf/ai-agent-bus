@@ -810,8 +810,8 @@ func TestASuspendedNameAsksSeldomAndReadsAgainWhenItMay(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	go func() { asked(1); time.Sleep(100 * time.Millisecond); cancel() }()
-	if m, _, err := c.Take(ctx); m != nil || !errors.Is(err, context.Canceled) {
-		t.Errorf("took %s, %v", m, err)
+	if m, err := c.Take(ctx, ""); m.Envelope != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("took %s, %v", m.Envelope, err)
 	}
 	if n := d.requests("/consume", "#face@h"); n != 1 || len(*said) != 1 || !strings.Contains((*said)[0], "suspended") {
 		t.Errorf("asked %d times, said %q", n, *said)
@@ -823,7 +823,8 @@ func TestASuspendedNameAsksSeldomAndReadsAgainWhenItMay(t *testing.T) {
 		_, err := d.bus.SetUserState("admin@h", "alice@h", protocol.StatusActive)
 		active <- err
 	}()
-	m, _, err := c.Take(t.Context())
+	taken, err := c.Take(t.Context(), "")
+	m := taken.Envelope
 	if err := <-active; err != nil {
 		t.Fatal(err)
 	}
@@ -853,7 +854,7 @@ func TestTheBackendIsToldWhichRefusalItWas(t *testing.T) {
 		who, whoErr = c.Who(t.Context())
 		ctx, cancel := context.WithTimeout(t.Context(), wait)
 		defer cancel()
-		_, _, takeErr = c.Take(ctx)
+		_, takeErr = c.Take(ctx, "")
 		return
 	}
 	if who, err, take := try(a, 200*time.Millisecond); who != "#face@h" || err != nil || !errors.Is(take, context.DeadlineExceeded) {
@@ -1007,7 +1008,9 @@ func TestAGivenUpMessageIsConfirmedByAnyClientOfTheName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.Confirm(m.ID)
+	if err := c.Confirm(t.Context(), m.ID); err != nil {
+		t.Fatal(err)
+	}
 	c.Close()
 	if again, err := d.client(t, "#face@h").Consume(t.Context(), busclient.Read{Wait: 300 * time.Millisecond, Confirms: true}); again != nil || err != nil {
 		t.Errorf("handed out again: %+v, %v", again, err)

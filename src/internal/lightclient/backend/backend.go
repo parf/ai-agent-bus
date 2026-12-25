@@ -29,19 +29,27 @@ type Client interface {
 	// ErrCredential means the bus refused the token; any other, that it did
 	// not answer.
 	Who(ctx context.Context) (string, error)
-	// Take waits for the next inbox message and returns its envelope, or nil
-	// when none came, and whether the bus handed it out before. Once the bus
-	// has handed one over it is returned, even if ctx ended meanwhile.
+	// Take waits for the next inbox message, and first tells the bus that the
+	// session has the message confirm names, if any: the bus keeps the last
+	// message it handed over until a read names it, and hands it out again to
+	// one that does not (docs/04-messaging.md#confirmed-hand-over). Once the
+	// bus has handed one over it is returned, even if ctx ended meanwhile.
 	// ErrCredential and ErrHeld have their own meaning; any other error is
 	// tried again.
-	Take(ctx context.Context) (envelope []byte, again bool, err error)
-	// Confirm says that the session has the message with this id, or that it
-	// is given up: the bus keeps the last message it handed over until then,
-	// and hands it out again to the next read
-	// (docs/04-messaging.md#confirmed-hand-over). The next Take tells the bus,
-	// or Close does.
-	Confirm(id string)
+	Take(ctx context.Context, confirm string) (Taken, error)
+	// Confirm tells the bus that the session has the message with this id, or
+	// that it is given up, and takes nothing.
+	Confirm(ctx context.Context, id string) error
 	Close()
+}
+
+// Taken is what one Take brought.
+type Taken struct {
+	Envelope []byte // or nil when none came
+	Again    bool   // the bus handed it out before
+	Kept     bool   // the bus keeps it until a confirm names it
+	Heard    bool   // the bus has heard the confirm
+	Owe      string // a message the client has dealt with itself, which the bus still keeps
 }
 
 var ErrCredential = errors.New("the bus refused this credential")
@@ -105,6 +113,7 @@ type holder struct {
 type held struct {
 	envelope []byte
 	id       string      // its message_id
+	kept     bool        // the bus keeps it until a confirm names it
 	by       link.Attach // the connector that it was last taken or kept for
 	sent     bool        // to that connector, as far as this backend knows
 	again    bool        // to an earlier one, so it may have been shown
@@ -125,6 +134,7 @@ type Backend struct {
 	conns    int
 	quiet    time.Time // since when there is no connection
 	sessions map[identity]*Session
+	owed     map[identity]string // what the bus is to hear is done with (owed.go)
 	held     map[holder]*held
 	wake     chan struct{} // conns or held changed
 	done     sync.WaitGroup
@@ -165,7 +175,7 @@ func New(o Options) *Backend {
 		o.Log = io.Discard
 	}
 	return &Backend{opts: o, peer: link.PeerUID, quiet: time.Now(),
-		sessions: map[identity]*Session{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
+		sessions: map[identity]*Session{}, owed: map[identity]string{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
 }
 
 // Run serves the listening socket this process was started with, until it has
@@ -309,10 +319,10 @@ func (b *Backend) attached(to holder) bool {
 	return s != nil && s.holder() == to
 }
 
-// lose says which one it is, and nothing of what it says, and returns its id. The
-// bus still keeps it then, and hands it to the next read of that name, unless a
-// caller confirms the id: where nobody may be shown it again. The caller holds b.mu.
-func (b *Backend) lose(to holder) (id string) {
+// lose says which one it is, and nothing of what it says. The bus still keeps it
+// then, and hands it to the next read of that name, unless a caller owes it the
+// confirm: where nobody may be shown it again. The caller holds b.mu.
+func (b *Backend) lose(to holder) *held {
 	var e struct {
 		ID   string `json:"message_id"`
 		From string `json:"from"`
@@ -321,7 +331,7 @@ func (b *Backend) lose(to holder) (id string) {
 	_ = json.Unmarshal(h.envelope, &e)
 	delete(b.held, to)
 	b.logf("a message for %s was taken and never confirmed; it is lost: %.100q from %.200q", to.name, e.ID, e.From)
-	return h.id
+	return h
 }
 
 // wait returns when the backend is idle, or true once a planned stop was asked

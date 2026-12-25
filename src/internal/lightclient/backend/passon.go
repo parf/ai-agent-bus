@@ -39,7 +39,9 @@ func (b *Backend) passOn(s *Session) {
 			continue
 		}
 		if h.again && h.sent && !link.Handed(s.attach.Runtime) {
-			s.client.Confirm(b.lose(to)) // nor does the bus hand it out a third time
+			if h := b.lose(to); h.kept {
+				b.owe(s.id, h.id) // nor does the bus hand it out a third time
+			}
 			continue
 		}
 		delete(b.held, to)

@@ -297,23 +297,24 @@ func (s *Session) tearDown(c *net.UnixConn) {
 	s.b.mu.Lock()
 	if h := s.b.held[s.holder()]; h != nil {
 		if h.cut = time.Now(); replaced && !s.followed.Load() { // it does not come back for it
-			s.client.Confirm(s.b.lose(s.holder()))
+			if lost := s.b.lose(s.holder()); lost.kept {
+				s.b.owe(s.id, lost.id)
+			}
 		} else if s.attach.ControlAddr != "" {
 			go s.b.watch(s.holder(), h, s.attach)
 		}
 	}
+	delete(s.b.sessions, s.id)
 	s.b.mu.Unlock()
-	func() { // it tells the bus what was confirmed last
+	func() {
 		defer func() {
 			if r := recover(); r != nil {
 				s.logf("%s", fault(r))
 			}
 		}()
+		s.settle()
 		s.client.Close()
 	}()
-	s.b.mu.Lock()
-	delete(s.b.sessions, s.id)
-	s.b.mu.Unlock()
 	close(s.ended)
 }
 
@@ -572,12 +573,22 @@ func (s *Session) inbox() {
 	var heldSince time.Time
 	for s.b.mayRead(s) {
 		ours, began := time.AfterFunc(s.b.opts.readSure, s.NameFree), time.Now()
-		envelope, again, err := s.client.Take(s.taking)
+		owed := s.b.owing(s.id)
+		taken, err := s.client.Take(s.taking, owed)
 		ours.Stop()
+		if taken.Heard {
+			s.b.paid(s.id, owed)
+		}
+		if taken.Owe != "" {
+			s.b.mu.Lock()
+			s.b.owe(s.id, taken.Owe)
+			s.b.mu.Unlock()
+		}
+		envelope, again := taken.Envelope, taken.Again
 		if !errors.Is(err, ErrHeld) || time.Since(began) >= s.b.opts.readSure {
 			heldSince = time.Time{}
 		}
-		h := s.b.hold(s, envelope, again)
+		h := s.b.hold(s, envelope, again, taken.Kept)
 		if err == nil {
 			s.NameFree()
 		}
@@ -658,14 +669,15 @@ func (s *Session) deliver(h *held) bool {
 }
 
 // has ends a message in hand: the session has it, or nobody is to be shown it.
-//
-// Who holds the inbox and who confirms: the one Session of an identity reads its
-// inbox (inbox, Take) and alone confirms to the bus, from its connector's confirm
-// (s.confirmed) or a decision of this backend; any other process of that session
-// takes neither its messages nor a confirm.
+// The bus hears so with the name's next read (owed.go).
 func (s *Session) has(h *held) {
-	s.client.Confirm(h.id)
-	s.b.release(s.holder())
+	s.b.mu.Lock()
+	if h.kept {
+		s.b.owe(s.id, h.id)
+	}
+	delete(s.b.held, s.holder())
+	s.b.mu.Unlock()
+	s.b.poke()
 }
 
 // render keeps a message its face fails on from ending session after session.
@@ -869,7 +881,7 @@ func (b *Backend) mayRead(s *Session) bool {
 
 // hold ends a read, and keeps the message it brought, if any, from then on.
 // again is a message the bus handed out before, to whichever backend.
-func (b *Backend) hold(s *Session, envelope []byte, again bool) *held {
+func (b *Backend) hold(s *Session, envelope []byte, again, kept bool) *held {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.reading = false
@@ -884,12 +896,12 @@ func (b *Backend) hold(s *Session, envelope []byte, again bool) *held {
 		// Handed out again by the bus while this backend keeps it for another
 		// connector of the name: that one alone may be shown it (passOn), and the
 		// bus need not keep it any more.
-		if to.identity == s.id && to != s.holder() && other.id == e.ID && e.ID != "" {
-			s.client.Confirm(e.ID)
+		if kept && to.identity == s.id && to != s.holder() && other.id == e.ID && e.ID != "" {
+			b.owe(s.id, e.ID)
 			return nil
 		}
 	}
-	h := &held{envelope: envelope, id: e.ID, by: s.attach, mark: markOf(s.id, e.ID), again: again}
+	h := &held{envelope: envelope, id: e.ID, by: s.attach, mark: markOf(s.id, e.ID), again: again, kept: kept}
 	b.held[s.holder()] = h
 	return h
 }

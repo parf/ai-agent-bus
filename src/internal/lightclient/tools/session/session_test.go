@@ -485,8 +485,8 @@ func TestAMessageForACancelledCallIsStillShown(t *testing.T) {
 		}), nil)
 		s.ask(t, ctx, tool, args)
 		next, stop := context.WithTimeout(t.Context(), 5*time.Second)
-		if shown, _, err := s.client.Take(next); string(shown) != m {
-			t.Errorf("%s: the session is shown %q, %v", tool, shown, err)
+		if shown, err := s.client.Take(next, ""); string(shown.Envelope) != m {
+			t.Errorf("%s: the session is shown %q, %v", tool, shown.Envelope, err)
 		}
 		stop()
 	}

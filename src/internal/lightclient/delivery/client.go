@@ -42,29 +42,15 @@ type Client struct {
 	mu   sync.Mutex
 	late []json.RawMessage  // taken from the inbox by a tool, and still to be shown
 	wake context.CancelFunc // ends the wait that Take is in
-	// confirm is the message the session has, or that is given up, for the bus
-	// to hear at the next read (docs/04-messaging.md#confirmed-hand-over).
-	confirm string
-	// tools are the messages a tool took, which the bus does not keep: their
-	// confirm would make it hand out the one it does keep again.
-	tools map[string]bool
-	old   bool // the bus knows no confirm, and hands each message over once
+	old  bool               // the bus knows no confirm, and hands each message over once
 }
 
-const confirmWait = 2 * time.Second // for the bus to hear the last confirm of a session that ends
-
-// Confirm notes that the session has a message, or that it is given up, also
-// one an earlier client of the name took. That of a message a tool took is not
-// the bus's to hear.
-func (c *Client) Confirm(id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	switch {
-	case c.tools[id]:
-		delete(c.tools, id)
-	case id != "":
-		c.confirm = id
+// Confirm tells the bus that the session has message id, and takes nothing.
+func (c *Client) Confirm(ctx context.Context, id string) error {
+	if c.old || id == "" {
+		return nil
 	}
+	return c.bus.Confirm(ctx, "", id)
 }
 
 // Open makes a session's client from what the session presented, and looks for
@@ -78,16 +64,6 @@ func Open(a link.Attach) (backend.Client, error) {
 }
 
 func (c *Client) Close() {
-	c.mu.Lock()
-	id := c.confirm
-	c.mu.Unlock()
-	if id != "" && !c.old {
-		ctx, cancel := context.WithTimeout(context.Background(), confirmWait)
-		if err := c.bus.Confirm(ctx, "", id); err != nil {
-			c.logf("the bus did not hear that message %s was confirmed, and hands it out again: %v", Label(id), err)
-		}
-		cancel()
-	}
 	c.bus.Close()
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -122,15 +98,12 @@ func refused(err error) error {
 // Take waits for the next message the session is to be shown. A question to the
 // session about itself is answered here, so nobody ever holds it and no later
 // backend can answer it again.
-func (c *Client) Take(ctx context.Context) ([]byte, bool, error) {
+func (c *Client) Take(ctx context.Context, confirm string) (backend.Taken, error) {
 	for told := false; ; {
 		late, wait := c.next(ctx)
-		if late != nil {
-			return late, false, nil
+		if late != nil { // a tool took it: the bus does not keep it
+			return backend.Taken{Envelope: late}, nil
 		}
-		c.mu.Lock()
-		confirm := c.confirm
-		c.mu.Unlock()
 		m, err := c.bus.Consume(wait, busclient.Read{Wait: readWait, Confirms: !c.old, Confirm: confirm})
 		if no := (*busclient.Refusal)(nil); !c.old && errors.As(err, &no) && no.Status == http.StatusBadRequest && strings.Contains(no.Text, `"confirm"`) {
 			c.old = true
@@ -140,23 +113,19 @@ func (c *Client) Take(ctx context.Context) ([]byte, bool, error) {
 		if told && err == nil {
 			c.logf("the inbox can be read again")
 		}
-		if err == nil || m != nil { // the bus has heard the confirm
-			c.mu.Lock()
-			if c.confirm == confirm {
-				c.confirm = ""
-			}
-			c.mu.Unlock()
-		}
+		heard := c.old || err == nil || m != nil
 		if m != nil { // also when ctx has ended: the inbox has it no more
+			owe := m.ID
+			if c.old {
+				owe = ""
+			}
 			if m.Ask != "" && m.Again && m.Receipt == "" && m.To == c.attach.Name {
-				c.Confirm(m.ID) // a question that may have been answered already
-				return nil, false, nil
+				return backend.Taken{Heard: heard, Owe: owe}, nil // it may have been answered already
 			}
 			if c.AnswerAsk(ctx, m.Envelope) {
-				c.Confirm(m.ID)
-				return nil, false, nil
+				return backend.Taken{Heard: heard, Owe: owe}, nil
 			}
-			return m.Raw, m.Again, nil
+			return backend.Taken{Envelope: m.Raw, Again: m.Again, Kept: !c.old, Heard: heard}, nil
 		}
 		if wait.Err() != nil && ctx.Err() == nil {
 			continue
@@ -166,7 +135,7 @@ func (c *Client) Take(ctx context.Context) ([]byte, bool, error) {
 		// that comes back then needs no restart.
 		var no *busclient.Refusal
 		if !errors.As(err, &no) || no.Status != http.StatusForbidden {
-			return nil, false, refused(err)
+			return backend.Taken{Heard: heard}, refused(err)
 		}
 		if !told {
 			c.logf("inbox: %v; asking again every %s", err, c.barred)
@@ -176,7 +145,7 @@ func (c *Client) Take(ctx context.Context) ([]byte, bool, error) {
 		case <-time.After(c.barred):
 		case <-wait.Done():
 			if ctx.Err() != nil {
-				return nil, false, ctx.Err()
+				return backend.Taken{Heard: heard}, ctx.Err()
 			}
 		}
 	}
@@ -207,15 +176,6 @@ func (d *Delivery) Late(raw json.RawMessage) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.late = append(c.late, raw)
-	var e struct {
-		ID string `json:"message_id"`
-	}
-	if json.Unmarshal(raw, &e) == nil && e.ID != "" {
-		if c.tools == nil {
-			c.tools = map[string]bool{}
-		}
-		c.tools[e.ID] = true
-	}
 	if c.wake != nil {
 		c.wake() // which loses nothing: see Consume
 	}
