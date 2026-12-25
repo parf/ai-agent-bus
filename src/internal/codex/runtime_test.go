@@ -667,6 +667,46 @@ func TestTheMarker(t *testing.T) {
 	}
 }
 
+// A reset knows its conversation only by the ID that New has made up. That one stands for
+// the first conversation that the terminal program opens then, never for another one.
+func TestTitlesAfterAReset(t *testing.T) {
+	r, _ := opened(t)
+	old := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	old.says(t, "old words")
+	eventually(t, "it is watched", r.watches)
+	if err := r.SetTitle(t.Context(), old.id, "the person's"); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	fresh, err := r.New(t.Context(), old.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Title(t.Context(), fresh.ID); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("before it is open: %v", err)
+	}
+	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	p.says(t, "new words")
+	eventually(t, "the new one is watched", r.watches)
+	if got, err := r.Title(t.Context(), fresh.ID); got != "new words" || err != nil {
+		t.Errorf("it is called %q, %v", got, err)
+	}
+	if err := r.SetTitle(t.Context(), fresh.ID, "goes along"); err != nil {
+		t.Error(err)
+	}
+	if got, err := r.Title(t.Context(), p.id); got != "goes along" || err != nil {
+		t.Errorf("then it is called %q, %v", got, err)
+	}
+	sits(t, r, "thread/resume", map[string]any{"threadId": old.id})
+	eventually(t, "the old one is watched again", func() bool { id, _, _ := r.now(); return id == old.id && r.watches() })
+	if err := r.SetTitle(t.Context(), fresh.ID, "goes along"); !errors.Is(err, launcher.ErrElsewhere) {
+		t.Errorf("in another one: %v", err)
+	}
+	if got, err := r.Title(t.Context(), old.id); got != "the person's" || err != nil {
+		t.Errorf("the old one is called %q, %v", got, err)
+	}
+}
+
 func TestTitles(t *testing.T) {
 	r, _ := opened(t)
 	if _, err := r.New(t.Context(), ""); err != nil {

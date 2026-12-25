@@ -50,6 +50,7 @@ type Runtime struct {
 
 	mu      sync.Mutex
 	id      string          // the session's conversation, "" until Codex has told it
+	first   string          // the one for which the last made-up ID stands, "" until then
 	bound   bool            // the launcher has been told it
 	watched bool            // by this connection
 	gone    bool            // it ended without a message, and nobody can open it again
@@ -153,6 +154,9 @@ func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error)
 // turnTo makes id the session's conversation, "" when the terminal program has yet
 // to open it. The caller has r.mu.
 func (r *Runtime) turnTo(id, status string, bound bool) {
+	if id == "" {
+		r.first = ""
+	}
 	if r.watched {
 		r.left = append(r.left, r.id)
 	}
@@ -352,6 +356,9 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 	case "thread/started": // at the start, or by /new or /fork
 		r.open[p.Thread.ID] = true
 		if r.takes(p.Thread) {
+			if r.first == "" {
+				r.first = p.Thread.ID
+			}
 			r.turnTo(p.Thread.ID, p.Thread.Status.Type, false)
 		}
 		return
@@ -566,28 +573,38 @@ var _ launcher.Titled = (*Runtime)(nil)
 // Title is what the person has called the conversation, or else what Codex has made
 // of the first message; nobody can tell which one it is.
 func (r *Runtime) Title(ctx context.Context, conversation string) (string, error) {
-	if !r.ready(conversation) {
-		return "", launcher.ErrNotNow
+	id, err := r.titled(conversation)
+	if err != nil {
+		return "", err
 	}
-	is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": conversation})
+	is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": id})
 	return is.Thread.Name, soon(err)
 }
 
 func (r *Runtime) SetTitle(ctx context.Context, conversation, title string) error {
-	if !r.ready(conversation) {
-		return launcher.ErrNotNow
+	id, err := r.titled(conversation)
+	if err != nil {
+		return err
 	}
-	return soon(r.client.ask(ctx, askWait, "thread/name/set", map[string]any{"threadId": conversation, "name": title}, nil))
+	return soon(r.client.ask(ctx, askWait, "thread/name/set", map[string]any{"threadId": id, "name": title}, nil))
 }
 
-// ready says whether the server is asked about a title now. Before the first message
-// Codex has nowhere to keep one, and the launcher cannot watch the conversation. A
-// server that hangs is not asked again and again: once the socket is full, a write
-// gets stuck, and that ends the connection and the session with it.
-func (r *Runtime) ready(id string) bool {
+// titled is Codex's ID for id, if the server is asked about a title now. Before the
+// first message Codex has nowhere to keep one, and the launcher cannot watch the
+// conversation. A server that hangs is not asked again and again: once the socket is
+// full, a write gets stuck, and that ends the connection and the session with it.
+func (r *Runtime) titled(id string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.id == id && r.watched && !r.client.silent.Load()
+	if strings.HasPrefix(id, madeUp) {
+		if id = r.first; id != "" && id != r.id {
+			return "", launcher.ErrElsewhere
+		}
+	}
+	if id != r.id || !r.watched || r.client.silent.Load() {
+		return "", launcher.ErrNotNow
+	}
+	return id, nil
 }
 
 // soon has everything asked again but what Codex has clearly refused.

@@ -370,7 +370,7 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 				why = " (" + reset.reason + ")"
 			}
 			if naming != nil {
-				naming.moved()
+				naming.moved(held.conversation())
 			}
 			f.Warn(Good(fmt.Sprintf("%s reset%s: new session %s, was %s%s", held.known(), why, held.conversation(), old, where)))
 		}

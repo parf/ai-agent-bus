@@ -16,7 +16,8 @@ import (
 // them in its own list.
 type Titled interface {
 	// Title is the conversation's, whoever gave it, or "". ErrNotNow: ask again.
-	// ErrMadeUp: it has one that may be the runtime's own.
+	// ErrMadeUp: it has one that may be the runtime's own. ErrElsewhere: the ID stood
+	// for the conversation that a reset began, and the session is in another one now.
 	Title(ctx context.Context, conversation string) (string, error)
 	// SetTitle gives it one, at the latest with the next Command. ErrNotNow: try again.
 	SetTitle(ctx context.Context, conversation, title string) error
@@ -24,6 +25,9 @@ type Titled interface {
 
 // ErrMadeUp is for a runtime that makes titles itself and does not say which.
 var ErrMadeUp = errors.New("nobody can tell whether the person chose its title")
+
+// ErrElsewhere has a title that waits for a conversation given up.
+var ErrElsewhere = errors.New("the session has gone on to another conversation")
 
 const (
 	titleEvery = 2 * time.Second
@@ -50,11 +54,12 @@ type titles struct {
 	mu    sync.Mutex // over all of it once the session can be renamed
 	of    Titled
 	own   string // what one is called that has none; "": it stays without
-	over  bool   // one that goes along at a reset replaces what the runtime has given
+	over  bool   // the runtime calls each one something: at a reset the title goes over that
 	warn  func(string)
 	label func(*string) (Labels, error)
 
 	next string // the title that the conversation gets if it has none; "" when that is settled
+	to   string // the conversation that the last reset began
 	last string // what it is called, as far as the launcher knows
 	seen string // the runtime's last answer
 }
@@ -66,11 +71,11 @@ func (t *titles) begin(given string) {
 	}
 }
 
-// moved is for a reset: the new conversation is called like the old one.
-func (t *titles) moved() {
+// moved is for a reset: the new conversation, to, is called like the old one.
+func (t *titles) moved(to string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.next, t.seen = t.last, ""
+	t.next, t.seen, t.to = t.last, "", to
 	if t.next == "" {
 		t.next = t.own
 	}
@@ -81,6 +86,10 @@ func (t *titles) look(ctx context.Context, conversation string) {
 	defer t.mu.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, titleWait)
 	defer cancel()
+	over := t.over && t.next != ""
+	if over { // never over the title of another one, which the person has opened since
+		conversation = t.to
+	}
 	title, err := t.of.Title(ctx, conversation)
 	if t.next == "" {
 		// Only a new answer: a title given at the start takes a moment to arrive.
@@ -96,7 +105,10 @@ func (t *titles) look(ctx context.Context, conversation string) {
 	switch {
 	case errors.Is(err, ErrNotNow):
 		return
-	case err == nil && title != "" && !t.over:
+	case errors.Is(err, ErrElsewhere):
+		t.next, t.last, t.seen = "", "", "" // the other one has its own
+		return
+	case err == nil && title != "" && !over:
 		t.last, t.seen = title, title
 	case err == nil:
 		err = t.of.SetTitle(ctx, conversation, t.next)

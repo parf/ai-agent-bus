@@ -117,7 +117,7 @@ func TestWhoGivesAConversationItsTitle(t *testing.T) {
 		if c.has == "Old" || c.what == "perhaps made up" {
 			continue
 		}
-		n.moved()
+		n.moved("b")
 		n.look(t.Context(), "b")
 		n.look(t.Context(), "b")
 		if l.has["b"] != want {
@@ -127,24 +127,31 @@ func TestWhoGivesAConversationItsTitle(t *testing.T) {
 }
 
 // Codex gives every conversation a title itself, after a while. The launcher adds none
-// of its own, the tab follows, and at a reset the last one goes along.
+// of its own, the tab follows, and at a reset the last one goes along: to the
+// conversation that the reset began, and to no other.
 func TestTitlesThatTheRuntimeMakes(t *testing.T) {
 	l := &listed{has: map[string]string{}}
 	var labels []string
 	n := &titles{of: l, over: true, label: func(text *string) (Labels, error) { labels = append(labels, *text); return Labels{}, nil }}
 	n.begin("")
 	n.look(t.Context(), "a")
-	n.moved()
+	n.moved("b")
 	n.look(t.Context(), "b")
 	l.has["b"] = "First words"
 	n.look(t.Context(), "b")
 	l.has["b"] = "Mine"
 	n.look(t.Context(), "b")
-	n.moved()
+	n.moved("c")
 	l.has["c"] = "Other words" // sooner than the launcher
+	n.look(t.Context(), "c's real ID")
 	n.look(t.Context(), "c")
-	n.look(t.Context(), "c")
-	if set := []string{"c=Mine"}; !slices.Equal(l.set, set) || !slices.Equal(labels, []string{"First words", "Mine"}) {
+	n.moved("d")
+	l.has["old"] = "Its own"
+	l.fail = []error{ErrNotNow, ErrElsewhere}
+	for range 4 {
+		n.look(t.Context(), "old")
+	}
+	if set := []string{"c=Mine"}; !slices.Equal(l.set, set) || !slices.Equal(labels, []string{"First words", "Mine", "Its own"}) {
 		t.Errorf("set %q, not %q; the tab %q", l.set, set, labels)
 	}
 }
