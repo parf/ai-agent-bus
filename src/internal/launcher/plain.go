@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/version"
 )
 
 // Plain is a start on a machine without a bus: only the runtime's program, with no
@@ -117,18 +119,27 @@ func (c *Claim) In(dir string) (err error) {
 	return err
 }
 
+// choosing is what each runtime's help says of the options that name or choose the session.
+var choosing = map[string]string{
+	"claude":   "-n, --name <name> titles the session and makes its bus name from it; AGENT_BUS_NAME wins.\n-r, --resume <id or title>, -c, --continue and --session-id <uuid> choose the session; the launcher finds or checks it.\n",
+	"codex":    "resume <id or title> chooses the session; the launcher finds it.\n",
+	"opencode": "-s, --session <id or title> and -c, --continue choose the session; the launcher finds it.\n",
+	"agy":      "-r, --resume, --conversation <id> choose the conversation by its ID; with -c, --continue agy picks its latest.\n",
+}
+
 // Help is a launcher's --help. own are the lines that only this one has, each ending
 // in a line break, or "".
 func Help(runtime, own string) string {
 	return fmt.Sprintf(`ab-%s: launch %s with agent-bus tools and messaging.
 Discovers your local socket; AGENT_BUS_ADDR overrides discovery. AGENT_BUS_TOKEN supplies a token when needed.
 AGENT_BUS_NAME sets the preferred bus identity. Automatic execution and continuation are enforced.
-%s--descr <purpose> sets an optional record description; defaults to runtime and cwd; resumes refresh automatic descriptions and keep custom purposes.
+%s%s--descr <purpose> sets an optional record description; defaults to runtime and cwd; resumes refresh automatic descriptions and keep custom purposes.
 --tag <a,b> (repeatable) groups sessions for ls filtering and agent-bus call --tagged; --tag '' clears custom tags. Resumes keep tags unless set.
 --fresh starts the name's session under a new ID instead of resuming; the old transcript stays on disk and later starts resume the new one. Not with a resume selector.
 --take-over takes the bus name from a live session that holds it; that session is told and stops receiving. Without it a live name is refused.
 --restart[=<timeout>] restarts a crashed TUI after 30s (default), seconds (10), or minutes (2m). Clean exit quits. Ctrl-C during the wait stops.
 Other arguments are forwarded to the runtime. Session state: XDG_STATE_HOME/agent-bus/sessions.
 See docs/06-launchers.md#smart-launchers.
-`, runtime, runtime, own)
+%s
+`, runtime, runtime, own, choosing[runtime], version.Copyright)
 }

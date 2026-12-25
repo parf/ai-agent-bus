@@ -21,7 +21,7 @@ import (
 var help = launcher.Help("agy", `-1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
 with its own config, sessions and servers; both share one agy login, which agy keeps in the OS keyring.
 --3p selects the latest available third-party Claude Sonnet model from `+"`agy models`"+`.
-`) + version.Copyright + "\n"
+`)
 
 // bindWord is not for the person: the session's first turn runs it.
 const bindWord = "--bind-this-session"

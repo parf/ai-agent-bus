@@ -36,7 +36,7 @@ func TestWhatItRefuses(t *testing.T) {
 		code      int
 		want      string
 	}{
-		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: Ask AI needs the launcher before this one: start it with AB_LAUNCHER=old\n"},
+		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: this launcher cannot start Ask AI; start it with AB_LAUNCHER=old\n"},
 		{"-m x -3", "", 1, "agent-bus: -3 selects a Claude account and applies to ab-claude only\n"},
 		{"exec", "", 1, "agent-bus: the launcher supports interactive start and resume\n"},
 		{"resume --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},

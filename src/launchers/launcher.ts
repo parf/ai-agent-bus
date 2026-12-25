@@ -259,6 +259,14 @@ process.on("SIGINT", () => {
   if (waitingToRestart || !children.some(c => !c.group && c.proc.exitCode === null && c.proc.signalCode === null)) void cleanup().then(() => process.exit(130));
 });
 
+/** What each runtime's help says of the options that name or choose the session. */
+const choosing = {
+  claude: "-n, --name <name> titles the session and makes its bus name from it; AGENT_BUS_NAME wins.\n-r, --resume <id or title>, -c, --continue and --session-id <uuid> choose the session; the launcher finds or checks it.",
+  codex: "resume <id or title> chooses the session; the launcher finds it.",
+  opencode: "-s, --session <id or title> and -c, --continue choose the session; the launcher finds it.",
+  agy: "-r, --resume, --conversation <id> choose the conversation by its ID; with -c, --continue agy picks its latest.",
+};
+
 async function main(): Promise<number> {
   if (runtime !== "claude" && runtime !== "codex" && runtime !== "opencode" && runtime !== "agy") throw new Error("expected claude, codex, opencode, or agy");
   if (has("-V")) throw new Error("use --version");
@@ -276,6 +284,7 @@ with its own login, sessions and threads.` : runtime === "agy" ? `
 -1 and -2 select an agy account: -1 uses the default home, -2 uses ~/.agy2 (or AGY_HOME with 2 appended)
 with its own config, sessions and servers; both share one agy login, which agy keeps in the OS keyring.
 --3p selects the latest available third-party Claude Sonnet model from \`agy models\`.` : ""}
+${choosing[runtime]}
 --descr <purpose> sets an optional record description; defaults to runtime and cwd; resumes refresh automatic descriptions and keep custom purposes.
 --tag <a,b> (repeatable) groups sessions for ls filtering and agent-bus call --tagged; --tag '' clears custom tags. Resumes keep tags unless set.
 --fresh starts the name's session under a new ID instead of resuming; the old transcript stays on disk and later starts resume the new one. Not with a resume selector.

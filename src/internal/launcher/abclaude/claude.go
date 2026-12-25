@@ -20,7 +20,7 @@ import (
 var help = launcher.Help("claude", `-2, -3, -4 and -5 select a separate account: the configuration home becomes ~/.claude2 to ~/.claude5,
 or the set CLAUDE_CONFIG_DIR with that digit appended. Each account keeps its own login, sessions and servers.
 Starts without questions: trusts the launch folder, approves the project's MCP servers and skips Claude's first-run notices.
-`) + version.Copyright + "\n"
+`)
 
 // Main runs one ab-claude start with args to its end and returns its exit status.
 func Main(args []string) int {
@@ -37,7 +37,7 @@ func Main(args []string) int {
 		return 0
 	}
 	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
-		fmt.Fprintln(os.Stderr, "agent-bus: the new ab-claude cannot start Ask AI yet; use AB_LAUNCHER=old ab-claude")
+		fmt.Fprintln(os.Stderr, "agent-bus: this launcher cannot start Ask AI; start it with AB_LAUNCHER=old")
 		return 1
 	}
 	f := launcher.NewForeground()
