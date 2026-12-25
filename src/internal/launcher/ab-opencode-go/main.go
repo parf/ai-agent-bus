@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
 	"github.com/parf/ai-agent-bus/internal/opencode"
@@ -24,8 +23,8 @@ import (
 
 const help = `ab-opencode-go: ab-opencode in Go, to try. It starts, resumes, resets and takes over as ab-opencode does,
 with the same names and sessions; go back to ab-opencode whenever you like.
-Not here yet, use ab-opencode: --restart, Ask AI, a start without a bus, renaming a session.
---fresh, --take-over, --tag <a,b> and --descr <purpose> work as in ab-opencode --help; other arguments go to OpenCode.
+Not here yet, use ab-opencode: Ask AI, a start without a bus, renaming a session.
+--fresh, --take-over, --restart, --tag <a,b> and --descr <purpose> work as in ab-opencode --help; other arguments go to OpenCode.
 `
 
 func main() {
@@ -58,9 +57,6 @@ func main() {
 func notYet(args []string) string {
 	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
 		return "ab-opencode-go cannot start Ask AI yet; use ab-opencode"
-	}
-	if slices.ContainsFunc(args, func(arg string) bool { return arg == "--restart" || strings.HasPrefix(arg, "--restart=") }) {
-		return "ab-opencode-go has no --restart yet; use ab-opencode"
 	}
 	if i := slices.IndexFunc(args, func(arg string) bool { return slices.Contains([]string{"-2", "-3", "-4", "-5"}, arg) }); i >= 0 {
 		return args[i] + " selects another account, which OpenCode does not have"
