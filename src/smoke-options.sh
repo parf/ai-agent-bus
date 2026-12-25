@@ -19,7 +19,7 @@ os.execve(sys.argv[1], sys.argv[1:], {n: v for n, v in os.environ.items() if re.
       PATH|HOME|USER|LOGNAME|SHELL|PWD|TERM|TZ|LANG|LC_*) ;;               # who and where the run is
       TMPDIR) ;;                                                          # scratch; macOS gives each user their own
       XDG_RUNTIME_DIR|DBUS_SESSION_BUS_ADDRESS) ;;                        # podman's run root, the user's systemd
-      XDG_CACHE_HOME|GOCACHE|GOPATH|GOMODCACHE|GOFLAGS|GOMAXPROCS|GOTOOLCHAIN) ;;   # build caches and limits
+      XDG_CACHE_HOME|GOCACHE|GOPATH|GOMODCACHE|GOFLAGS|GOMAXPROCS|GOTOOLCHAIN|BUN_INSTALL_CACHE_DIR) ;;   # build caches and limits
       CARGO_HOME|CARGO_TARGET_DIR|CARGO_BUILD_JOBS|RUSTUP_HOME) ;;
       SMOKE_*|MODE|TARGETS|PORT|AB_RELEASE|BUILD_STARTED|BUILD_FINISHED) ;;   # smoke's own, and what a driver tells its shards
       AGENT_BUS_*) ;;
