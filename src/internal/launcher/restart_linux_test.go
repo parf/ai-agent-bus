@@ -140,10 +140,10 @@ func TestTheNameBeforeARestart(t *testing.T) {
 	o := newOffice(t)
 	h := o.hold("old", nil)
 	h.Self = o.client(h.env["AGENT_BUS_TOKEN"])
-	readers := 0
+	unread := true
 	is := func(what, want string) {
 		t.Helper()
-		if err := h.stillOurs(t.Context(), readers); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+		if err := h.stillOurs(t.Context(), unread); want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("%s: %v", what, err)
 		}
 	}
@@ -161,9 +161,9 @@ func TestTheNameBeforeARestart(t *testing.T) {
 	is("all is well", "")
 	stop := read()
 	is("somebody reads", "another program reads "+mine)
-	readers = 1
+	unread = false
 	is("its own server reads", "")
-	readers = 0
+	unread = true
 	stop()
 	is("nobody reads any more", "")
 	defer func(was time.Duration) { resetBusWait = was }(resetBusWait)
@@ -224,10 +224,14 @@ func TestTheReaderBesideACrash(t *testing.T) {
 	h := o.hold("old", nil)
 	h.Self, h.Fresh = h.named.Bus, func() {}
 	f := &Foreground{mute: true, ctx: t.Context()}
+	// The inbox, and a call that waits for its answer.
 	go h.Self.Consume(t.Context(), busclient.Read{Said: "30s"})
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
-		if read, _ := h.isRead(t.Context(), mine); read {
+	go h.Self.Consume(t.Context(), busclient.Read{Said: "30s", Topic: "a", Tag: "b"})
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+		if r := o.records()[mine]; r.Readers != nil && *r.Readers == 2 {
 			break
+		} else if time.Now().After(end) {
+			t.Fatal("the bus does not count both reads:", r.Readers)
 		}
 	}
 	for _, c := range []struct {

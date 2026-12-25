@@ -121,11 +121,10 @@ func (f *Foreground) waitToRestart(held *Held, c *crashes, how string, ran time.
 		}
 		enough()
 	}()
-	readers := 0
-	if held.Tools == ToolsServe || down != nil {
-		readers = 1 // a server of the runtime has outlived the crash, and its bus tools with it
-	}
-	err = held.stillOurs(ctx, readers)
+	// A server of the runtime outlives the crash, and its bus tools with it: they read
+	// the inbox, and may wait for any number of answers besides.
+	served := held.Tools == ToolsServe || down != nil
+	err = held.stillOurs(ctx, !served)
 	select { // a take-over meanwhile is why, whatever the bus said
 	case <-lost:
 		return false, held.notAgain(errLost)
@@ -150,10 +149,10 @@ func (h *Held) notAgain(why error) error {
 }
 
 // stillOurs asks the bus before the session is started again: its record is there,
-// its token still speaks as it, and it has no more than so many readers. The
+// its token still speaks as it, and with unread nobody reads it any more. The
 // crashed program's own bus tools get a moment to stop. A bus that does not
 // answer, or not soon, says nothing against the start.
-func (h *Held) stillOurs(ctx context.Context, readers int) error {
+func (h *Held) stillOurs(ctx context.Context, unread bool) error {
 	name := h.known()
 	unsure := func(err error) error {
 		var no *busclient.Refusal
@@ -179,7 +178,7 @@ func (h *Held) stillOurs(ctx context.Context, readers int) error {
 		if err := json.Unmarshal(text, &r); err != nil {
 			return err
 		}
-		if r.Readers == nil || *r.Readers <= readers {
+		if !unread || r.Readers == nil || *r.Readers == 0 {
 			break
 		}
 		if time.Now().After(end) {
