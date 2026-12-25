@@ -3,6 +3,18 @@
 📌 **TL;DR:** The bus gets one common sign-in layer instead of separate code for each outside system. Google, a company sign-in, Clerk, GitHub and LDAP plug into it, and later the bus can offer the same kind of sign-in to other programs.
 Idea only, not scheduled. Owner, 2026-12-25: a single authorization layer is "the right, good idea, we must not lose it".
 
+## Why
+
+Owner, 2026-12-25: many programs already work on the bus, and each repeats its own system of users and groups. They are clients of the bus anyway, so that system goes away and the bus's is the only one.
+
+| Program | Users and groups on 2026-12-25 |
+|---|---|
+| [mdhouse](https://github.com/parf/mdhouse/blob/main/doc/access.md) | its own: local passwords, a GitHub sign-in for teams, groups and project grants |
+| [memex](https://github.com/parf/memex/blob/main/Plans/mvp/Access.md) | its own tokens and groups; its later plan is to take users and groups from mdhouse |
+| [TaskTrail](https://github.com/parf/tasktrail) | none yet |
+
+**Proposed split:** the bus holds who the people are, their groups and their sign-in. Each program keeps only its own grants, such as who may write in a project, given to the bus's people and groups.
+
 ## Two directions
 
 | Direction | Who proves the person | What it gives |
@@ -61,4 +73,6 @@ How a person proves who they are:
 ## Not yet decided
 
 - Whether outside groups become bus groups.
-- Which release takes the layer.
+- The order. The owner agreed on 2026-12-25 to outside sign-in in R1.2, then the bus as a sign-in system, then LDAP with the daily check and handover. The reason above, given right after, speaks for the bus as a sign-in system first; not confirmed.
+- Whether these programs must still work without the bus, and what sign-in they have then.
+- Who owns a group that comes from LDAP, and what happens to the groups of a person who left: an inactive owner makes them inactive too. Proposed: the daemon Owner owns LDAP groups and only LDAP changes their members; a leaver's groups keep working until handed over, as services do.
