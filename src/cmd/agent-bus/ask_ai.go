@@ -94,6 +94,9 @@ func askAICLI(args []string) error {
 
 func askAILocalAccount() error {
 	if err := requireLocalAccount(); err != nil {
+		if droppedSession {
+			return errors.New(cliIsTheUsers)
+		}
 		return errors.New(askai.RunnerHelp("Ask AI requires your local account socket.",
 			"Run agent-bus cli on your runner host as its owner, without a token, session file or address override."))
 	}
@@ -107,11 +110,13 @@ func askAIIdentity(person, login string, uid int) error {
 	return nil
 }
 
-// notYourLogin refuses agent-bus cli. In a session's shell it prints no command
-// for acting as the User, as no refusal there does.
+// cliIsTheUsers is what a session's shell is told: no command for acting as
+// the User, and nothing of the session's to drop for it.
+const cliIsTheUsers = "agent-bus cli is for your User, in a terminal of their own."
+
 func notYourLogin(person, login string, err error) error {
 	if droppedSession {
-		return fmt.Errorf("Bus identity %s from %s is not your login %s. agent-bus cli is for your User, in a terminal of their own.", person, identitySource(), login)
+		return fmt.Errorf("Bus identity %s from %s is not your login %s. %s", person, identitySource(), login, cliIsTheUsers)
 	}
 	return fmt.Errorf("Bus identity %s from %s is not your login %s; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\n%w", person, identitySource(), login, err)
 }

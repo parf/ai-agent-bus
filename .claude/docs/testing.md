@@ -40,6 +40,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
     - In the normal set only, so without a mark: `release-verify.test.sh` reads its own fixtures; `git-install-agents.test.sh` builds agent packages, which hold copies of the licence files.
   - Not covered, because their readers are outside `go_checks`: a Markdown-only branch can still turn main red through these files. Run the command by hand after a change to one:
     - `docs/09-daemon-api.md`: `go test ./internal/api ./internal/capabilities` in `src/` (`route_contract_test.go`, `capabilities_test.go`).
+    - `docs/06-launchers.md`: `go test -count=1 ./cmd/agent-bus` in `src/` (`session_file_test.go`). Without `-count=1` Go can show the result from before the change, because the page lies outside the module.
     - `docs/runner/configuration.md`: `bun test test/runners.test.ts` in `src/web/`.
     - `src/plugin/skills/*/SKILL.md`: `bun test admin-mcp.test.ts` in `src/mcp/`. The admin MCP serves these files as its prompts, and the test refuses a tool name that does not exist.
     - A skill file added, renamed or removed; `LICENSE.md`, `licenses/NOTICE.md` or `src/clients/LICENSE.md` moved or removed: `go test ./cmd/agent-bus-setup -run 'Build|Package'` in `src/`. The packages hold copies of these files.

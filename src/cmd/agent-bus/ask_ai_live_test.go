@@ -1,10 +1,14 @@
 package main
 
 import (
-	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -80,24 +84,10 @@ func TestAskAICLIIgnoresTheAISessionsIdentity(t *testing.T) {
 		os.Unsetenv("AGENT_BUS_ADDR")
 	}
 	t.Cleanup(func() { droppedSession = false })
-	t.Setenv("AGENT_BUS_SESSION_FILE", "")
-	if err := sessionFor("cli"); err != nil {
-		t.Fatal(err)
-	}
-	mismatch := errors.New("the names differ")
-	outside := notYourLogin("bob", "alice", mismatch)
-	if want := "Bus identity bob from " + identitySource() + " is not your login alice; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\nthe names differ"; outside.Error() != want || !errors.Is(outside, mismatch) {
-		t.Errorf("in a shell of one's own cli refuses with %q", outside)
-	}
 	set()
 	if err := sessionFor("cli"); err != nil {
 		t.Fatal(err)
 	}
-	inside := notYourLogin("bob", "alice", mismatch).Error()
-	if want := "Bus identity bob from " + identitySource() + " is not your login alice. agent-bus cli is for your User, in a terminal of their own."; inside != want {
-		t.Errorf("in a session's shell cli refuses with %q", inside)
-	}
-	printsNoWayOut(t, inside)
 	for _, key := range []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", "AGENT_BUS_NAME"} {
 		if v, ok := os.LookupEnv(key); ok {
 			t.Errorf("cli kept the session's %s=%q", key, v)
@@ -106,5 +96,58 @@ func TestAskAICLIIgnoresTheAISessionsIdentity(t *testing.T) {
 	set()
 	if err := sessionFor("send"); err != nil || os.Getenv("AGENT_BUS_TOKEN") != "session-token" {
 		t.Fatalf("another verb lost the session's identity: %v", err)
+	}
+}
+
+// agent-bus cli refuses an address that is not the login's own socket, and a
+// bus that knows the caller under another name. In a session's shell neither
+// refusal says what to drop or type to act as the User.
+func TestAskAICLIInASessionsShellSaysWhoseCommandItIs(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("NOT TESTED: on macOS the command asks for its tmux first")
+	}
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("NOT TESTED: root has no Ask AI")
+	}
+	// A short path, for BSD's sun_path limit.
+	dir, err := os.MkdirTemp("/tmp", "ab-cli-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "user-x.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/identity" {
+			w.Write([]byte(`{"protocol":1,"protocol_min":1}`))
+			return
+		}
+		w.Write([]byte(`{"you":"somebody-else"}`))
+	}))
+	bus.Listener.Close()
+	bus.Listener = listener
+	bus.Start()
+	t.Cleanup(bus.Close)
+	const theirs = "agent-bus cli is for your User, in a terminal of their own.\n"
+	identity := "Bus identity somebody-else from AGENT_BUS_ADDR=" + socket + " is not your login " + me.Username
+	for _, c := range []struct{ why, addr, outside, inside string }{
+		{"not the login's socket", "http://127.0.0.1:1", "Ask AI requires your local account socket.\nRun agent-bus cli on your runner host as its owner, without a token, session file or address override.\n" + askai.RunnerSetupURL + "\n", theirs},
+		{"another name", socket, identity + "; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\n" + askai.RunnerLoginMismatch + "\n", identity + ". " + theirs},
+	} {
+		if out, err := cliRun(t, map[string]string{"AGENT_BUS_ADDR": c.addr}, "cli"); err == nil || out != c.outside {
+			t.Errorf("%s, in a shell of one's own: %v\n%s", c.why, err, out)
+		}
+		out, err := cliRun(t, map[string]string{"AGENT_BUS_ADDR": c.addr, "AGENT_BUS_SESSION_FILE": filepath.Join(dir, "bus-env.json"), "AGENT_BUS_TOKEN": "session-token"}, "cli")
+		if err == nil || out != c.inside {
+			t.Errorf("%s, in a session's shell: %v\n%s", c.why, err, out)
+		}
+		printsNoWayOut(t, out)
 	}
 }
