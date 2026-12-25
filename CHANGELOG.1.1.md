@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.35 — 2026-12-25
+
+A light session whose shared process is killed no longer loses the message being handed to it.
+
 ## 1.1.34 — 2026-12-25
 
 - `AB_LAUNCHER=new ab-codex` starts the new launcher, as the other three `ab-*` do; without it nothing changes.
