@@ -1,5 +1,9 @@
 # voyage changelog
 
+## 1.0.10
+
+Shared code changed; nothing is different in use.
+
 ## 1.0.9
 
 The bundled bus client can name who a bigfile read is for; no change in what this agent does.

@@ -1,5 +1,9 @@
 # git changelog
 
+## 1.0.7
+
+Shared code changed; nothing is different in use.
+
 ## 1.0.6
 
 The standalone starter writes one spelling of the name everywhere: unit, registration, token and markers.

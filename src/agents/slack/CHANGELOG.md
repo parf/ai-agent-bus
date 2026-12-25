@@ -1,5 +1,10 @@
 # slack changelog
 
+## 1.0.10
+
+`sub add` refuses a filter that starts with `kinds=`.
+A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.
+
 ## 1.0.9
 
 When the bot refuses somebody, a name in its notice holds letters only, and a full refusal list keeps its hour.

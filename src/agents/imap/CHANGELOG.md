@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.15
+
+Shared code changed; nothing is different in use.
+
 ## 1.0.14
 
 Accepts the bus's new `relayed` field in a request; nothing else changes.

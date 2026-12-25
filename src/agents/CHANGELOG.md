@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.35 — 2026-12-24
+
+`#webhook` marks what a route hands to its `target` as relayed. The agents now carry out a request even when its sender can't be told, and log it; a request that got no answer may have been carried out.
+`#talk` can also forward edits, deletions, reactions, and who comes or goes, to a subscription that asks for them with `kinds=`. It names itself in Nextcloud's logs, and says when the server's Talk is too old or a proxy removes a header it needs.
+
 ## 1.0.34 — 2026-12-23
 
 New agent `#talk` for Nextcloud Talk.

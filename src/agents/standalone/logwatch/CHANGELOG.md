@@ -1,5 +1,9 @@
 # logwatch changelog
 
+## 1.0.7
+
+A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.
+
 ## 1.0.6
 
 The standalone starter writes one spelling of the name everywhere: unit, registration, token and markers.

@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.17
+
+A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.
+
 ## 0.4.16
 
 Accepts the bus's new `relayed` field in a request; nothing else changes.

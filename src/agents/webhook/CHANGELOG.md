@@ -1,5 +1,10 @@
 # webhook changelog
 
+## 1.0.10
+
+What a route hands to its `target` is marked as relayed: `#ai`, `#bedrock`, `#imap` and `#rag` open no bigfile it names. Send such a request to the agent directly.
+A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.
+
 ## 1.0.9
 
 The bundled bus client can name who a bigfile read is for; no change in what this agent does.

@@ -3,6 +3,19 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.29 — 2026-12-24
+
+- A prompt after `--` starts with the usual settings: `ab-claude -- "fix the build"` runs in auto mode, like every other start. The same holds for `ab-codex`, `ab-opencode` and `ab-agy`.
+- `ab-claude` leaves the conversations of Ask AI alone and refuses one asked for by ID or title: go on with those in the Ask AI panel. `ab-claude --resume <title>` opens exactly the conversation it has checked. A session whose saved bus name cannot be read stops only a start that needs that session.
+- In the shell of an `ab-codex` or `ab-opencode` session, `agent-bus` now acts as the session, as in `ab-claude` and `ab-agy`. Records registered there still belong to you, but the session cannot manage them. A refusal prints one command for acting as your User and one for another bus. This holds for sessions started with this version.
+- After a `--take-over`, `agent-bus` in the old session's shell refuses every call. `ab_reset` works in sessions started with this version; an older one says that it has to be ended and started again.
+- `agent-bus call` and `ab_call` no longer send a request whose answer can't reach you: they say why. Use `send` if you need no answer.
+- The Ask AI panel recovers by itself after the web page or your runner was away, and looks up a question you sent meanwhile. **Start** warns when another tab has a live session. On `#talk`'s page, the subscription form has a field Kinds.
+- The web page, the admin MCP, `#talk` and the PHP and Rust clients ask addresses on their own machine directly, without a web proxy.
+- A message keeps the `relayed` field its sender set, and the bus sets it on what goes through a mount: `#ai`, `#bedrock`, `#imap` and `#rag` on a bus of this version open no bigfile for such a request.
+- With the client libraries and the bundled agents, `serve` carries out a request even when its sender can't be told, and says so in the log. A request that got no answer may have been carried out, so check before you send it again.
+- The Go client checks the name in `AGENT_BUS_NAME`, as the Python, TypeScript, PHP and Java clients do: a program that uses it under `agent-bus run` without `--pass-token` is refused until it runs with `env -u AGENT_BUS_NAME` or gives your name as `ExpectedName`.
+
 ## 1.1.28 — 2026-12-23
 
 New bundled agent `#talk` connects a Nextcloud Talk account: sessions post, read and subscribe to conversations, and replies to a session's post reach that session. `agent-bus consume` and `status` refuse an extra argument instead of ignoring it, and on/off options such as `--force`, `--share` and `--follow` refuse a value: `--force=false` used to force. `schedule --disabled` works as its help says.

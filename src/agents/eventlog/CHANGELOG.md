@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.12
+
+Shared code changed; nothing is different in use.
+
 ## 1.0.11
 
 Restarts after losing the bus, including a lost read while serving; a configuration error still stops it.

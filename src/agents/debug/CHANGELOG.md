@@ -1,5 +1,9 @@
 # debug changelog
 
+## 1.0.11
+
+A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.
+
 ## 1.0.10
 
 The bundled bus client can name who a bigfile read is for; no change in what this agent does.

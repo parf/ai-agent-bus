@@ -1,5 +1,10 @@
 # telegram changelog
 
+## 1.0.11
+
+`sub add` refuses a filter that starts with `kinds=`.
+A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.
+
 ## 1.0.10
 
 Packaged again with the bus update; it works as 1.0.9.
