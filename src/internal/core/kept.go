@@ -55,12 +55,14 @@ func (b *Bus) fromKept(in *inbox, ctx context.Context, share bool, now time.Time
 	case asks && !share && id == k.ID:
 		b.unkeep(in)
 	case !k.Expires.IsZero() && now.After(k.Expires):
-		in.expired++ // never handed out once more (docs/04-messaging.md#message-ttl)
+		in.out-- // never handed out once more (docs/04-messaging.md#message-ttl)
+		in.expired++
 		b.unkeep(in)
 	case asks && !share:
 		k.at = now
 		return k.Envelope, true
 	case now.Sub(k.at) >= keptFor:
+		in.out--
 		b.unkeep(in)
 		b.requeueAt(in, k.Envelope)
 	}
@@ -107,6 +109,15 @@ func (in *inbox) saved() []protocol.Envelope {
 		at++
 	}
 	return slices.Insert(q, at, in.kept.Envelope)
+}
+
+// savedOut is what has left the inbox, as a flush writes it: the kept message
+// is written in the queue. Caller holds b.mu.
+func (in *inbox) savedOut() int {
+	if in.kept != nil {
+		return in.out - 1
+	}
+	return in.out
 }
 
 // Confirm tells the bus that the session of name's reader has message id, and

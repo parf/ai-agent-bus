@@ -3,11 +3,13 @@ package core
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
-	"github.com/parf/ai-agent-bus/internal/store/memory"
+	"github.com/parf/ai-agent-bus/internal/store/sqlite"
 )
 
 // confirmed is one read by a reader that confirms id, or nothing in a moment.
@@ -95,39 +97,95 @@ func TestAPlainReaderIsNotHandedAKeptMessageTwice(t *testing.T) {
 	}
 }
 
+// stopped is a graceful stop of a daemon over the database at path, and what a
+// start there finds: the bus and its store, which the test closes.
+func stopped(t *testing.T, b *Bus, st *sqlite.Store, path string) (*Bus, *sqlite.Store) {
+	t.Helper()
+	if err := b.FlushQueues(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := sqlite.Open(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { again.Close() })
+	started := recoverFrom(t, again)
+	if err := started.Persistence(again); err != nil {
+		t.Fatal(err)
+	}
+	return started, again
+}
+
+func counted(t *testing.T, b *Bus, name string, in, out, queued int) {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := b.inboxes[name]
+	if q.in != in || q.out != out || len(q.queue) != queued {
+		t.Errorf("in %d, out %d, queued %d; want %d, %d, %d", q.in, q.out, len(q.queue), in, out, queued)
+	}
+}
+
 // What a reader was handed and did not confirm survives a restart.
 func TestAKeptMessageSurvivesARestart(t *testing.T) {
-	st := memory.NewState()
+	path := filepath.Join(t.TempDir(), "bus.db")
+	st, err := sqlite.Open(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := durabilityFixture(t, st)
 	for _, body := range []string{"one", "two"} {
 		if _, err := b.Send(protocol.Envelope{From: "alice@h", To: "#bob-box@h", Body: body}); err != nil {
 			t.Fatal(err)
 		}
 	}
+	wants(t, "first read", confirmed(t, b, "#bob-box@h", ""), "one", false)
+	b, st = stopped(t, b, st, path)
+	counted(t, b, "#bob-box@h", 2, 0, 2)
 	one := confirmed(t, b, "#bob-box@h", "")
-	wants(t, "first read", one, "one", false)
-	if err := b.FlushQueues(true); err != nil {
-		t.Fatal(err)
-	}
-	wants(t, "after a restart", confirmed(t, recoverFrom(t, st), "#bob-box@h", ""), "one", false)
+	wants(t, "after a restart", one, "one", false)
 	wants(t, "a read that confirms it", confirmed(t, b, "#bob-box@h", one.ID), "two", false)
-	if err := b.FlushQueues(true); err != nil {
-		t.Fatal(err)
-	}
-	wants(t, "after a restart that follows the confirm", confirmed(t, recoverFrom(t, st), "#bob-box@h", ""), "two", false)
+	b, _ = stopped(t, b, st, path)
+	counted(t, b, "#bob-box@h", 2, 1, 1)
+	wants(t, "after a restart that follows the confirm", confirmed(t, b, "#bob-box@h", ""), "two", false)
 }
 
-// A backup holds the kept message in its queue.
+// A backup of a stopped daemon's database holds the kept message in its queue.
 func TestABackupHoldsAKeptMessage(t *testing.T) {
-	b := newBusWith(t, "#svc@h", "#peer@h")
-	sends(t, b, "#svc@h", "one")
-	wants(t, "first read", confirmed(t, b, "#svc@h", ""), "one", false)
-	saved := b.Snapshot()
-	restored := New()
-	if err := restored.Restore(saved); err != nil {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bus.db")
+	st, err := sqlite.Open(path, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if e := plain(t, restored, "#svc@h"); e.Body != "one" {
+	b := durabilityFixture(t, st)
+	if _, err := b.Send(protocol.Envelope{From: "alice@h", To: "#bob-box@h", Body: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	wants(t, "first read", confirmed(t, b, "#bob-box@h", ""), "one", false)
+	if err := b.FlushQueues(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(dir, "backup.db")
+	if err := os.WriteFile(backup, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := sqlite.Open(backup, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if e := plain(t, recoverFrom(t, restored), "#bob-box@h"); e.Body != "one" {
 		t.Fatalf("the backup's inbox gives %q", e.Body)
 	}
 }
@@ -168,6 +226,7 @@ func TestAKeptMessageExpires(t *testing.T) {
 	if expired != 1 {
 		t.Fatalf("%d counted as expired", expired)
 	}
+	counted(t, b, "#svc@h", 1, 0, 0)
 }
 
 // The kept message is not in the queue: it takes no room there, and a full

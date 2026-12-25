@@ -46,7 +46,7 @@ func (b *Bus) snapshot() ports.Snapshot {
 			continue
 		}
 		s.Queues = append(s.Queues, ports.Queue{
-			Name: name, In: in.in, Out: in.out,
+			Name: name, In: in.in, Out: in.savedOut(),
 			Dropped: in.dropped, Expired: in.expired,
 			Messages: in.saved(),
 			Activity: in.act.Save(in.totals()),
@@ -169,7 +169,7 @@ func (b *Bus) dirtyQueues(names []string) ([]ports.Queue, map[string]queueMark) 
 			continue
 		}
 		qs = append(qs, ports.Queue{
-			Name: name, In: in.in, Out: in.out,
+			Name: name, In: in.in, Out: in.savedOut(),
 			Dropped: in.dropped, Expired: in.expired,
 			Messages: in.saved(),
 			Activity: b.queueActivity(in),
