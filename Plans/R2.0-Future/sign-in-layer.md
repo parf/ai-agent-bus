@@ -22,7 +22,7 @@ Owner, 2026-12-25: many programs already work on the bus, and each repeats its o
 | **Outside sign-in:** people enter the bus through another system | the outside system | a person uses the account they already have; the bus still decides what they may do |
 | **The bus as a sign-in system:** other programs let people in through the bus | the bus | people and groups are kept in one place |
 
-Which comes first is [open](#not-yet-decided). The OAuth2 part of outside sign-in is already planned in [R1.2](../R1.2/oauth-login.md#sign-in-with-an-outside-provider); this page adds the common layer around it.
+Both are built [at the same time](#order-of-work). The OAuth2 part of outside sign-in is already planned in [R1.2](../R1.2/oauth-login.md#sign-in-with-an-outside-provider); this page adds the common layer around it.
 
 ## The common layer
 
@@ -95,8 +95,19 @@ How a person proves who they are:
 - **An unanswered check is not a "left" answer:** a directory that is down must not lock everybody out.
 - **Where a daily check is possible:** LDAP can be asked about anyone. OIDC has no standard question "is this person still active", so each provider needs its own silent way; where there is none, an administrator closes the sign-in.
 
+## Order of work
+
+Owner, 2026-12-25: everything may go in parallel, by different teams, in any order. The main thing is the OIDC system that lets people sign in through the bus.
+
+| Part | Proposed team | Waits for |
+|---|---|---|
+| **Sign-in through the bus (OIDC), the main part** | the bus | nothing: the token sign-in exists |
+| Google, a company sign-in, Clerk, GitHub | the bus | nothing; mdhouse already has a GitHub sign-in to learn from |
+| LDAP, its groups, the daily check, closed sign-in | the bus | nothing |
+| mdhouse, memex and TaskTrail move to the bus's users and groups | each program's own | the agreed form of the main part, not its finished code |
+
 ## Not yet decided
 
 - A script or service that runs on the person's own token, not an agent's: refusing that token when sign-in is closed stops it, and keeping the token leaves the person a way in.
-- The order. The owner agreed on 2026-12-25 to outside sign-in in R1.2, then the bus as a sign-in system, then LDAP with the daily check and handover. The reason above, given right after, speaks for the bus as a sign-in system first; not confirmed.
+- Which release takes the layer. Outside sign-in is in R1.2; the rest has none.
 - Whether these programs must still work without the bus, and what sign-in they have then.
