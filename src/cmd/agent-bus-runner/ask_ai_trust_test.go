@@ -199,6 +199,9 @@ func TestAskAIStateRefusalReachesThePanel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(home, 0o700); err != nil { // whatever the umask
+		t.Fatal(err)
+	}
 	open := filepath.Join(home, ".local")
 	if err := os.Mkdir(open, 0o700); err != nil {
 		t.Fatal(err)

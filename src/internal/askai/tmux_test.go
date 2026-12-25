@@ -16,6 +16,9 @@ func TestMacTmuxComesOnlyFromATrustedInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(root, 0o755); err != nil { // whatever the umask
+		t.Fatal(err)
+	}
 	release := filepath.Join(root, "releases", "1.1.1")
 	if err := os.MkdirAll(filepath.Join(release, "tools"), 0o755); err != nil {
 		t.Fatal(err)
