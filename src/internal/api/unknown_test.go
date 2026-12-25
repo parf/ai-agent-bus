@@ -127,7 +127,7 @@ func TestEveryPrivateRouteRefusesAnUnregisteredName(t *testing.T) {
 	s, token := serverFor(t, b, "admin@h")
 	token = withOrphanCredentials(t, s, token, "#ghost@h")
 	leftover := token("#ghost@h")
-	session, err := s.tokens.StartSession("#ghost@h")
+	session, err := s.tokens.StartSession("#ghost@h", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,134 @@
+package auth
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/store/memory"
+)
+
+// A rotation signs the rotated name out of the web page: a session opened on
+// the original token before the first rotation, and one opened on it between
+// the two, are both gone after the second. Other names keep theirs, an agent
+// of the same person included. See docs/02-access.md#token-lifetime.
+func TestRotationEndsTheNamesSignIns(t *testing.T) {
+	tok, err := testTokens(&brittle{Tokens: memory.NewTokens()}, "owner@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, _ := tok.Issue("goes@h")
+	before, err := tok.StartSession("goes@h", original)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, _ := tok.StartSession("stays@h", "")
+	agent, _ := tok.StartSession("#helper@h", "")
+
+	if _, err := tok.Rotate("goes@h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tok.Principal(before); ok {
+		t.Error("a sign-in opened before the rotation still authenticates after it")
+	}
+	// The original is the previous token now and still signs in.
+	between, err := tok.StartSession("goes@h", original)
+	if err != nil {
+		t.Fatalf("the previous token no longer signs in: %v", err)
+	}
+	if _, err := tok.Rotate("goes@h"); err != nil {
+		t.Fatal(err)
+	}
+	for what, cred := range map[string]string{"before the first rotation": before, "between the rotations": between} {
+		if _, ok := tok.Principal(cred); ok {
+			t.Errorf("the sign-in opened %s still authenticates after the second", what)
+		}
+	}
+	for name, cred := range map[string]string{"stays@h": theirs, "#helper@h": agent} {
+		if who, ok := tok.Principal(cred); !ok || who != name {
+			t.Errorf("rotating goes@h signed %s out", name)
+		}
+	}
+
+	// An agent's rotation is the same, and leaves its person signed in.
+	person, _ := tok.StartSession("goes@h", "")
+	if _, err := tok.Rotate("#helper@h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tok.Principal(agent); ok {
+		t.Error("an agent's sign-in survived the agent's rotation")
+	}
+	if _, ok := tok.Principal(person); !ok {
+		t.Error("rotating an agent signed its person out")
+	}
+}
+
+// Asking for a token without rotating it changes nothing anybody holds.
+func TestFetchingATokenEndsNoSignIn(t *testing.T) {
+	tok, err := testTokens(&brittle{Tokens: memory.NewTokens()}, "owner@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := tok.Issue("keeps@h")
+	session, _ := tok.StartSession("keeps@h", first)
+	again, err := tok.Issue("keeps@h")
+	if err != nil || again != first {
+		t.Fatalf("asking again did not read the same token: %v", err)
+	}
+	if _, ok := tok.Principal(session); !ok {
+		t.Error("asking for a token ended a sign-in")
+	}
+}
+
+// A rotation the store refused is no rotation: the token and the sign-in
+// both still work.
+func TestRefusedRotationKeepsSignIns(t *testing.T) {
+	store := &brittle{Tokens: memory.NewTokens()}
+	tok, err := testTokens(store, "owner@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := tok.Issue("rotor@h")
+	session, _ := tok.StartSession("rotor@h", first)
+	store.fail = errors.New("disk is full")
+	if _, err := tok.Rotate("rotor@h"); err == nil {
+		t.Fatal("a rotation that was not written succeeded")
+	}
+	if _, ok := tok.Principal(first); !ok {
+		t.Error("a refused rotation took the token")
+	}
+	if _, ok := tok.Principal(session); !ok {
+		t.Error("a refused rotation ended the sign-in")
+	}
+}
+
+// A sign-in is checked again as its session starts: one accepted on a token
+// that a rotation has since retired opens nothing. A live token or session of
+// the same name does, and another name's credential does not.
+func TestSignInOnARetiredCredentialOpensNothing(t *testing.T) {
+	tok, err := testTokens(&brittle{Tokens: memory.NewTokens()}, "owner@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, _ := tok.Issue("goes@h")
+	tok.Rotate("goes@h")
+	current, _ := tok.Rotate("goes@h")
+	other, _ := tok.Issue("stays@h")
+
+	if _, err := tok.StartSession("goes@h", original); !errors.Is(err, ErrSignInGone) {
+		t.Errorf("a retired token opened a session: %v", err)
+	}
+	if _, err := tok.StartSession("goes@h", other); !errors.Is(err, ErrSignInGone) {
+		t.Errorf("another name's token opened a session: %v", err)
+	}
+	live, err := tok.StartSession("goes@h", current)
+	if err != nil {
+		t.Fatalf("the current token did not sign in: %v", err)
+	}
+	if _, err := tok.StartSession("goes@h", live); err != nil {
+		t.Errorf("a live session did not sign in: %v", err)
+	}
+	tok.Rotate("goes@h")
+	if _, err := tok.StartSession("goes@h", live); !errors.Is(err, ErrSignInGone) {
+		t.Errorf("an ended session opened a session: %v", err)
+	}
+}

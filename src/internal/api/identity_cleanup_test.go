@@ -37,7 +37,7 @@ func TestIdentityCleanupRechecksAuthorityAndCurrentState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.tokens.StartSession("#unused@h")
+	session, err := s.tokens.StartSession("#unused@h", "")
 	if err != nil {
 		t.Fatal(err)
 	}

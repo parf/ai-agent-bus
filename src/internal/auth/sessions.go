@@ -9,6 +9,7 @@ package auth
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"sync/atomic"
 	"time"
 )
@@ -26,11 +27,20 @@ type session struct {
 	seen *atomic.Int64 // unix nanoseconds
 }
 
+// ErrSignInGone is StartSession's answer when the credential the sign-in came
+// with no longer stands for who.
+var ErrSignInGone = errors.New("the credential no longer answers for this name")
+
 // StartSession hands back a credential standing for who, expiring when it
 // stops being used. It authenticates exactly as a token does and is not one:
 // it is **never written to the store**, so a daemon restart ends every
 // session, and dropping it touches nothing the person actually holds.
-func (t *Tokens) StartSession(who string) (string, error) {
+//
+// via is the token or session the sign-in was authenticated with, or "" for
+// a local socket that needed none. It is checked again under the lock that
+// rotation holds, so a sign-in accepted just before a rotation cannot open a
+// session after it on a credential that has stopped working.
+func (t *Tokens) StartSession(who, via string) (string, error) {
 	var raw [24]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -40,6 +50,13 @@ func (t *Tokens) StartSession(who string) (string, error) {
 	now.Store(time.Now().UnixNano())
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if via != "" {
+		if got, ok := t.who[via]; !ok || got != who {
+			if s, live := t.sess[via]; !live || idle(s) || s.who != who {
+				return "", ErrSignInGone
+			}
+		}
+	}
 	if t.sess == nil {
 		t.sess = map[string]*session{}
 	}

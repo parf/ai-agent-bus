@@ -191,7 +191,8 @@ func (t *Tokens) Rotate(name string) (string, error) {
 	return t.RotatePair(name, pair)
 }
 
-// RotatePair is Rotate with the pair core decided while it still holds.
+// RotatePair is Rotate with the pair core decided while it still holds. It
+// ends every browser session of the name, under the same lock as the mint.
 func (t *Tokens) RotatePair(name string, pair ports.CredentialPair) (string, error) {
 	n, err := protocol.ParseName(name)
 	if err != nil {
@@ -202,7 +203,15 @@ func (t *Tokens) RotatePair(name string, pair ports.CredentialPair) (string, err
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.mint(n.String(), t.tok[n.String()], pair)
+	tok, err := t.mint(n.String(), t.tok[n.String()], pair)
+	if err != nil {
+		return "", err
+	}
+	// A browser session stands for the name, not for the token it came
+	// from, so a rotation that left them would leave the name signed in on
+	// whatever the replaced token opened (docs/02-access.md#token-lifetime).
+	t.endSessionsFor(n.String())
+	return tok, nil
 }
 
 // pairFor asks core outside this index's lock to preserve lock order.

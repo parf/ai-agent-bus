@@ -405,6 +405,9 @@ func (s *Server) auth(next func(http.ResponseWriter, *http.Request, protocol.Nam
 	}
 }
 
+// socketTokenKey marks a local-socket request whose caller a token made.
+type socketTokenKey struct{}
+
 // onSocket is the local path: the account at the other end is known from
 // which socket the connection arrived on, so nothing has to be sent and
 // there is nothing to set up. The socket is a credential of the same kind as
@@ -424,6 +427,7 @@ func (s *Server) onSocket(who func() (protocol.Name, error)) guard {
 			// leaves it the principal's (docs/02-access.md#local-socket).
 			if agent, ok := s.ownAgent(me, r.Header.Get(HeaderToken)); ok {
 				me = agent
+				r = r.WithContext(context.WithValue(r.Context(), socketTokenKey{}, true))
 			}
 			noteCaller(r, me)
 			if err := s.bus.Authenticate(me.String()); err != nil {
@@ -471,7 +475,19 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request, caller protocol
 		s.reply(w, nil, err)
 		return
 	}
-	id, err := s.tokens.StartSession(caller.String())
+	// The credential the caller came with, checked again as the session
+	// starts; none when the local socket alone made the caller.
+	via := r.Header.Get(HeaderToken)
+	if local, _ := r.Context().Value(localSocketKey{}).(bool); local {
+		if byToken, _ := r.Context().Value(socketTokenKey{}).(bool); !byToken {
+			via = ""
+		}
+	}
+	id, err := s.tokens.StartSession(caller.String(), via)
+	if errors.Is(err, auth.ErrSignInGone) {
+		s.refuse(w, http.StatusUnauthorized, "credential", "bad token")
+		return
+	}
 	if err != nil {
 		oops(w, err)
 		return

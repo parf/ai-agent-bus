@@ -53,7 +53,7 @@ func TestAskAIWebFaceOnTheRunnerInbox(t *testing.T) {
 	if _, err := tokens.Issue(person); err != nil {
 		t.Fatal(err)
 	}
-	visitor, err := tokens.StartSession(person)
+	visitor, err := tokens.StartSession(person, "")
 	if err != nil {
 		t.Fatal(err)
 	}

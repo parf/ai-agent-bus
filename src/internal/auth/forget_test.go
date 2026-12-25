@@ -61,7 +61,7 @@ func TestForgetKeepsEverythingWhenTheWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	current, _ := tok.Issue("goes@h")
-	session, err := tok.StartSession("goes@h")
+	session, err := tok.StartSession("goes@h", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,12 +106,12 @@ func TestForgetTakesBothGenerationsAndTheSessions(t *testing.T) {
 	}
 	previous, _ := tok.Issue("goes@h")
 	current, _ := tok.Rotate("goes@h")
-	mine, _ := tok.StartSession("goes@h")
-	also, _ := tok.StartSession("goes@h")
+	mine, _ := tok.StartSession("goes@h", "")
+	also, _ := tok.StartSession("goes@h", "")
 	// Somebody else's, as the control: a removal that ended every session
 	// would sign the whole node out.
 	theirs, _ := tok.Issue("stays@h")
-	elsewhere, _ := tok.StartSession("stays@h")
+	elsewhere, _ := tok.StartSession("stays@h", "")
 
 	if err := tok.Forget("goes@h"); err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestForgetEndsSessionsWithNoTokenToForget(t *testing.T) {
 	// so Forget takes the branch where there is nothing to forget. Reaching
 	// it by forgetting twice does not work — the first call has already taken
 	// the sessions, and the check passes without the branch doing anything.
-	session, _ := tok.StartSession("ghost@h")
+	session, _ := tok.StartSession("ghost@h", "")
 	if who, ok := tok.Principal(session); !ok || who != "ghost@h" {
 		t.Fatal("the session does not stand for the name; the check below proves nothing")
 	}
@@ -159,7 +159,7 @@ func TestForgetEndsSessionsWithNoTokenToForget(t *testing.T) {
 		t.Error("a session outlived the credential it came from")
 	}
 	// An unrelated session is still there, so this is not "ends everything".
-	other, _ := tok.StartSession("owner@h")
+	other, _ := tok.StartSession("owner@h", "")
 	if err := tok.Forget("ghost@h"); err != nil {
 		t.Fatal(err)
 	}

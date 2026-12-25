@@ -64,7 +64,7 @@ func TestUserAdministrationAndLifecycle(t *testing.T) {
 	call("alice@h", "POST", "/manage", `{"name":"alice@h","allow":["admin@h"]}`, 400)
 	// A user takes messages from an agent it may reach, here its own.
 	call("#svc@h", "POST", "/send", `{"to":"alice@h","body":"retained"}`, 200)
-	session, err := s.tokens.StartSession("alice@h")
+	session, err := s.tokens.StartSession("alice@h", "")
 	if err != nil {
 		t.Fatal(err)
 	}

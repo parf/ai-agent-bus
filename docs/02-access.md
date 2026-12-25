@@ -249,6 +249,7 @@ state and authority checks.
 
 - Principal tokens never expire or rotate because of time, inactivity or restart.
 - Explicit rotation keeps the current and previous token valid.
+- Rotating a token signs that name out of the web page.
 - Removing an agent deletes its credentials in the removal's own commit, and [ownerless cleanup](#ownerless-credentials) collects credentials that answer for nobody; deactivating a user retains theirs.
 
 <details>
