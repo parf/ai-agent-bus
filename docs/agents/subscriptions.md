@@ -60,7 +60,7 @@ The author's reach to the helper itself, the source, is checked again before eac
 | Source checked | Helpers |
 |---|---|
 | At `sub add` only | [`#bus`](bus.md#agent-logs), [`#eventlog`](eventlog.md), [`#logwatch`](logwatch.md#what-it-does) |
-| At `sub add` and before every send | [`#imap`](imap.md#what-it-does): its source is a mailbox, and an author whose reach to it is removed must stop receiving its mail; [`#slack`](slack.md#what-it-does), [`#telegram`](telegram.md#reply-routing) and [`#talk`](nc-talk.md#reply-routing), whose shared TypeScript helper asks before every send |
+| At `sub add` and before every send | [`#imap`](imap.md#what-it-does): its source is a mailbox, and an author whose reach to it is removed must stop receiving its mail; [`#slack`](slack.md#what-it-does), [`#telegram`](telegram.md#reply-routing) and [`#nc-talk`](nc-talk.md#reply-routing), whose shared TypeScript helper asks before every send |
 
 `#eventlog` also checks the application role when the subscription is created. Every helper checks that the target admits the forwarding sender before each send.
 

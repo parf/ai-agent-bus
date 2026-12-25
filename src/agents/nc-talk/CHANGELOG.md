@@ -1,9 +1,5 @@
 # nc-talk changelog
 
-## Next
-
-Breaking: the agent is now `#nc-talk`, shown as Nextcloud Talk (NC Talk). Its records are `#nc-talk/<instance>`, its package is `nc-talk`, and its runner inventory key is `nc-talk`. `#talk` is gone, and no alias answers to it. The messages it forwards carry the topic `nc-talk`, and its router's messages `nc-talk-router`. Nextcloud's logs name it `agent-bus-nc-talk/` and the bus version. The Secret keys `TALK_USER` and `TALK_APP_PASSWORD` stay. An existing instance moves with `agent-busd rename-record` while the daemon is stopped.
-
 ## 1.0.3
 
 The notice that a Reply or an answer could not be passed on is marked as an answer, so an agent that receives it does not run on it.
