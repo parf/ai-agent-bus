@@ -1,0 +1,115 @@
+package opencode
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+// Find is the OpenCode to run: OPENCODE_BIN, else the person's own under
+// ~/.local/bin, which may be a wrapper with their settings, else the one in PATH.
+func Find(home string) (string, error) {
+	if named := os.Getenv("OPENCODE_BIN"); named != "" {
+		return exec.LookPath(named)
+	}
+	if own, err := exec.LookPath(filepath.Join(home, ".local/bin/opencode")); err == nil {
+		return own, nil
+	}
+	return exec.LookPath("opencode")
+}
+
+// Args is what a person's command line asks of OpenCode.
+type Args struct {
+	Dir     string   // --dir, or ""
+	Session string   // the ID or title asked for, or ""
+	Selects bool     // a conversation is asked for: this one, or the newest
+	Rest    []string // for the terminal program
+}
+
+// These start something else than a conversation in this terminal.
+var notHere = []string{"attach", "serve", "web", "run", "service", "api"}
+
+// ParseArgs takes out what the launcher decides itself: the folder and the
+// conversation. args end before "--"; what follows it is the first prompt.
+func ParseArgs(args []string) (a Args, err error) {
+	for i := 0; i < len(args); i++ {
+		name, value, given := strings.Cut(args[i], "=")
+		into := map[string]*string{"--dir": &a.Dir, "-s": &a.Session, "--session": &a.Session}[name]
+		switch {
+		case into != nil:
+			if !given && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				value = args[i]
+			}
+			if value == "" {
+				return Args{}, fmt.Errorf("give %s a value", name)
+			}
+			*into = value
+			a.Selects = a.Selects || name != "--dir"
+		case args[i] == "-c" || args[i] == "--continue":
+			a.Selects = true
+		case name == "--fork":
+			return Args{}, errors.New("a forked session cannot be bound by the launcher; start or resume one")
+		case name == "--server" || name == "--standalone" || slices.Contains(notHere, args[i]):
+			return Args{}, errors.New("the launcher starts and owns the server; give it interactive arguments only")
+		default:
+			a.Rest = append(a.Rest, args[i])
+		}
+	}
+	return a, nil
+}
+
+// Terminal is the command of the terminal program, in the conversation id of the
+// server at url. rest is Args.Rest and the first prompt, or what is left of them
+// after a reset.
+func Terminal(program, url, id string, rest []string) []string {
+	return append([]string{program, "--server", url, "--session", id}, rest...)
+}
+
+// TerminalEnv is its environment, made of env.
+func TerminalEnv(env []string, password string) []string {
+	return append(slices.Clone(env), passwordName+"="+password)
+}
+
+const passwordName = "OPENCODE_SERVER_PASSWORD"
+
+// Serve is the command of the server. It picks its port itself and prints it.
+func Serve(program string) []string {
+	return []string{program, "serve", "--port", "0", "--hostname", "127.0.0.1"}
+}
+
+// The line in which the server prints its address.
+const (
+	Prefix = "server listening on"
+	Scheme = "http"
+)
+
+// ServerEnv is the server's environment, made of env. The commands of the
+// session run in the server, so its shell finds the session's bus here: the
+// session's file, and the address. The password is here because a command line
+// can be read by everybody.
+//
+// tools is the program of the session's bus tools. It is started before the
+// session has its name, and waits for the file.
+func ServerEnv(env []string, password, sessionFile, address string, tools []string) ([]string, error) {
+	config, err := json.Marshal(map[string]any{
+		"permission": "allow", // as the other launchers start theirs
+		"mcp": map[string]any{"servers": map[string]any{"agent-bus": map[string]any{
+			"type": "local", "command": tools,
+			"environment": map[string]string{"AGENT_BUS_SESSION_FILE": sessionFile, "AGENT_BUS_WAIT_FOR_SESSION_FILE": "1"},
+		}}},
+	})
+	if err != nil {
+		return nil, err
+	}
+	env = append(slices.Clone(env), passwordName+"="+password, "OPENCODE_CONFIG_CONTENT="+string(config), "AGENT_BUS_SESSION_FILE="+sessionFile)
+	if address != "" {
+		env = append(env, "AGENT_BUS_ADDR="+address)
+	}
+	return env, nil
+}

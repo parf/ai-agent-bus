@@ -1,0 +1,105 @@
+package opencode
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestFind(t *testing.T) {
+	home, system := t.TempDir(), t.TempDir()
+	program := func(path string) string {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	want := func(want string) {
+		t.Helper()
+		if got, err := Find(home); got != want || (err == nil) != (want != "") {
+			t.Fatalf("got %q, %v; want %q", got, err, want)
+		}
+	}
+	t.Setenv("PATH", system)
+	t.Setenv("OPENCODE_BIN", "")
+	want("")
+	inPath := program(filepath.Join(system, "opencode"))
+	want(inPath)
+	want(program(filepath.Join(home, ".local/bin/opencode")))
+	t.Setenv("OPENCODE_BIN", inPath)
+	want(inPath)
+	t.Setenv("OPENCODE_BIN", filepath.Join(system, "missing")) // named and not there: no other one
+	want("")
+}
+
+func TestParseArgs(t *testing.T) {
+	for _, tc := range []struct {
+		args string
+		want Args
+	}{
+		{"", Args{}},
+		{"--model m --auto hello", Args{Rest: []string{"--model", "m", "--auto", "hello"}}},
+		{"--dir /work -c --auto", Args{Dir: "/work", Selects: true, Rest: []string{"--auto"}}},
+		{"--dir=/a=b --continue", Args{Dir: "/a=b", Selects: true}},
+		{"-s ses_1 --auto", Args{Session: "ses_1", Selects: true, Rest: []string{"--auto"}}},
+		{"--session=ses_1", Args{Session: "ses_1", Selects: true}},
+		{"-s=ses_1", Args{Session: "ses_1", Selects: true}},
+	} {
+		if got, err := ParseArgs(strings.Fields(tc.args)); err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: %+v, %v", tc.args, got, err)
+		}
+	}
+	for args, want := range map[string]string{
+		"serve": "owns the server", "run hello": "owns the server", "--server http://x": "owns the server", "--server=http://x": "owns the server",
+		"--standalone": "owns the server", "--session s --fork": "forked", "--session": "give --session a value",
+		"-s --auto": "give -s a value", "--dir=": "give --dir a value",
+	} {
+		if got, err := ParseArgs(strings.Fields(args)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %+v, %v", args, got, err)
+		}
+	}
+}
+
+func TestCommands(t *testing.T) {
+	const url = "http://127.0.0.1:4096"
+	env := make([]string, 1, 9) // room to write into
+	env[0] = "HOME=/home/me"
+	terminal := TerminalEnv(env, password)
+	server, err := ServerEnv(env, password, "/run/session.json", "unix:/bus.sock", []string{"/bin/agent-bus", "connector"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"HOME=/home/me", "OPENCODE_SERVER_PASSWORD=" + password}; !reflect.DeepEqual(terminal, want) {
+		t.Errorf("the terminal program gets %q", terminal)
+	}
+	config := ""
+	for i, set := range server {
+		if text, ok := strings.CutPrefix(set, "OPENCODE_CONFIG_CONTENT="); ok {
+			config, server[i] = text, "config"
+		}
+	}
+	if want := []string{"HOME=/home/me", "OPENCODE_SERVER_PASSWORD=" + password, "config", "AGENT_BUS_SESSION_FILE=/run/session.json", "AGENT_BUS_ADDR=unix:/bus.sock"}; !reflect.DeepEqual(server, want) {
+		t.Errorf("the server gets %q", server)
+	}
+	var got, want any
+	json.Unmarshal([]byte(config), &got)
+	json.Unmarshal([]byte(`{"permission":"allow","mcp":{"servers":{"agent-bus":{"type":"local","command":["/bin/agent-bus","connector"],
+		"environment":{"AGENT_BUS_SESSION_FILE":"/run/session.json","AGENT_BUS_WAIT_FOR_SESSION_FILE":"1"}}}}}`), &want)
+	if got == nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("the server's settings: %s", config)
+	}
+	if got, want := Terminal("/bin/opencode", url, "ses_1", []string{"--auto", "--", "hello"}), []string{"/bin/opencode", "--server", url, "--session", "ses_1", "--auto", "--", "hello"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q", got)
+	}
+	for _, command := range [][]string{Serve("/bin/opencode"), Terminal("/bin/opencode", url, "ses_1", nil)} {
+		if strings.Contains(strings.Join(command, " "), password) {
+			t.Errorf("everybody can read the password in %q", command)
+		}
+	}
+}
