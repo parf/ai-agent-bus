@@ -319,21 +319,21 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
 
   test("ensureAgyPlugin writes plugin files, is idempotent, and fixes existing loose modes", () => {
     const home = makeTemp();
-    const first = ensureAgyPlugin(home, "/usr/bin/bun");
+    const first = ensureAgyPlugin(home);
     expect(first.changed).toBe(true);
-    const mcp = JSON.parse(readFileSync(join(first.dir, "mcp_config.json"), "utf8"));
-    expect(mcp.mcpServers["agent-bus"].command).toBe("/usr/bin/bun");
-    expect(mcp.mcpServers["agent-bus"].env).toEqual({ AGENT_BUS_PUSH: "off", AGENT_BUS_RUNTIME: "agy" });
+    // The same text as ab-agy-go's, or each start of the one would undo the other's.
+    const shared = readFileSync(join(import.meta.dir, "../internal/agy/testdata/mcp_config.json"), "utf8");
+    expect(readFileSync(join(first.dir, "mcp_config.json"), "utf8")).toBe(shared.replace("@ENTRY@", join(first.dir, "mcp-entry.ts")));
     expect(readFileSync(first.bindScript, "utf8")).toContain("/bind");
     chmodSync(first.bindScript, 0o644);
-    const second = ensureAgyPlugin(home, "/usr/bin/bun");
+    const second = ensureAgyPlugin(home);
     expect(second.changed).toBe(false);
     expect(statSync(first.bindScript).mode & 0o777).toBe(0o600);
   });
 
   test("mcp-entry.ts answers empty-tool MCP handshake cleanly outside ab-agy", async () => {
     const home = makeTemp();
-    const { dir } = ensureAgyPlugin(home, process.execPath);
+    const { dir } = ensureAgyPlugin(home);
     const entry = join(dir, "mcp-entry.ts");
     const env = { ...process.env };
     delete env.AGENT_BUS_MCP_ENTRY;

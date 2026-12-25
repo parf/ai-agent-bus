@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "agent-bus": {
+      "args": [
+        "-c",
+        "if [ \"$AGENT_BUS_FACE\" = light-agy ]; then exec agent-bus connector; fi; exec bun \"$0\"",
+        "@ENTRY@"
+      ],
+      "command": "sh",
+      "env": {
+        "AGENT_BUS_PUSH": "off",
+        "AGENT_BUS_RUNTIME": "agy"
+      }
+    }
+  }
+}

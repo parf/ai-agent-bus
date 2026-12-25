@@ -139,7 +139,7 @@ export function agyPluginDir(home = homedir()): string {
 
 /** Ensure <home>/.gemini/config/plugins/agent-bus/ has plugin.json, mcp_config.json,
  *  mcp-entry.ts and bind.ts with owner-only modes. Returns the path to bind.ts. */
-export function ensureAgyPlugin(home = homedir(), bunBin = "bun"): { dir: string; bindScript: string; changed: boolean } {
+export function ensureAgyPlugin(home = homedir()): { dir: string; bindScript: string; changed: boolean } {
   const dir = agyPluginDir(home);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -149,8 +149,9 @@ export function ensureAgyPlugin(home = homedir(), bunBin = "bun"): { dir: string
   const mcpConfig = JSON.stringify({
     mcpServers: {
       "agent-bus": {
-        command: bunBin,
-        args: [mcpEntry],
+        // ab-agy-go writes the same text, key by key (internal/agy); its sessions get the light client.
+        args: ["-c", 'if [ "$AGENT_BUS_FACE" = light-agy ]; then exec agent-bus connector; fi; exec bun "$0"', mcpEntry],
+        command: "sh",
         env: { AGENT_BUS_PUSH: "off", AGENT_BUS_RUNTIME: "agy" },
       },
     },
