@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.34 — 2026-12-25
+
+- `AB_LAUNCHER=new ab-codex` starts the new launcher, as the other three `ab-*` do; without it nothing changes.
+- The new launchers say plainly when the program they start is not installed.
+
 ## 1.1.33 — 2026-12-25
 
 - `AB_LAUNCHER=new ab-opencode` starts the new launcher, which is part of `agent-bus`; without it nothing changes.
