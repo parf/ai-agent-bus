@@ -106,6 +106,9 @@ type daemon struct {
 	mu   sync.Mutex
 	seen map[string]int // path and name -> requests
 	hold chan struct{}  // while set, a send of #face reaches the bus and gets no answer
+	// cut has every read of #face that confirms a message, and takes one too,
+	// end without an answer before it reaches the bus
+	cut bool
 }
 
 func newDaemon(t *testing.T) *daemon {
@@ -135,8 +138,14 @@ func newDaemon(t *testing.T) *daemon {
 		name := names[r.Header.Get(api.HeaderToken)]
 		d.mu.Lock()
 		d.seen[r.URL.Path+" "+name]++
-		hold := d.hold
+		hold, cut := d.hold, d.cut
 		d.mu.Unlock()
+		if q := r.URL.Query(); cut && r.URL.Path == "/consume" && name == "#face@h" && q.Get("confirm") != "" && !q.Has("take") {
+			d.mu.Lock()
+			d.seen[" cut"]++
+			d.mu.Unlock()
+			panic(http.ErrAbortHandler)
+		}
 		if hold != nil && r.URL.Path == "/send" && name == "#face@h" {
 			real.ServeHTTP(httptest.NewRecorder(), r)
 			<-hold
@@ -876,13 +885,14 @@ func TestASessionThatEndsAfterItsConfirmLeavesTheBusNothingToHandOutAgain(t *tes
 	t.Parallel()
 	d := newDaemon(t)
 	c := newSeat(t, d, "1ms").attach().ready()
-	c.mu.Lock()
-	c.delivered = func() bool {
-		go func() { time.Sleep(time.Millisecond); _ = c.c.Close() }()
-		return true
-	}
-	c.mu.Unlock()
+	d.mu.Lock()
+	d.cut = true // the read after the confirm does not reach the bus
+	d.mu.Unlock()
 	c.sees(d.send(t, protocol.Envelope{Body: "only"}))
+	for d.requests("", "cut") == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	_ = c.c.Close()
 	c.gone()
 	c.logged("#face@h: detached")
 	next := d.client(t, "#face@h")
