@@ -7,6 +7,7 @@
 //   bun internal/lightclient/delivery/testdata/examples.ts --write
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { sidecarMessage } from "../../../../mcp/messages.ts";
 import { version } from "../../../../mcp/version.ts";
 
 const FILE = fileURLToPath(new URL("examples.json", import.meta.url));
@@ -171,7 +172,7 @@ async function examples(): Promise<string> {
         kept.push(r.text.replace(/^already pushed at \S+Z,/, `already pushed at ${AT},`));
       }
       for (const m of messages) await f.call("ab_reply", { message_id: m.message_id, text: "answer" });
-      return { messages, pushed: f.pushed, kept, routes: f.sends.map(({ to, topic, tag }) => ({ to, topic, tag })) };
+      return { messages, pushed: f.pushed, handed: messages.map(m => sidecarMessage(m as never)), kept, routes: f.sends.map(({ to, topic, tag }) => ({ to, topic, tag })) };
     } finally { await f.end(); }
   }));
   const answered = await Promise.all(asks.map(async ({ message, record, runtime }) => {

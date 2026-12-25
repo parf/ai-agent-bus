@@ -80,6 +80,13 @@ func TestAServedSocketIsDialedNotReplaced(t *testing.T) {
 	if b, err := DefaultPlace(); err != nil || a != b {
 		t.Errorf("the place follows the environment: %v, %v (%v)", a, b, err)
 	}
+	// Sessions of 1.1.31 and before wait there for the backend they start.
+	if filepath.Base(a.Dir) != "client" {
+		t.Errorf("the place without a release is now %v", a)
+	}
+	if v, err := VersionPlace("1.2.3"); err != nil || v.Dir != a.Dir+"-1.2.3" {
+		t.Errorf("release 1.2.3 has %v, %v", v, err)
+	}
 }
 
 // The program itself, not this test's: agent-bus holds C code that runs before

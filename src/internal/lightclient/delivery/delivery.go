@@ -72,8 +72,10 @@ func (d *Delivery) Face(server *mcp.Server) backend.Face {
 	f := face{server, d}
 	d.client.logf, d.client.tell = d.s.Logf, func(text string) {
 		d.s.Logf("%s", text)
-		if err := d.s.Notify(f.Notice(text)); err != nil {
-			d.s.Logf("notice: %v", err)
+		if n := f.Notice(text); n != nil {
+			if err := d.s.Notify(n); err != nil {
+				d.s.Logf("notice: %v", err)
+			}
 		}
 	}
 	return f
@@ -89,14 +91,21 @@ func (f face) Notice(text string) []byte {
 	return f.Server.Notice(escaped(text, func(r rune) bool { return hidden(r) || r == '\n' || r == '\t' }))
 }
 
-// Render makes a message into the line that Claude is sent, and what the
-// session's state gains once that line is written.
-func (f face) Render(envelope []byte) ([]byte, []link.Change) {
+// Render makes a message into the line that Claude is sent, or a launcher that
+// hands it on, and what the session's state gains once that is done. Nothing is kept
+// for a launcher: it has said that the message arrived. It knows one by its id, so
+// again says nothing there.
+func (f face) Render(envelope []byte, again bool) ([]byte, []link.Change) {
 	var m message
 	if err := json.Unmarshal(envelope, &m); err != nil {
 		panic(err) // the client has read it already; the backend says that it was dropped
 	}
-	return m.notification(), f.d.gains(m)
+	if link.Handed(f.d.s.Attach().Runtime) {
+		f.d.mu.Lock()
+		defer f.d.mu.Unlock()
+		return m.handed(), route(f.d.s.Entries(), m.Envelope)
+	}
+	return m.notification(again), f.d.gains(m)
 }
 
 // The state. The connector keeps each change of a delivery only once Claude has

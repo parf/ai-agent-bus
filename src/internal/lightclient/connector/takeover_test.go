@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -233,4 +234,55 @@ func TestATakerLetsGoOnlyOnceItHasTheName(t *testing.T) {
 	f.contains(parentTaken)
 	f.send(call)
 	f.want(refused(call, parentTaken))
+}
+
+// The session's file goes on saying take-over. A second runtime in its shell reads
+// it too, and must not take the name from the session itself.
+func TestASecondRuntimeTakesNothingFromItsOwnSession(t *testing.T) {
+	if startTime() == "" {
+		t.Skip("requires /proc")
+	}
+	other := exec.Command("sleep", "50")
+	check(t, other.Start())
+	gone := make(chan struct{})
+	go func() { other.Wait(); close(gone) }()
+	defer func() { other.Process.Kill(); <-gone }()
+	pid := strconv.Itoa(other.Process.Pid)
+	for _, tc := range []struct {
+		what string
+		mark string // of the other one, in this session's directory
+		fork bool   // it is a fork's
+		take bool
+	}{
+		{"alone", "", false, true},
+		{"beside the session's own", processStart(other.Process.Pid), false, false},
+		{"beside a dead one's mark", "1", false, true},
+		{"beside a fork", processStart(other.Process.Pid), true, true},
+	} {
+		f := startWith(t, ownID, true, func(s *session) {
+			dir := filepath.Dir(s.file)
+			// Only a session that is certain of its id tells others to let go.
+			env, err := os.ReadFile(s.file)
+			check(t, err)
+			check(t, os.WriteFile(s.file, bytes.Replace(env, []byte(`"bound"`), []byte(`"`+ownID+`"`), 1), 0600))
+			if tc.mark != "" {
+				check(t, os.WriteFile(filepath.Join(dir, "face-"+pid), []byte(tc.mark), 0600))
+			}
+			if tc.fork {
+				base := "fork-" + ownID + ".json"
+				snapshot(t, filepath.Join(dir, base), "#parent", token, false)
+				check(t, os.WriteFile(filepath.Join(dir, "fork-face-"+pid), []byte(tc.mark+"\n"+base+"\n"), 0600))
+			}
+		})
+		if _, a := f.accept(); a.TakeOver != tc.take {
+			t.Errorf("%s: take over %v", tc.what, a.TakeOver)
+		}
+		if !tc.take {
+			select {
+			case <-gone:
+				t.Fatalf("%s: that one was told to let go", tc.what)
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
 }

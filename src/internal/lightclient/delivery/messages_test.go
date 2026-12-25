@@ -35,6 +35,7 @@ type examples struct {
 	Shown   []struct {
 		Messages []json.RawMessage
 		Pushed   []string
+		Handed   []string // as Codex, OpenCode and agy get them
 		Kept     []string
 		Routes   []protocol.Envelope
 	}
@@ -161,7 +162,7 @@ func TestMessagesAreShownAsTodaysFaceShowsThem(t *testing.T) {
 	for _, group := range e.Shown {
 		s, d, f := open(t, e, "http://127.0.0.1:1")
 		for i, envelope := range group.Messages {
-			line, gains := f.Render(envelope)
+			line, gains := f.Render(envelope, false)
 			same(t, "pushed", string(line), group.Pushed[i])
 			if err := s.apply(gains...); err != nil {
 				t.Fatal(err)
@@ -187,6 +188,49 @@ func TestMessagesAreShownAsTodaysFaceShowsThem(t *testing.T) {
 		}
 	}
 	if shown < 75 {
+		t.Errorf("only %d examples", shown)
+	}
+}
+
+// Codex, OpenCode and agy get the text of today's launchers: whom it is from and
+// where an answer belongs come first, so that nobody takes it for the person's.
+func TestALauncherHandsTheTextOfToday(t *testing.T) {
+	e := load(t)
+	shown := 0
+	for _, runtime := range []string{"codex", "opencode", "agy"} {
+		for _, group := range e.Shown {
+			s, d, f := open(t, e, "http://127.0.0.1:1")
+			s.attach.Runtime = runtime
+			for i, envelope := range group.Messages {
+				var m protocol.Envelope
+				if err := json.Unmarshal(envelope, &m); err != nil {
+					t.Fatal(err)
+				}
+				line, gains := f.Render(envelope, false)
+				var got map[string]string
+				if err := json.Unmarshal(line, &got); err != nil || len(got) != 3 || strings.ContainsAny(got["message_id"]+got["from"], "\n\x1b") {
+					t.Errorf("%s, %v", line, err)
+				}
+				same(t, "id", got["message_id"], ascii(m.ID))
+				same(t, "from", got["from"], Label(m.From))
+				same(t, "text", got["text"], group.Handed[i])
+				if !strings.HasPrefix(got["text"], "from "+Label(m.From)) || m.Receipt == "" && !strings.Contains(got["text"], "\nReply to ") {
+					t.Errorf("does not say whom it is from, or where an answer belongs: %q", got["text"])
+				}
+				if err := s.apply(gains...); err != nil {
+					t.Fatal(err)
+				}
+				if r, ok := d.Route(m.ID); !ok || r.From != group.Routes[i].To {
+					t.Errorf("%s is answered to %+v", m.ID, r)
+				}
+				shown++
+			}
+			if more, ok := s.again(d); ok {
+				t.Errorf("kept, though the launcher has said that it arrived: %s", more)
+			}
+		}
+	}
+	if shown < 225 {
 		t.Errorf("only %d examples", shown)
 	}
 }
@@ -327,7 +371,7 @@ func TestALostAnswerIsNotGivenTwice(t *testing.T) {
 // Half a surrogate pair never comes from the bus: Go's decoder replaces it.
 func TestHalfACharacterIsShownAsTheReplacementCharacter(t *testing.T) {
 	_, _, f := open(t, load(t), "http://127.0.0.1:1")
-	line, _ := f.Render([]byte(`{"message_id":"m","from":"a","topic":"\ud800x","body":"b\udfffc","at":"now"}`))
+	line, _ := f.Render([]byte(`{"message_id":"m","from":"a","topic":"\ud800x","body":"b\udfffc","at":"now"}`), false)
 	var n notification
 	if err := json.Unmarshal(line, &n); err != nil {
 		t.Fatal(err)
@@ -363,7 +407,7 @@ func TestNothingOfASenderPassesForOurs(t *testing.T) {
 		if receipt {
 			m.Receipt, m.Re = "ack", value(3)
 		}
-		line, _ := f.Render(encode(m))
+		line, _ := f.Render(encode(m), false)
 		if bytes.ContainsAny(line, "\n\r") {
 			t.Fatalf("more than one line: %q", line)
 		}

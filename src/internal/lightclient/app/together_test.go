@@ -334,3 +334,46 @@ func TestAPlannedStopLosesNothingAndRepeatsNothing(t *testing.T) {
 		t.Errorf("only %d messages came", len(texts))
 	}
 }
+
+// Claude's bus tools die with a message that they have not read yet. The next ones of
+// that session, after /mcp or a reset, get it with a word that it may not be new, and
+// those of another session never do.
+func TestAKilledConnectorsMessageStaysInItsSession(t *testing.T) {
+	const note = "may have been shown already"
+	for _, c := range []struct {
+		what  string
+		id    string
+		other bool
+	}{{"after /mcp", idA, false}, {"after a reset", idB, false}, {"another session", idB, true}} {
+		t.Run(c.what, func(t *testing.T) {
+			w := newWorld(t)
+			old := w.begins("#one@h", func(c *claude) { c.more = map[string]string{"AGENT_BUS_SESSION_ID": idA} })
+			w.send("#one@h", "to begin with")
+			old.sees("to begin with")
+			until(t, "#one@h is read again", func() bool { readers, _ := w.inbox("#one@h"); return readers == 1 })
+			old.killed = true
+			check(t, old.cmd.Process.Signal(syscall.SIGSTOP))
+			w.send("#one@h", "in hand")
+			until(t, "it is taken", func() bool { _, queued := w.inbox("#one@h"); return queued == 0 })
+			time.Sleep(100 * time.Millisecond) // from the bus to the backend; later is no fault
+			check(t, old.cmd.Process.Kill())
+			next := w.begins("#one@h", func(n *claude) {
+				n.more = map[string]string{"AGENT_BUS_SESSION_ID": c.id}
+				if c.other {
+					n.run = "next"
+				} else {
+					n.more["AGENT_BUS_CONTROL_ADDR"] = old.launcher.URL
+				}
+			})
+			w.send("#one@h", "a new one")
+			next.sees("a new one")
+			got := next.pushed("in hand")
+			if c.other && len(got) != 0 || !c.other && (len(got) != 1 || !strings.Contains(got[0].Params.Content, note)) {
+				t.Errorf("the next one was shown it %d times: %v", len(got), got)
+			}
+			if len(next.pushed("to begin with")) != 0 || strings.Contains(next.pushed("a new one")[0].Params.Content, note) {
+				t.Error("a confirmed message comes again, or a new one is said to be old")
+			}
+		})
+	}
+}

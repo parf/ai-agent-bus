@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -24,7 +26,7 @@ import (
 // environment.
 type Config struct {
 	Command  []string
-	Place    link.Place // of the backend; empty: this account's own
+	Place    link.Place // of the backend; empty: the session's own, see place
 	Discover func() (string, error)
 	Searched string
 }
@@ -40,12 +42,9 @@ func Run(config Config) error {
 		fmt.Fprintln(os.Stderr, "agent-bus: no launcher session and no token here; nothing to serve")
 		return nil
 	}
-	place := config.Place
-	if place.Dir == "" {
-		var err error
-		if place, err = link.DefaultPlace(); err != nil {
-			return errors.New("cannot locate the backend directory")
-		}
+	place, command, err := config.place(os.Getenv("AGENT_BUS_LIGHT_RELEASE"))
+	if err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
@@ -61,10 +60,39 @@ func Run(config Config) error {
 	}
 	s := session{
 		file: file, runtimeID: os.Getenv("CLAUDE_CODE_SESSION_ID"),
-		dial: func() (net.Conn, error) { return place.Dial(config.Command...) },
-		out:  out, evict: evict, discover: config.Discover, searched: config.Searched, diagnostics: os.Stderr,
+		await: os.Getenv("AGENT_BUS_WAIT_FOR_SESSION_FILE") == "1",
+		dial:  func() (net.Conn, error) { return place.Dial(command...) },
+		out:   out, evict: evict, discover: config.Discover, searched: config.Searched, diagnostics: os.Stderr,
 	}
 	return s.run(ctx, os.Stdin)
+}
+
+var releaseName = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
+
+// place is where the session's backend is, and the command that starts it there.
+// The session's launcher names a release, its own, once for all that begins in
+// the session: a fork has to meet its parent in one backend, which alone keeps
+// the two from reading one inbox. This program's own release says nothing: it
+// may have been updated since. A launcher that names none is older than that, and
+// its session's other connectors are in DefaultPlace.
+//
+// The backend is told the place: the program that starts then may be newer, and
+// would wait somewhere else.
+func (c Config) place(release string) (place link.Place, command []string, err error) {
+	switch {
+	case c.Place.Dir != "":
+		return c.Place, c.Command, nil
+	case release == "":
+		place, err = link.DefaultPlace()
+	case releaseName.MatchString(release):
+		place, err = link.VersionPlace(release)
+	default:
+		return place, nil, errors.New("AGENT_BUS_LIGHT_RELEASE is not a release; restart this session")
+	}
+	if err != nil {
+		return place, nil, errors.New("cannot locate the backend directory")
+	}
+	return place, append(slices.Clone(c.Command), "--dir="+place.Dir), nil
 }
 
 // Inherited stdio may be blocking. Give Go a pollable descriptor for the
@@ -96,6 +124,9 @@ type session struct {
 	file, runtimeID, attachment string
 	name                        string // the one last presented to a backend
 	forked, notified            bool
+	handed                      bool // the launcher hands messages on
+	await                       bool // the launcher may still have to write file
+	keepOut                     bool // it never takes the name over, whatever file says
 	ignoreTakeover              atomic.Bool
 	downReason                  string
 	dial                        func() (net.Conn, error)
@@ -111,10 +142,17 @@ type session struct {
 }
 
 func (s *session) run(parent context.Context, in io.Reader) error {
+	if s.await { // a server starts its tools before the session has its name
+		awaitFile(parent, s.file, sessionFileWait)
+	}
 	initial, err := readSession(s.file, s.runtimeID)
 	lost := errors.Is(err, errLost)
 	if err != nil && !lost {
 		return err
+	}
+	// Another runtime under a Claude session inherits its variable.
+	if s.handed = link.Handed(initial.Runtime); s.handed {
+		s.runtimeID = ""
 	}
 	markPath, err := mark(s.file)
 	if err != nil {
@@ -123,6 +161,11 @@ func (s *session) run(parent context.Context, in io.Reader) error {
 	defer os.Remove(forkMark(s.file))
 	defer os.Remove(markPath)
 	s.forked = forkFile(filepath.Base(s.file))
+	// The file goes on saying take-over for as long as the session lives, and a second
+	// runtime in its shell reads it too: that one takes nothing from the session itself.
+	if initial.TakeOver && !s.forked && s.second(initial.Name) {
+		s.keepOut, initial.TakeOver = true, false
+	}
 	if initial.TakeOver && !s.forked && !lost { // one that lost the name asks nobody for it
 		evictHolders(s.file, initial, syscall.Kill)
 	}

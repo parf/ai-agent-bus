@@ -11,8 +11,8 @@ import (
 	clientlink "github.com/parf/ai-agent-bus/internal/lightclient/link"
 )
 
-// Both ends select the same private directory. Only an omitted option
-// selects the default. Place checks ownership and permissions on use.
+// clientPlace is the directory that --dir names, or none. Place checks
+// ownership and permissions on use.
 func clientPlace(args []string) (clientlink.Place, error) {
 	if len(args) == 0 {
 		return clientlink.Place{}, nil
@@ -48,6 +48,10 @@ func connectorConfig(args []string) (connector.Config, error) {
 }
 
 func runConnector(args []string) error {
+	if len(args) == 1 && args[0] == "--hands-over" { // a launcher asks whether this one hands messages to it
+		_, err := os.Stdout.WriteString("yes\n")
+		return err
+	}
 	config, err := connectorConfig(args)
 	if err != nil {
 		return err

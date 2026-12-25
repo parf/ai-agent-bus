@@ -159,12 +159,27 @@ func content(e protocol.Envelope) string {
 // pushed is a message as the session is given it without asking: with the whole
 // route of its answer spelled out, since the session has only this text.
 func pushed(e protocol.Envelope) string {
+	return "Message from agent-bus peer " + Label(e.From) + ":\n\n" + routed(e)
+}
+
+func routed(e protocol.Envelope) string {
 	route := ""
 	if e.Receipt == "" {
 		to := busclient.RouteOf(e)
 		route = joined(field, "Reply to "+Label(to.From), labelled("topic", to.Topic), labelled("tag", to.Tag))
 	}
-	return "Message from agent-bus peer " + Label(e.From) + ":\n\n" + describe(e, route)
+	return describe(e, route)
+}
+
+// handed is a message for a launcher that hands it to the conversation itself, as
+// for Codex and OpenCode: launcher.Message. Its text is today's launchers'
+// (sidecarMessage in src/mcp/messages.ts), and each field is one line.
+func (m message) handed() []byte {
+	return encode(struct {
+		ID   string `json:"message_id"`
+		From string `json:"from"`
+		Text string `json:"text"`
+	}{ascii(m.ID), Label(m.From), routed(m.Envelope)})
 }
 
 // notification is what Claude Code takes from a channel. It shows the fields of
@@ -188,9 +203,16 @@ type notification struct {
 	Version string `json:"jsonrpc"`
 }
 
-func (m message) notification() []byte {
+// maybeShown is the first line of a message that an earlier connector of the session
+// had in hand when it ended.
+const maybeShown = "This message may have been shown already; ignore it if you've seen it.\n\n"
+
+func (m message) notification(again bool) []byte {
 	n := notification{Method: "notifications/claude/channel", Version: "2.0"}
 	n.Params.Content = pushed(m.Envelope)
+	if again {
+		n.Params.Content = maybeShown + n.Params.Content
+	}
 	meta := &n.Params.Meta
 	meta.ID, meta.From, meta.Topic, meta.Tag, meta.Re = m.ID, ascii(m.From), ascii(m.Topic), ascii(m.Tag), ascii(m.Re)
 	meta.Roles, meta.Receipt, meta.Ask, meta.At = strings.Join(m.Roles, ","), m.Receipt, m.Ask, m.At

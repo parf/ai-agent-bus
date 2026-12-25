@@ -45,6 +45,11 @@ const (
 	MaxMessage = 16 << 20
 )
 
+// Handed says whether a runtime's launcher hands it its messages: all but Claude,
+// which reads them from its channel. Then a delivery's message is the body of the
+// launcher's /deliver and not JSON-RPC.
+func Handed(runtime string) bool { return runtime != "" && runtime != "claude" }
+
 // Type is what a frame is.
 type Type uint8
 

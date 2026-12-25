@@ -46,6 +46,7 @@ type Resources interface {
 type Options struct {
 	Name      string // the session's own bus name
 	TabLabel  string // the recommended one, or empty
+	Handed    bool   // the launcher hands messages on: no channel, and none is announced
 	Tools     []Tool
 	Resources Resources // nil: the session is offered none
 	// Refuse says why no tool may be used now, or nothing. It may be nil.
@@ -87,13 +88,15 @@ func New(o Options) (*Server, error) {
 		}
 	}
 	s.listing = encode(map[string]any{"tools": offered})
-	capabilities := map[string]any{"tools": struct{}{},
+	capabilities := map[string]any{"tools": struct{}{}}
+	if !o.Handed {
 		// Without this Claude refuses the connection of a channel, not only its messages.
-		"experimental": map[string]any{"claude/channel": struct{}{}}}
+		capabilities["experimental"] = map[string]any{"claude/channel": struct{}{}}
+	}
 	if o.Resources != nil {
 		capabilities["resources"] = struct{}{}
 	}
-	s.hello = map[string]any{"capabilities": capabilities, "instructions": instructions(o.Name, o.TabLabel),
+	s.hello = map[string]any{"capabilities": capabilities, "instructions": instructions(o.Name, o.TabLabel, !o.Handed),
 		"serverInfo": map[string]string{"name": "agent-bus", "version": version.String}}
 	return s, nil
 }
@@ -151,8 +154,11 @@ func (s *Server) Respond(ctx context.Context, line []byte) []byte {
 	return encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
 
-// Notice makes a text into a notification the session sees.
+// Notice makes a text into a notification the session sees, or nil when it sees none.
 func (s *Server) Notice(text string) []byte {
+	if s.o.Handed {
+		return nil
+	}
 	return encode(map[string]any{"jsonrpc": "2.0", "method": "notifications/claude/channel",
 		"params": map[string]any{"content": "agent-bus: " + text, "meta": map[string]string{"from": "agent-bus"}}})
 }

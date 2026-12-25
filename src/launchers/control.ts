@@ -89,7 +89,7 @@ export function serveControl(rename: (title?: string) => Promise<string>, fork?:
             await reset.commit(input.commit);
             return new Response(null, { status: 204 });
           }
-          if (typeof input.name !== "string" || typeof input.proof !== "string") return new Response("reset needs the session's name and reset proof, which a bus client of this release sends; end the session and start it again. A light session (AGENT_BUS_LIGHT=1) needs all light sessions of this user ended first, and then a minute's wait. Nothing was reset", { status: 400 });
+          if (typeof input.name !== "string" || typeof input.proof !== "string") return new Response("reset needs the session's name and reset proof, which a bus client of this release sends; end the session and start it again. Nothing was reset", { status: 400 });
           // Only known fields: a face that asks for something this launcher does not do is refused, never half-served.
           const unknown = Object.keys(input).find(k => !["name", "proof", "reason", "account"].includes(k));
           if (unknown) return new Response(`this launcher does not take ${unknown} in a reset; nothing was reset`, { status: 400 });

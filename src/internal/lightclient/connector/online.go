@@ -115,6 +115,7 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 		}
 	}()
 	frames := make(chan link.Piece)
+	handed := make(chan delivery, 1)
 	resume := make(chan struct{})
 	go p.read(ctx, frames, resume)
 	c := p.wire
@@ -198,6 +199,8 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 				s.track(q)
 				err = message(q.line)
 			}
+		case d := <-handed:
+			err = s.delivered(d, confirm)
 		case frame, ok := <-frames:
 			if !ok {
 				return link.CodeFault, nil
@@ -210,7 +213,7 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 					err = s.block.Apply(change)
 				}
 			case link.TypeDeliver:
-				err = s.deliver(c, frame, confirm)
+				err = s.deliver(ctx, c, frame, handed, confirm)
 			case link.TypeMessage:
 				err = s.write(append(frame.Data, '\n'))
 			case link.TypeAnswer:

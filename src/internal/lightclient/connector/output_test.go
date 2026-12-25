@@ -119,7 +119,7 @@ func TestDeliveryIsKeptAndConfirmedOnlyAfterTheWholeWrite(t *testing.T) {
 				}
 				return len(b), nil
 			})
-			err = s.deliver(c, p, c.Confirm)
+			err = s.deliver(t.Context(), c, p, nil, c.Confirm)
 			value, ok := s.block.Get(change.Key)
 			switch mode {
 			case "complete":

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/lightclient/link"
+	"github.com/parf/ai-agent-bus/internal/loopback"
 )
 
 // launcher is the control endpoint of the launcher that started this session,
@@ -57,9 +58,7 @@ func (l launcher) post(ctx context.Context, wait time.Duration, what string, bod
 	}
 	r.Header.Set("Authorization", "Bearer "+l.token.Reveal())
 	r.Header.Set("Content-Type", "application/json")
-	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(r)
+	resp, err := loopback.Client().Do(r)
 	if err != nil {
 		return "", 0, err
 	}

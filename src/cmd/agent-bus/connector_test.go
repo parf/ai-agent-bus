@@ -28,6 +28,7 @@ func TestConnectorStartsItsOwnExecutableInTheSelectedPlace(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_RUNTIME_DIR", "/a value of the environment")
+	// Without a place the connector chooses the session's.
 	for _, dir := range []string{"", filepath.Join(t.TempDir(), "private place")} {
 		want := []string{exe, "client-backend"}
 		if dir != "" {
@@ -89,6 +90,39 @@ func TestConnectorIsQuietOnlyWhereNothingNamesASession(t *testing.T) {
 		if _, err := os.Stat(dir); !os.IsNotExist(err) {
 			t.Errorf("%s: it made a place for a backend: %v", tc.names, err)
 		}
+	}
+}
+
+// Without --dir the launcher's variable says which backend. The session's file is
+// broken, so that no start comes as far as this account's own backend.
+func TestConnectorAsksTheLaunchersVariableForItsBackend(t *testing.T) {
+	broken := filepath.Join(t.TempDir(), "bus-env.json")
+	if err := os.WriteFile(broken, []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for release, says := range map[string]string{
+		"/x":    "connector: AGENT_BUS_LIGHT_RELEASE is not a release; restart this session\n",
+		"0.0.1": "connector: cannot read the private launcher session file; restart this session\n",
+	} {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSessionFileMainFixture$")
+		cmd.Env = []string{"AGENT_BUS_SESSION_FILE=" + broken, "AGENT_BUS_LIGHT_RELEASE=" + release, "AB_SESSION_FILE_FIXTURE=1", "AB_SESSION_FILE_ARGS=connector",
+			"AB_GO_TEST_HOST_XDG_RUNTIME_DIR=" + os.Getenv("AB_GO_TEST_HOST_XDG_RUNTIME_DIR")}
+		var got bytes.Buffer
+		cmd.Stderr = &got
+		_ = cmd.Run()
+		if cmd.ProcessState.ExitCode() != 1 || got.String() != says {
+			t.Errorf("%q: exit %d, says %q", release, cmd.ProcessState.ExitCode(), got.String())
+		}
+	}
+}
+
+// A launcher asks before it starts a session, whatever the environment says.
+func TestConnectorSaysThatItHandsMessagesOver(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestSessionFileMainFixture$")
+	cmd.Env = []string{"AGENT_BUS_SESSION_FILE=/nowhere", "AB_SESSION_FILE_FIXTURE=1", "AB_SESSION_FILE_ARGS=connector\x1f--hands-over",
+		"AB_GO_TEST_HOST_XDG_RUNTIME_DIR=" + os.Getenv("AB_GO_TEST_HOST_XDG_RUNTIME_DIR")}
+	if out, err := cmd.Output(); err != nil || !strings.HasPrefix(string(out), "yes\n") {
+		t.Errorf("%q, %v", out, err)
 	}
 }
 

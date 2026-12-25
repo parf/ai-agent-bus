@@ -63,6 +63,25 @@ func TestTheHandshakeAgreesToNothingLaterThan20251125(t *testing.T) {
 	}
 }
 
+// Without a channel none is announced, spoken of or written to.
+func TestASessionWhoseLauncherHandsMessagesOn(t *testing.T) {
+	const hello = `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25"}}`
+	text := func(handed bool) string {
+		return ask(t, server(t, Options{Name: "#a@h", TabLabel: "ab/x", Handed: handed}), hello)["result"].(map[string]any)["instructions"].(string)
+	}
+	if catalogue.Texts.Channel == "" || strings.Replace(text(false), " "+catalogue.Texts.Channel, "", 1) != text(true) || text(true) == text(false) {
+		t.Errorf("it is told %q", text(true))
+	}
+	s := server(t, Options{Name: "#a@h", Handed: true})
+	caps, _ := json.Marshal(ask(t, s, hello)["result"].(map[string]any)["capabilities"])
+	if string(caps) != `{"tools":{}}` {
+		t.Errorf("capabilities %s", caps)
+	}
+	if n := s.Notice("x"); n != nil {
+		t.Errorf("a notice: %s", n)
+	}
+}
+
 func TestOnlyToolsGivenAreListedAsTheCatalogueSaysThem(t *testing.T) {
 	none := func(context.Context, Args) (Result, error) { return Say(""), nil }
 	s := server(t, Options{Tools: []Tool{{"ab_kv_get", none}, {"ab_lock", none}}})

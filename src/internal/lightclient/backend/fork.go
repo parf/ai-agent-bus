@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/lightclient/link"
+	"github.com/parf/ai-agent-bus/internal/loopback"
 )
 
 const forkWait = 10 * time.Second
@@ -91,8 +92,7 @@ func askLauncher(ctx context.Context, a link.Attach) error {
 		return err
 	}
 	r.Header.Set("Authorization", "Bearer "+a.Control.Reveal())
-	t := &http.Transport{Proxy: nil, DisableKeepAlives: true}
-	resp, err := (&http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(r)
+	resp, err := loopback.Client().Do(r)
 	if err != nil {
 		return err
 	}

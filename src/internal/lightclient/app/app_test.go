@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"runtime/debug"
@@ -370,6 +371,12 @@ func (w *world) session(name string, how ...func(*claude)) *claude {
 		case "/fork":
 			c.writes("fork-"+c.runtimeID+".json", "#new@h")
 			io.WriteString(rw, "#new@h")
+		case "/deliver": // the first time it is not now
+			if n := len(slices.DeleteFunc(c.launcherWas(), func(l string) bool { return !strings.HasPrefix(l, "/deliver ") })); n == 1 {
+				rw.WriteHeader(http.StatusServiceUnavailable)
+			} else {
+				rw.WriteHeader(http.StatusNoContent)
+			}
 		case "/label":
 			io.WriteString(rw, `{"current":"`+control+`","recommended":"r"}`)
 		default:
@@ -519,6 +526,45 @@ func (c *claude) launcherWas() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.asked)
+}
+
+// Another runtime's messages go to its launcher, one after the other and with the
+// text of today, while Claude's beside it go to its channel. An answer finds its way.
+func TestALauncherIsHandedTheMessages(t *testing.T) {
+	w := newWorld(t)
+	codex := w.session("#one@h", func(c *claude) { c.more = map[string]string{"AGENT_BUS_RUNTIME": "codex"} })
+	beside := w.session("#two@h")
+	for _, c := range []*claude{codex, beside} {
+		c.hello()
+		c.answer(1)
+		fmt.Fprintln(c.in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	}
+	id := w.send("#one@h", "first\nline two")
+	second := w.send("#one@h", "second")
+	w.send("#two@h", "for claude")
+	beside.sees("for claude")
+	message := func(id, text string) string {
+		body, _ := json.Marshal(map[string]string{"message_id": id, "from": "#peer@h", "text": "from #peer@h · id " + id + " · topic \"about #one@h\"\nReply to #peer@h · topic \"about #one@h\"\n\n" + text})
+		return string(body)
+	}
+	until(t, "the launcher has both", func() bool { return len(codex.launcherWas()) >= 3 })
+	for i, want := range []string{message(id, "> first\n> line two"), message(id, "> first\n> line two"), message(second, "> second")} {
+		var got, wanted any
+		path, body, _ := strings.Cut(codex.launcherWas()[i], " ")
+		if json.Unmarshal([]byte(body), &got) != nil || json.Unmarshal([]byte(want), &wanted) != nil || path != "/deliver" || !reflect.DeepEqual(got, wanted) {
+			t.Errorf("the launcher got %s %s\nand not %s", path, body, want)
+		}
+	}
+	codex.tool("", "ab_reply", map[string]any{"message_id": id, "text": "an answer"})
+	if got := w.answer(5 * time.Second); got != "#one@h, about #one@h: an answer" {
+		t.Errorf("the peer got %q", got)
+	}
+	if said := codex.all(); strings.Contains(said, "claude/channel") || strings.Contains(said, "line two") {
+		t.Errorf("the runtime was written %s", said)
+	}
+	if n := len(beside.launcherWas()); n != 0 {
+		t.Errorf("Claude's launcher was asked %d times", n)
+	}
 }
 
 func TestTwoSessionsShareOneBackendAndNothingElse(t *testing.T) {
@@ -717,4 +763,61 @@ func TestANameThatIsReadElsewhereStopsTheToolsOfThatSessionAlone(t *testing.T) {
 		t.Errorf("the first reader lost the name: %v", err)
 	default:
 	}
+}
+
+func TestAConnectorThatNamesNoPlaceWaitsInTheOldOne(t *testing.T) {
+	old, err := link.DefaultPlace()
+	check(t, err)
+	for given, want := range map[link.Place]link.Place{{}: old, {Dir: "/a place"}: {Dir: "/a place"}} {
+		if got, err := chosen(given); err != nil || got != want {
+			t.Errorf("%v: %v, %v", given, got, err)
+		}
+	}
+}
+
+// beside is the same daemon and its names, for sessions that share a backend in
+// another place, as those of another release do. When the test program is killed
+// that backend leaves by itself, later than the first.
+func (w *world) beside() *world {
+	other := *w
+	other.place, other.ended = link.Place{Dir: filepath.Join(w.root, "other")}, nil
+	w.t.Cleanup(other.end)
+	return &other
+}
+
+func (c *claude) starts() {
+	c.w.t.Helper()
+	c.answer(c.hello())
+	fmt.Fprintln(c.in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+}
+
+const (
+	parentID = "11111111-2222-3333-4444-555555555555"
+	otherID  = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+)
+
+func TestATakeOverReachesASessionOnAnotherReleasesBackend(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("without /proc a connector cannot be told from another process, and is not signalled")
+	}
+	w := newWorld(t)
+	old := w.session("#one@h", func(c *claude) { c.more, c.runtimeID = map[string]string{"AGENT_BUS_SESSION_ID": parentID}, parentID })
+	old.starts()
+	w.send("#one@h", "before")
+	old.sees("before")
+	taker := w.beside().session("#one@h", func(c *claude) {
+		c.run, c.runtimeID = "run-2", otherID
+		c.more = map[string]string{"AGENT_BUS_SESSION_ID": otherID, "AGENT_BUS_TAKEOVER": "1"}
+	})
+	taker.starts()
+	until(t, "the old session's tools say that the name is gone", func() bool {
+		l := old.answer(old.calls("ab_ls", nil))
+		return l.Result.IsError && strings.Contains(l.text(), "taken over by another session")
+	})
+	w.send("#one@h", "after")
+	taker.sees("after")
+	if len(old.pushed("after")) > 0 {
+		t.Error("the old session was shown it as well")
+	}
+	taker.tool("#one@h", "ab_ls", nil)
 }

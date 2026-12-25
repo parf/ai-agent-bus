@@ -100,7 +100,7 @@ func open(t *testing.T, name, addr string, change func(*link.Attach)) *fake {
 // push is a message that Claude has been written.
 func (s *fake) push(t *testing.T, envelope []byte) {
 	t.Helper()
-	_, gains := s.d.Face(s.server).Render(envelope)
+	_, gains := s.d.Face(s.server).Render(envelope, false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	check(t, s.block.Apply(gains...))

@@ -129,6 +129,30 @@ func TestForkUsesItsOwnCredentialAndStartsEmpty(t *testing.T) {
 	again.restore()
 }
 
+// A server starts its tools before the launcher has the session's name, and one
+// started inside a Claude session has that one's id in its environment.
+func TestASessionWithAServersTools(t *testing.T) {
+	var file string
+	f := startWith(t, ownID, false, func(s *session) {
+		file, s.await = s.file, true
+		check(t, os.Remove(file))
+	})
+	select {
+	case <-f.backend:
+		t.Fatal("attached without a session")
+	case err := <-f.done:
+		t.Fatal("did not wait:", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	env, err := json.Marshal(map[string]string{"AGENT_BUS_NAME": "#parent", "AGENT_BUS_TOKEN": token, "AGENT_BUS_RUNTIME": "opencode", "AGENT_BUS_ADDR": "/fixture/bus", "AGENT_BUS_SESSION_ID": "bound"})
+	check(t, err)
+	check(t, os.WriteFile(file+".new", env, 0600))
+	check(t, os.Rename(file+".new", file))
+	if _, a := f.accept(); a.Name != "#parent" || a.SessionID != "bound" || a.RuntimeID != "" {
+		t.Errorf("attached as %q, conversation %q, runtime's own %q", a.Name, a.SessionID, a.RuntimeID)
+	}
+}
+
 func TestForkFailureDoesNotRetryTheParent(t *testing.T) {
 	for _, reason := range []string{"invalid id", "missing file", "forked twice"} {
 		t.Run(reason, func(t *testing.T) {

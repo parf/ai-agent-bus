@@ -258,6 +258,9 @@ func (f *fakeFace) Respond(ctx context.Context, m []byte) []byte {
 	if c.ID == nil {
 		if c.Method == "block" {
 			<-ctx.Done()
+			if c.Text == "a moment more" {
+				time.Sleep(goneWait / 2)
+			}
 		}
 		return nil
 	}
@@ -335,7 +338,7 @@ func (f *fakeFace) Notice(text string) []byte {
 	return b
 }
 
-func (f *fakeFace) Render(envelope []byte) ([]byte, []link.Change) {
+func (f *fakeFace) Render(envelope []byte, again bool) ([]byte, []link.Change) {
 	var e struct{ ID string }
 	_ = json.Unmarshal(envelope, &e)
 	if e.ID == "poison" {

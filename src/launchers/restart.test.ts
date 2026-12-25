@@ -177,7 +177,7 @@ test("the control endpoint arms and commits a reset only with its control token 
   // A face from before the reset proof is told what to do, and its body arms nothing.
   for (const body of [{ name: me.name }, { name: me.name, token: "a-credential" }, { name: me.name, proof: 1 }]) {
    const old = await post(body), said = await old.text();
-   expect([old.status, said.includes("end the session and start it again. A light session (AGENT_BUS_LIGHT=1) needs all light sessions of this user ended first, and then a minute's wait"), said.includes("a-credential")]).toEqual([400, true, false]);
+   expect([old.status, said.includes("end the session and start it again."), said.includes("a-credential")]).toEqual([400, true, false]);
   }
   expect((await post({ ...me, token: "a-credential" })).status).toBe(400);
   expect((await post({ commit: "not-an-id" })).status).toBe(400);

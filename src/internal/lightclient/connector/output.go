@@ -1,8 +1,10 @@
 package connector
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"runtime/debug"
 	"strconv"
 
@@ -64,6 +66,12 @@ func (s *session) notice(message string) error {
 		return nil
 	}
 	s.notified = true
+	if s.handed { // its runtime shows no notification
+		if s.diagnostics != nil {
+			fmt.Fprintln(s.diagnostics, "agent-bus: "+message)
+		}
+		return nil
+	}
 	text, _ := json.Marshal("agent-bus: " + message)
 	return s.write([]byte(`{"jsonrpc":"2.0","method":"notifications/claude/channel","params":{"content":` + string(text) + `,"meta":{"from":"agent-bus"}}}` + "\n"))
 }
@@ -87,52 +95,79 @@ func whole(c *link.Conn, p link.Piece, size int) ([]byte, error) {
 	return line, nil
 }
 
-func (s *session) writeDelivery(c *link.Conn, p link.Piece, size int) error {
-	line, err := whole(c, p, size)
-	if err != nil {
-		return err
-	}
-	return s.write(line)
+// delivery is one message with the state it changes once it is done.
+type delivery struct {
+	seq     uint64
+	changes []link.Change
+	line    []byte
 }
 
-func (s *session) deliver(c *link.Conn, open link.Piece, confirm func(uint64) error) error {
+func (s *session) readDelivery(c *link.Conn, open link.Piece) (delivery, error) {
 	d, err := link.Decode[link.Deliver](open)
 	if err != nil {
-		return err
+		return delivery{}, err
 	}
-	var changes []link.Change
-	total := 0
+	got, total := delivery{seq: d.Seq}, 0
 	for {
 		p, err := c.Next()
 		if err != nil {
-			return err
+			return delivery{}, err
 		}
 		if p.Type == link.TypeMessage {
-			err := s.writeDelivery(c, p, d.Size)
-			// The runtime may go idle here. Give a large channel buffer back
-			// without waiting for another call to trigger collection.
-			if d.Size > wholeLimit {
-				debug.FreeOSMemory()
-			}
-			if err != nil {
-				return err
-			}
-			break
+			got.line, err = whole(c, p, d.Size)
+			return got, err
 		}
 		change, err := c.Change(p)
 		if err != nil {
-			return err
+			return delivery{}, err
 		}
 		total += len(change.Key) + len(change.Value)
 		if total > link.MaxMessage {
-			return link.ErrTooLarge
+			return delivery{}, link.ErrTooLarge
 		}
-		changes = append(changes, change)
+		got.changes = append(got.changes, change)
 	}
-	if err := s.block.Apply(changes...); err != nil {
+}
+
+// deliver writes a message to the runtime. With a launcher that hands it on, that
+// happens beside the event loop, which gets d on handed when it is done: the
+// conversation may take the message only after an answer that this loop has to write.
+func (s *session) deliver(ctx context.Context, c *link.Conn, open link.Piece, handed chan<- delivery, confirm func(uint64) error) error {
+	d, err := s.readDelivery(c, open)
+	if err != nil {
 		return err
 	}
-	return confirm(d.Seq)
+	if s.handed {
+		go func() {
+			if s.hand(ctx, d.line[:len(d.line)-1]) { // without the end of a line
+				d.free()
+				handed <- d // has room: the backend sends no other one before
+			}
+		}()
+		return nil
+	}
+	if err := s.write(d.line); err != nil {
+		return err
+	}
+	d.free()
+	return s.delivered(d, confirm)
+}
+
+// free gives a large message back. The runtime may go idle here, and nothing else
+// would trigger a collection.
+func (d *delivery) free() {
+	large := len(d.line) > wholeLimit
+	d.line = nil
+	if large {
+		debug.FreeOSMemory()
+	}
+}
+
+func (s *session) delivered(d delivery, confirm func(uint64) error) error {
+	if err := s.block.Apply(d.changes...); err != nil {
+		return err
+	}
+	return confirm(d.seq)
 }
 
 func (s *session) cancelled(id string) bool {

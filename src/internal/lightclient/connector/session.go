@@ -2,21 +2,44 @@
 package connector
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/lightclient/link"
 )
 
 var errSession = errors.New("cannot read the private launcher session file; restart this session")
+
+// sessionFileWait is as long as today's bus tools wait (src/mcp/server.ts).
+const sessionFileWait = 8 * time.Second
+
+// awaitFile returns once file is there, or when nothing is to be hoped for any
+// more: reading it then says so.
+func awaitFile(ctx context.Context, file string, most time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, most)
+	defer cancel()
+	for {
+		if _, err := os.Lstat(file); !errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		select {
+		case <-time.After(25 * time.Millisecond):
+		case <-ctx.Done():
+			return
+		}
+	}
+}
 
 // Reopen the launcher's atomic snapshot on every attach, including after a
 // rename. Neither the ambient bus identity nor a previous token is a fallback.
@@ -197,6 +220,20 @@ func holderIdentity(dir, suffix, name string) string {
 		return ""
 	}
 	return start + "\n" + file
+}
+
+// second says whether another connector of this very session is running, a fork's
+// aside.
+func (s *session) second(name string) bool {
+	dir := filepath.Dir(s.file)
+	marks, _ := os.ReadDir(dir)
+	for _, m := range marks {
+		pid, ok := strings.CutPrefix(m.Name(), "face-")
+		if ok && pid != strconv.Itoa(os.Getpid()) && strings.HasSuffix(holderIdentity(dir, pid, name), "\n"+filepath.Base(s.file)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Recheck both marks and the selected name immediately before signalling.

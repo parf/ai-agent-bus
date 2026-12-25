@@ -51,9 +51,12 @@ func Names() []string {
 	return names
 }
 
-func instructions(name, label string) string {
+func instructions(name, label string, channel bool) string {
 	t := catalogue.Texts
-	text := strings.ReplaceAll(t.Instructions, "{{name}}", name) + " " + t.Channel
+	text := strings.ReplaceAll(t.Instructions, "{{name}}", name)
+	if channel {
+		text += " " + t.Channel
+	}
 	if label != "" {
 		text += " " + strings.ReplaceAll(t.Tab, "{{label}}", label)
 	}

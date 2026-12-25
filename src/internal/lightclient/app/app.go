@@ -1,6 +1,7 @@
 // Package app is the light client's backend put together: the one process that
-// serves every Claude session of an account. It only joins the parts, and each
-// part of a session gets that same session's bus client, name and directory.
+// serves every Claude session of an account and a release. It only joins the
+// parts, and each part of a session gets that same session's bus client, name
+// and directory.
 package app
 
 import (
@@ -15,18 +16,25 @@ import (
 	"github.com/parf/ai-agent-bus/internal/lightclient/tools/stores"
 )
 
-// Run is the backend process of this account, started by a connector in place,
-// or in the account's own place when that is empty. It returns once no session
-// has been there for a while, or after a planned stop. What it logs goes to
-// stderr, which its connector made a private file.
+// Run is the backend process of this account, started by a connector in place.
+// It returns once no session has been there for a while, or after a planned
+// stop. What it logs goes to stderr, which its connector made a private file.
 func Run(place link.Place) error {
-	if place.Dir == "" {
-		var err error
-		if place, err = link.DefaultPlace(); err != nil {
-			return err
-		}
+	place, err := chosen(place)
+	if err != nil {
+		return err
 	}
 	return backend.New(backend.Options{Place: place, Open: delivery.Open, Face: face, Log: os.Stderr}).Run(context.Background())
+}
+
+// chosen is DefaultPlace when no place is given: a connector of a release up to
+// 1.1.31 waits there, says nothing of it, and may start this newer program after
+// an update.
+func chosen(place link.Place) (link.Place, error) {
+	if place.Dir == "" {
+		return link.DefaultPlace()
+	}
+	return place, nil
 }
 
 // face joins the parts of one session. Nothing in it is shared with another
@@ -34,7 +42,7 @@ func Run(place link.Place) error {
 func face(s *backend.Session) backend.Face {
 	a, d := s.Attach(), delivery.New(s)
 	server, err := mcp.New(mcp.Options{
-		Name: d.Name(), TabLabel: a.TabLabel,
+		Name: d.Name(), TabLabel: a.TabLabel, Handed: link.Handed(a.Runtime),
 		Tools:     append(session.Tools(s, d), stores.Tools(d.Bus(), a.BigfileDir)...),
 		Resources: stores.NewResources(d.Bus()),
 		Refuse:    d.Refusal, Log: s.Logf,

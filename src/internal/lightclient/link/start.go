@@ -17,8 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Place is the private directory of one account's backend: its socket, its
-// lock and its log.
+// Place is the private directory of one backend: its socket, its lock and its
+// log.
 type Place struct{ Dir string }
 
 // ListenerFD is where a started backend finds its listening socket.
@@ -30,8 +30,20 @@ const (
 	socketMax = 103 // macOS's bound on a socket path; Linux allows a little more
 )
 
-// DefaultPlace depends on the account alone, never on the environment: two
-// sessions with different environments still share one backend.
+// VersionPlace is where the sessions that began with one release share a backend.
+// After an update they go on with it, and new sessions get one that knows all
+// that their launcher asks for: an older one would drop it unsaid.
+func VersionPlace(release string) (Place, error) {
+	p, err := DefaultPlace()
+	if err == nil {
+		p.Dir += "-" + release
+	}
+	return p, err
+}
+
+// DefaultPlace is the one place of releases up to 1.1.31. It depends on the
+// account alone, never on the environment: two sessions with different
+// environments still share one backend.
 func DefaultPlace() (Place, error) {
 	uid := os.Geteuid()
 	if runtime.GOOS == "linux" {

@@ -140,7 +140,7 @@ func (s *session) attach(ctx context.Context, state []link.Change) (r result) {
 		}
 	}
 	a.Attachment = s.attachment
-	if s.forked {
+	if s.forked || s.keepOut {
 		a.TakeOver = false
 	}
 	c := link.New(conn, link.Connector)

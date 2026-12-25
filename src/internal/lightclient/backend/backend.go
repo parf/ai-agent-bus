@@ -1,11 +1,12 @@
-// Package backend is the one process per account behind every session's
-// connector. It has no authority of its own: each session is proved by its own
+// Package backend is the one process per account and release behind every
+// session's connector. It has no authority of its own: each session is proved by its own
 // bus and served with its own token.
 package backend
 
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,7 +48,8 @@ type Face interface {
 	Respond(ctx context.Context, message []byte) []byte
 	// Render makes an inbox message into what the runtime is sent, with the
 	// state that must survive this backend once it is delivered.
-	Render(envelope []byte) (message []byte, changes []link.Change)
+	// again says that the runtime may have been shown it already.
+	Render(envelope []byte, again bool) (message []byte, changes []link.Change)
 	// Notice makes a text for the session into a notification to its runtime.
 	Notice(text string) []byte
 }
@@ -60,8 +62,9 @@ type Options struct {
 	Face func(*Session) Face
 	// Idle is how long the backend stays without a session.
 	Idle time.Duration
-	// HoldFor is how long a message that was taken but not confirmed keeps a
-	// backend without sessions alive: no inbox takes it back.
+	// HoldFor is how long a message that was taken but not confirmed waits for a
+	// connector once its last one has ended, and keeps the backend alive: no inbox
+	// takes it back.
 	HoldFor time.Duration
 	// StopWait is how long a planned stop waits for an attached session. The
 	// whole stop takes half as long again at the most.
@@ -84,8 +87,9 @@ type identity struct{ bus, name string }
 
 // holder is whom a message in hand belongs to: one connector, by the id it made
 // for itself, under the name its bus confirms at each attach. The token proves
-// the name and may change meanwhile. Nobody else gets the message, not under
-// the same name either: whether the first was shown it is unknown.
+// the name and may change meanwhile. Only a later connector of the same session
+// gets the message too (passOn), and nobody else under the same name: whether the
+// first was shown it is unknown.
 type holder struct {
 	identity
 	attachment string
@@ -94,9 +98,11 @@ type holder struct {
 // held is a message taken from an inbox whose delivery nobody has confirmed.
 type held struct {
 	envelope []byte
-	mark     string // what a delivered copy leaves in the session's state
-	since    time.Time
-	cut      time.Time // when the last session it was for ended
+	by       link.Attach // the connector that it was last taken or kept for
+	sent     bool        // to that connector, as far as this backend knows
+	again    bool        // to an earlier one, so it may have been shown
+	mark     string      // what a delivered copy leaves in the session's state
+	cut      time.Time   // when the last session it was for ended
 }
 
 type Backend struct {
@@ -286,7 +292,7 @@ func (b *Backend) busy() bool {
 // caller holds b.mu.
 func (b *Backend) expire() {
 	for to, h := range b.held {
-		if !b.attached(to) && time.Since(h.since) >= b.opts.HoldFor {
+		if !b.attached(to) && time.Since(h.cut) >= b.opts.HoldFor {
 			b.lose(to)
 		}
 	}
@@ -298,9 +304,15 @@ func (b *Backend) attached(to holder) bool {
 	return s != nil && s.holder() == to
 }
 
+// lose says which one it is, and nothing of what it says. The caller holds b.mu.
 func (b *Backend) lose(to holder) {
+	var e struct {
+		ID   string `json:"message_id"`
+		From string `json:"from"`
+	}
+	_ = json.Unmarshal(b.held[to].envelope, &e)
 	delete(b.held, to)
-	b.logf("a message for %s was taken and never confirmed; it is lost", to.name)
+	b.logf("a message for %s was taken and never confirmed; it is lost: %.100q from %.200q", to.name, e.ID, e.From)
 }
 
 // wait returns when the backend is idle, or true once a planned stop was asked

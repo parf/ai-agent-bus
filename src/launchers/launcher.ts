@@ -29,7 +29,7 @@ import { pushBinders, quitInOrder, unsentNotices } from "./push-binding.ts";
 import type { Held } from "../mcp/push.ts";
 import { absence, faceEvent, faceMarks, type Absence } from "../mcp/face-mark.ts";
 import { loopbackDirect } from "../agents/shared/loopback.ts";
-import { lightClient, missingFace } from "./light.ts";
+import { LIGHT_ENV, lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, resumeByID, claudeTitle, sameBase, type Session } from "./sessions.ts";
 import { localAddress, runtimeBinary } from "./local.ts";
@@ -812,7 +812,7 @@ ${COPYRIGHT}`);
     // The face asks for an account only from a launcher that says it can move the session there.
     else faceEnv.AGENT_BUS_RESET_ACCOUNT = "1";
     ensureClaudePlugin(binary, cleanEnv);
-    if (!askAI && process.env.AGENT_BUS_LIGHT && lightClient(process.env.AGENT_BUS_LIGHT, cleanEnv, readPluginState(join(claudeHome(), "plugins")).knownPath, warn)) faceEnv.AGENT_BUS_FACE = "light";
+    if (!askAI && process.env.AGENT_BUS_LIGHT && lightClient(process.env.AGENT_BUS_LIGHT, cleanEnv, readPluginState(join(claudeHome(), "plugins")).knownPath, warn)) Object.assign(faceEnv, LIGHT_ENV);
     const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
     // The same rules as a settings file, with the person's auto mode; a start that cannot write it keeps the flags.
     let askSettings: string[] = [];

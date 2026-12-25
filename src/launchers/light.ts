@@ -27,6 +27,10 @@ export function lightClient(asked: string, env: Record<string, string | undefine
   return false;
 }
 
+/** What a light session's environment says. The release is this launcher's for as long as the session runs: by it
+ *  all the session's connectors, a fork's too, find one background process, also after an update. */
+export const LIGHT_ENV = { AGENT_BUS_FACE: "light", AGENT_BUS_LIGHT_RELEASE: version };
+
 /** Why a session's face is not running, when that is plain to see: the program
  *  the plugin's start line runs is not there. Else nothing. */
 export function missingFace(compiled: boolean, face: string | undefined, path: string | undefined): string {

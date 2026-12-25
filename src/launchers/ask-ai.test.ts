@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { version } from "../mcp/version.ts";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -343,12 +344,12 @@ test("AGENT_BUS_LIGHT gives the light client to this ab-claude start only, and n
       expect(env.AGENT_BUS_LIGHT).toBeUndefined();
       expect(said).toContain(told);
       expect(said.includes("light client") || said.includes("AGENT_BUS_LIGHT")).toBe(told !== "");
-      return env.AGENT_BUS_FACE;
+      return env.AGENT_BUS_LIGHT_RELEASE ? `${env.AGENT_BUS_FACE} ${env.AGENT_BUS_LIGHT_RELEASE}` : env.AGENT_BUS_FACE;
     };
-    expect(await marker("on", { AGENT_BUS_LIGHT: "1", PATH: good })).toBe("light");
+    expect(await marker("on", { AGENT_BUS_LIGHT: "1", AGENT_BUS_LIGHT_RELEASE: "0.0.1", PATH: good })).toBe(`light ${version}`);
     expect(await marker("off", { PATH: good })).toBeUndefined();
     // What a session already on the light client hands to a start made inside it.
-    expect(await marker("inside", { AGENT_BUS_FACE: "light", PATH: good })).toBeUndefined();
+    expect(await marker("inside", { AGENT_BUS_FACE: "light", AGENT_BUS_LIGHT_RELEASE: "0.0.1", PATH: good })).toBeUndefined();
     expect(await marker("unknown", { AGENT_BUS_LIGHT: "yes", PATH: good }, "AGENT_BUS_LIGHT takes only 1")).toBeUndefined();
     expect(await marker("older", { AGENT_BUS_LIGHT: "1", PATH: other }, "found 0.0.1")).toBeUndefined();
     // Claude has the plugin from another, older installation.

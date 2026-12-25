@@ -64,6 +64,7 @@ type Session struct {
 	forkOnce  sync.Once
 	forked    bool
 	elsewhere atomic.Bool // somebody else reads its inbox
+	followed  atomic.Bool // it is replaced by a connector of its own session
 	reading   bool        // its inbox is being read; under b.mu
 
 	work    sync.WaitGroup // requests being answered, and the inbox loop
@@ -209,6 +210,7 @@ func (b *Backend) enrol(s *Session) error {
 			s.ctx, s.cancel = context.WithCancelCause(context.Background())
 			s.taking, s.enough = context.WithCancel(s.ctx)
 			b.sessions[s.id] = s
+			b.passOn(s)
 			if b.draining {
 				s.enough()
 			}
@@ -248,6 +250,9 @@ func (b *Backend) enrol(s *Session) error {
 		if s.gone() {
 			return errDetached
 		}
+		if sameSession(old.attach, s.attach) { // as after /mcp with one that hangs
+			old.followed.Store(true)
+		}
 		old.cancel(refuse(link.CodeReplaced, "another connector took %s over", s.id.name))
 		if !old.endsIn(b.opts.endWait) {
 			return refuse(link.CodeInUse, "%s's last session is still ending", s.id.name)
@@ -269,6 +274,12 @@ func (s *Session) endsIn(d time.Duration) bool {
 // goes first: a write to a connector that has stopped reading ends with it.
 func (s *Session) tearDown(c *net.UnixConn) {
 	s.cancel(errDetached)
+	if s.gone() { // nothing more is written there, but its last confirm may be unread
+		select {
+		case <-s.read:
+		case <-time.After(goneWait):
+		}
+	}
 	c.Close()
 	<-s.read
 	s.work.Wait()
@@ -282,10 +293,17 @@ func (s *Session) tearDown(c *net.UnixConn) {
 	}()
 	var why refusal
 	replaced := errors.As(context.Cause(s.ctx), &why) && why.Code == link.CodeReplaced
+	select {
+	case <-s.confirmed: // as the session ended
+		s.b.release(s.holder())
+	default:
+	}
 	s.b.mu.Lock()
 	if h := s.b.held[s.holder()]; h != nil {
-		if h.cut = time.Now(); replaced { // it does not come back for it
+		if h.cut = time.Now(); replaced && !s.followed.Load() { // it does not come back for it
 			s.b.lose(s.holder())
+		} else if s.attach.ControlAddr != "" {
+			go s.b.watch(s.holder(), h, s.attach)
 		}
 	}
 	delete(s.b.sessions, s.id)
@@ -528,7 +546,7 @@ func (s *Session) inbox() {
 		return
 	}
 	if h != nil {
-		// Taken for this name by an earlier attachment and never confirmed.
+		// Taken for this session by an earlier attachment and never confirmed.
 		// Its mark in the restored state means the runtime was written it.
 		if v, _ := s.State(deliveredKey); string(v) == h.mark {
 			s.b.release(s.holder())
@@ -588,11 +606,14 @@ func (s *Session) inbox() {
 // deliver sends a held message and waits until the connector has written it.
 // Until then it stays held, for whichever attachment comes next.
 func (s *Session) deliver(h *held) bool {
-	message, changes, ok := s.render(h.envelope)
+	message, changes, ok := s.render(h.envelope, h.again)
 	if !ok { // it would fail the same way for every attachment to come
 		s.b.release(s.holder())
 		return true
 	}
+	s.b.mu.Lock()
+	h.sent = true
+	s.b.mu.Unlock()
 	seq := s.seqs.Add(1)
 	s.awaiting.Store(seq)
 	err := s.send(seq, h, changes, message)
@@ -608,20 +629,20 @@ func (s *Session) deliver(h *held) bool {
 	case <-s.confirmed:
 		s.b.release(s.holder())
 		return true
-	case <-s.ctx.Done():
+	case <-s.ctx.Done(): // tearDown looks for a confirm once more
 		return false
 	}
 }
 
 // render keeps a message its face fails on from ending session after session.
-func (s *Session) render(envelope []byte) (message []byte, changes []link.Change, ok bool) {
+func (s *Session) render(envelope []byte, again bool) (message []byte, changes []link.Change, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			s.logf("%s", fault(r))
 			s.drop(envelope, "showing it failed")
 		}
 	}()
-	message, changes = s.face.Render(envelope)
+	message, changes = s.face.Render(envelope, again)
 	if len(message) > link.MaxMessage {
 		s.drop(envelope, fmt.Sprintf("it is over %d bytes", link.MaxMessage))
 		return nil, nil, false
@@ -821,7 +842,7 @@ func (b *Backend) hold(s *Session, envelope []byte) *held {
 		return nil
 	}
 	b.marks++
-	h := &held{envelope: envelope, mark: string(mark(fmt.Sprintf("%s/%d", b.id, b.marks))), since: time.Now()}
+	h := &held{envelope: envelope, by: s.attach, mark: string(mark(fmt.Sprintf("%s/%d", b.id, b.marks)))}
 	b.held[s.holder()] = h
 	return h
 }
