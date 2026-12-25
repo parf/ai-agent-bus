@@ -45,13 +45,16 @@ type Runtime struct {
 	steps        sync.Mutex    // for what takes several requests about the conversation
 
 	mu      sync.Mutex
-	opening bool   // the terminal program opens a conversation itself
-	id      string // the session's conversation, "" until Codex has told it
-	bound   bool   // the launcher has been told it
-	watched bool   // by this connection
-	status  string // as Codex calls it: idle, active, notLoaded, systemError
-	turn    string // that runs in it, if Codex has told it
-	stops   string // the turn whose last answer ends with the stop marker
+	id      string          // the session's conversation, "" until Codex has told it
+	bound   bool            // the launcher has been told it
+	watched bool            // by this connection
+	gone    bool            // it ended without a message, and nobody can open it again
+	status  string          // as Codex calls it: idle, active, notLoaded, systemError
+	turn    string          // that runs in it, if Codex has told it
+	stops   string          // the turn whose last answer ends with the stop marker
+	left    []string        // those before it, as long as this connection watches them
+	open    map[string]bool // every conversation in the server's memory, helpers too
+	opened  []string        // those of them that nobody has looked at yet
 }
 
 // thread is a conversation, as Codex describes it.
@@ -83,7 +86,7 @@ func NewRuntime(program, dir string, own Args, prompt, env, tools []string) *Run
 		return strings.HasPrefix(set, "AGENT_BUS_") || strings.HasPrefix(set, "AB_TAB_TITLE=")
 	})
 	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: append(env, "PWD="+dir), tools: tools,
-		woken: make(chan struct{}, 1)}
+		woken: make(chan struct{}, 1), open: map[string]bool{}}
 }
 
 func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
@@ -144,8 +147,19 @@ func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.opening, r.id, r.bound, r.watched, r.status, r.turn = true, "", false, false, "", ""
+	r.watched = false // it has been left
+	r.turnTo("", "", false)
 	return launcher.Session{ID: madeUp + rand.Text()}, nil
+}
+
+// turnTo makes id the session's conversation, "" when the terminal program has yet
+// to open it. The caller has r.mu.
+func (r *Runtime) turnTo(id, status string, bound bool) {
+	if r.watched {
+		r.left = append(r.left, r.id)
+	}
+	r.id, r.status, r.bound, r.watched, r.gone, r.turn = id, status, bound, false, false, ""
+	r.wake()
 }
 
 func (r *Runtime) now() (id, status, turn string) {
@@ -215,9 +229,10 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 		}
 	}
 	id := session.ID
-	if strings.HasPrefix(id, madeUp) {
+	switch {
+	case strings.HasPrefix(id, madeUp), r.lost(id):
 		id = ""
-	} else if settings != nil {
+	case settings != nil:
 		r.keep(id)
 	}
 	titled := slices.ContainsFunc(settings, func(set string) bool { return strings.HasPrefix(set, "AGENT_BUS_TITLE_OWNER=") })
@@ -227,14 +242,19 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 	return cmd, nil
 }
 
+func (r *Runtime) lost(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.id == id && r.gone
+}
+
 // keep makes id the session's conversation, when it is not yet: after a reset that
 // failed, the old one goes on.
 func (r *Runtime) keep(id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.id != id {
-		r.opening, r.id, r.bound, r.watched, r.status, r.turn = false, id, true, false, "", ""
-		r.wake()
+		r.turnTo(id, "", true)
 	}
 }
 
@@ -273,6 +293,9 @@ func (r *Runtime) watch(ctx context.Context, id string) error {
 		defer r.mu.Unlock()
 		if r.id == id {
 			r.watched, r.status, r.turn = true, is.Thread.Status.Type, ""
+		} else { // the terminal program has gone on meanwhile
+			r.left = append(r.left, id)
+			r.wake()
 		}
 	})
 	if err != nil {
@@ -315,12 +338,21 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if method == "thread/started" {
-		if r.opening && p.Thread.Parent == "" && !p.Thread.Ephemeral && filepath.Clean(p.Thread.Cwd) == r.dir {
-			r.opening, r.id, r.bound, r.watched, r.status, r.turn = false, p.Thread.ID, false, false, p.Thread.Status.Type, ""
-			r.wake()
+	switch method {
+	case "thread/started": // at the start, or by /new or /fork
+		r.open[p.Thread.ID] = true
+		if r.takes(p.Thread) {
+			r.turnTo(p.Thread.ID, p.Thread.Status.Type, false)
 		}
 		return
+	case "thread/status/changed": // for an older one, by /resume, this is the only word
+		known := r.open[p.ThreadID]
+		if p.Status.Type == "notLoaded" {
+			delete(r.open, p.ThreadID)
+		} else if r.open[p.ThreadID] = true; !known && p.ThreadID != r.id {
+			r.opened = append(r.opened, p.ThreadID)
+			r.wake()
+		}
 	}
 	if p.ThreadID == "" || p.ThreadID != r.id {
 		return
@@ -355,9 +387,14 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 			r.mark(launcher.MarkNone)
 		}
 	case "thread/closed":
-		// One without a message is gone with it, and the terminal program opens another.
-		r.opening, r.watched = !r.watched, false
+		r.gone, r.watched = !r.watched, false // only one with a message can be watched
 	}
+}
+
+// takes says whether t is a conversation that the terminal program shows, so that
+// the session goes along with it.
+func (r *Runtime) takes(t thread) bool {
+	return t.Parent == "" && !t.Ephemeral && filepath.Clean(t.Cwd) == r.dir
 }
 
 func (r *Runtime) wake() {
@@ -391,8 +428,33 @@ func (r *Runtime) settle() bool {
 	r.steps.Lock()
 	defer r.steps.Unlock()
 	r.mu.Lock()
-	id, bound, watched := r.id, r.bound, r.watched
+	before, opened := r.id, r.opened
+	r.opened = nil
 	r.mu.Unlock()
+	for _, id := range opened {
+		is, err := get[struct{ Thread thread }](context.Background(), r.client, askWait, "thread/read", map[string]any{"threadId": id})
+		r.mu.Lock()
+		if err == nil && r.takes(is.Thread) && r.id == before {
+			r.turnTo(id, is.Thread.Status.Type, false)
+			before = id
+		}
+		r.mu.Unlock()
+	}
+	r.mu.Lock()
+	id, bound, watched, left := r.id, r.bound, r.watched, r.left
+	r.left = nil
+	r.mu.Unlock()
+	// First these: the bus tools of only one conversation at a time have the session's
+	// name. A turn that still runs there goes on to its end.
+	for i, old := range left {
+		var no *Refused
+		if err := r.client.ask(context.Background(), askWait, "thread/unsubscribe", map[string]any{"threadId": old}, nil); err != nil && !(errors.As(err, &no) && no.Code != overloaded) {
+			r.mu.Lock()
+			r.left = append(r.left, left[i:]...)
+			r.mu.Unlock()
+			return false
+		}
+	}
 	if id != "" && !bound {
 		if r.rebind(id) != nil {
 			return false // the launcher is not ready for it

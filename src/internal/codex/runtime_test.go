@@ -167,7 +167,6 @@ func TestAFreshConversation(t *testing.T) {
 	}
 	p := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
 	eventually(t, "the launcher is told of it", func() bool { return len(h.all()) > 0 })
-	sits(t, r, "thread/start", map[string]any{"cwd": r.dir}) // a second one is not followed
 	if err := r.Deliver(t.Context(), p.id, m); err != nil {
 		t.Fatal(err)
 	}
@@ -188,8 +187,80 @@ func TestAFreshConversation(t *testing.T) {
 	if want := []string{p.id}; again.id != p.id || !slices.Equal(h.all(), want) {
 		t.Errorf("bound to %q, want %q", h.all(), want)
 	}
-	if n := len(events(t, "tools")); n != 5 {
-		t.Errorf("bus tools have started %d times for five conversations", n)
+	if n := len(events(t, "tools")); n != 4 {
+		t.Errorf("bus tools have started %d times for four conversations", n)
+	}
+}
+
+// The session goes along to the conversation that the terminal program shows. What
+// still runs in the old one goes on to its end.
+func TestGoingAlong(t *testing.T) {
+	r, h := opened(t)
+	if _, err := r.New(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	closed := func(p person) bool { return slices.Contains(events(t, "closed"), `"`+p.id+`"`) }
+	one := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	one.says(t, "hold it")
+	eventually(t, "it is watched", r.watches)
+	eventually(t, "its turn is known", func() bool { return r.turnNow() != "" })
+	turn := r.turnNow()
+	two := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
+	one.Close()
+	eventually(t, "the launcher is told of the new one", func() bool { return slices.Equal(h.all(), []string{one.id, two.id}) })
+	if err := r.Deliver(t.Context(), one.id, launcher.Message{ID: "a1", Text: "late"}); !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("to the one that was left: %v", err)
+	}
+	if err := r.Deliver(t.Context(), two.id, launcher.Message{ID: "a1", Text: "enough"}); err != nil {
+		t.Error(err)
+	}
+	if got := events(t, "asked"); closed(one) || slices.ContainsFunc(got, func(one string) bool { return strings.Contains(one, "turn/interrupt") }) {
+		t.Errorf("the turn that ran in the old one was ended: %q", got)
+	}
+	if err := r.client.ask(t.Context(), askWait, "turn/interrupt", map[string]any{"threadId": one.id, "turnId": turn}, nil); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the old one ends when it is at rest", func() bool { return closed(one) })
+	// Of an older one that is opened there is less word. A helper has as much.
+	helper := sits(t, r, "thread/start", map[string]any{"cwd": r.dir, "parentThreadId": two.id})
+	helper.says(t, "one")
+	helper.Close()
+	eventually(t, "the helper ends", func() bool { return closed(helper) })
+	sits(t, r, "thread/resume", map[string]any{"threadId": helper.id})
+	eventually(t, "the new one is watched", r.watches)
+	two.Close()
+	sits(t, r, "thread/resume", map[string]any{"threadId": one.id})
+	eventually(t, "the launcher is told that the first is open again", func() bool { return slices.Equal(h.all(), []string{one.id, two.id, one.id}) })
+	eventually(t, "the second ends", func() bool { return closed(two) })
+	eventually(t, "the first is watched again", r.watches)
+	if err := r.Deliver(t.Context(), one.id, launcher.Message{ID: "a2", Text: "back"}); err != nil {
+		t.Error(err)
+	}
+}
+
+// Codex's answer that the launcher watches a conversation may come when the terminal
+// program has just left that. Then it is let go of too, or its bus tools would stay.
+func TestALateWatch(t *testing.T) {
+	left := make(chan bool, 1)
+	r := beside(t, func(ws *websocket.Conn, id int, method string) {
+		switch method {
+		case "thread/resume":
+			ws.Write([]byte(`{"method":"thread/started","params":{"thread":{"id":"y","cwd":"/w","status":{"type":"idle"}}}}`))
+		case "thread/unsubscribe":
+			left <- true
+		}
+		if id > 0 {
+			ws.Write(yes(id))
+		}
+	})
+	r.watched, r.rebind = false, func(string) error { return nil }
+	r.watch(t.Context(), "x")
+	if id, _, _ := r.now(); id != "y" || r.watches() {
+		t.Fatalf("the session is in %q", id)
+	}
+	r.settle()
+	if len(left) != 1 {
+		t.Error("the old one is still watched")
 	}
 }
 
@@ -264,7 +335,11 @@ func TestAnOldConversation(t *testing.T) {
 	other := sits(t, r, "thread/start", map[string]any{"cwd": "/elsewhere"})
 	other.says(t, "two")
 	p.Close()
+	if _, err := r.New(t.Context(), p.id); err != nil {
+		t.Fatal(err)
+	}
 	eventually(t, "it is given up", func() bool { return len(events(t, "closed")) == 1 })
+	known := h.all()
 	list, err := r.Sessions(t.Context())
 	if want := []launcher.Session{{ID: p.id}}; err != nil || !reflect.DeepEqual(list, want) {
 		t.Fatalf("got %v, %v", list, err)
@@ -287,7 +362,7 @@ func TestAnOldConversation(t *testing.T) {
 	if err := r.Deliver(t.Context(), p.id, launcher.Message{ID: "a1", Text: "three"}); err != nil {
 		t.Error(err)
 	}
-	if got := h.all(); len(got) != 0 {
+	if got := h.all(); !slices.Equal(got, known) {
 		t.Errorf("the launcher was told what it knows: %q", got)
 	}
 }
@@ -389,6 +464,9 @@ func TestAnEmptyConversationIsGone(t *testing.T) {
 	eventually(t, "it is gone", func() bool { _, status, _ := r.now(); return status == "notLoaded" })
 	if err := r.Deliver(t.Context(), p.id, launcher.Message{ID: "a1", Text: "one"}); !errors.Is(err, launcher.ErrNotNow) {
 		t.Errorf("got %v", err)
+	}
+	if cmd, err := r.Command(launcher.Session{ID: p.id}, []string{}, false); err != nil || slices.Contains(cmd.Args, "resume") {
+		t.Errorf("a crash before the first message, and then: %v, %v", cmd, err)
 	}
 	next := sits(t, r, "thread/start", map[string]any{"cwd": r.dir})
 	eventually(t, "the launcher is told of the next", func() bool { return slices.Equal(h.all(), []string{p.id, next.id}) })
@@ -532,12 +610,14 @@ func TestCodexsOwnNames(t *testing.T) {
 // beside is a runtime with a conversation, whose server's words are the test's own.
 func beside(t *testing.T, says func(ws *websocket.Conn, id int, method string)) *Runtime {
 	t.Helper()
-	c, err := Dial(t.Context(), answering(t, says), func(string, json.RawMessage) {})
+	var r *Runtime
+	c, err := Dial(t.Context(), answering(t, says), func(method string, params json.RawMessage) { r.told(method, params) })
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(c.Close)
-	return &Runtime{client: c, id: "x", watched: true, status: "idle"}
+	r = &Runtime{client: c, dir: "/w", id: "x", watched: true, status: "idle", woken: make(chan struct{}, 1), open: map[string]bool{}}
+	return r
 }
 
 func TestAMessageDoesNotWaitForATitle(t *testing.T) {

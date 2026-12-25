@@ -31,7 +31,9 @@ import (
 //   - every client hears of a new conversation, of its state and of its end;
 //   - a conversation without a message can be read by others, not opened, and is gone
 //     when nobody watches it;
-//   - it gets a name with its first message, from the beginning of that.
+//   - it gets a name with its first message, from the beginning of that;
+//   - its terminal program leaves the old conversation at /new and /resume, and not at
+//     /fork.
 //
 // How turns begin and end is taken from Codex's description: no model was asked.
 func TestMain(m *testing.M) {
@@ -290,6 +292,16 @@ func (s *server) answer(c *client, m sent) (result any, no *fault, then func()) 
 		s.all = append(s.all, t)
 		s.load(t, c)
 		return map[string]any{"thread": t.shown()}, nil, func() { s.tell(t, true, "thread/started", map[string]any{"thread": t.shown()}) }
+	case "thread/fork":
+		if t == nil || len(t.Turns) == 0 {
+			return refuse("no rollout found for thread id %s", p.ThreadID)
+		}
+		s.last++
+		t = &conversation{ID: fmt.Sprintf("01a2abaf-%04d-7000-8000-%012d", s.last, time.Now().UnixMicro()%1e12), Cwd: t.Cwd, Name: t.Name, Preview: t.Preview, Turns: slices.Clone(t.Turns)}
+		s.all = append(s.all, t)
+		s.load(t, c)
+		s.save()
+		return map[string]any{"thread": t.shown()}, nil, func() { s.tell(t, true, "thread/started", map[string]any{"thread": t.shown()}) }
 	case "thread/loaded/list":
 		ids := []string{}
 		for _, t := range s.all {
@@ -313,8 +325,13 @@ func (s *server) answer(c *client, m sent) (result any, no *fault, then func()) 
 		if _, err := os.Stat(filepath.Join(home(), "writer")); err == nil {
 			return refuse("thread %s already has an active writer", t.ID)
 		}
+		was := t.loaded
 		s.load(t, c)
-		return map[string]any{"thread": t.shown()}, nil, nil
+		return map[string]any{"thread": t.shown()}, nil, func() {
+			if !was {
+				s.tell(t, true, "thread/status/changed", map[string]any{"status": t.status()})
+			}
+		}
 	}
 	if t == nil {
 		return refuse("thread not found: %s", p.ThreadID)
@@ -583,8 +600,8 @@ func connector() {
 }
 
 // terminal is the terminal program. The file "keys" is what the person does in it,
-// a list on each line: say something, break the connection for some milliseconds,
-// quit with a code.
+// a list on each line: say something, go to another conversation by /new, /fork or
+// /resume, break the connection for some milliseconds, quit with a code.
 func terminal(args []string) int {
 	value := func(name string) string {
 		if i := slices.Index(args, name); i >= 0 {
@@ -657,6 +674,23 @@ func terminal(args []string) int {
 				say(c, id, turn, key[1].(string))
 			case "name":
 				c.ask(context.Background(), askWait, "thread/name/set", map[string]any{"threadId": id, "name": key[1]}, nil)
+			case "/new", "/fork", "/resume":
+				method, params := "thread/start", map[string]any{"cwd": dir}
+				if key[0] == "/fork" {
+					method, params = "thread/fork", map[string]any{"threadId": id}
+				} else if key[0] == "/resume" {
+					method, params = "thread/resume", map[string]any{"threadId": key[1]}
+				}
+				is, err := get[struct{ Thread thread }](context.Background(), c, askWait, method, params)
+				if err != nil {
+					note("not opened", err.Error())
+					break
+				}
+				if key[0] != "/fork" {
+					c.ask(context.Background(), askWait, "thread/unsubscribe", map[string]any{"threadId": id}, nil)
+				}
+				id = is.Thread.ID
+				note("open", id)
 			case "break":
 				c.Close()
 				time.Sleep(time.Duration(key[1].(float64)) * time.Millisecond)
