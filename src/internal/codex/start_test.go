@@ -47,7 +47,7 @@ func TestParseArgs(t *testing.T) {
 func TestServe(t *testing.T) {
 	const odd = `/a "b"\c <d>`
 	got := Serve("codex", odd, "/s", []string{"features.mcp_lazy_stdio_startup=true", `model="x"`},
-		[]string{"AGENT_BUS_SESSION_FILE=" + odd, "AGENT_BUS_ADDR=/bus.sock"}, []string{"/bin/agent-bus", "connector"})
+		[]string{"AGENT_BUS_SESSION_FILE=" + odd, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-person's"}, []string{"/bin/agent-bus", "connector"})
 	if !slices.Equal(got[:2], []string{"codex", "app-server"}) || !slices.Equal(got[len(got)-2:], []string{"--listen", "unix:///s"}) {
 		t.Fatalf("got %q", got)
 	}
