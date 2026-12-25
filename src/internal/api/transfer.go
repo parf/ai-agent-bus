@@ -211,6 +211,9 @@ func (s *Server) importRecords(w http.ResponseWriter, r *http.Request, caller pr
 		s.badBody(w, e)
 		return
 	}
+	if !s.stillHeld(w, r) {
+		return
+	}
 	report, e := s.bus.ImportRecords(caller.String(), in.Data, in.Choices)
 	if e != nil {
 		// All preflight conflicts are public names, never payloads or credentials.

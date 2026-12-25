@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/core"
+	"github.com/parf/ai-agent-bus/internal/ports"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -200,5 +201,70 @@ func TestARegistrationOnACredentialRetiredMeanwhileCreatesNothing(t *testing.T) 
 	}
 	if _, held := s.tokens.Pairs()["#new@h"]; held {
 		t.Error("the refused registration left a token behind")
+	}
+}
+
+// withAgent is a bus with alice and her agent #svc@h.
+func withAgent(t *testing.T) (*core.Bus, *Server, func(string) string) {
+	t.Helper()
+	b := core.New()
+	s, tok := serverFor(t, b, "admin@h")
+	known(t, b, "alice@h")
+	reg := httptest.NewRequest("POST", "/register", strings.NewReader(`{"kind":"agent","name":"#svc@h"}`))
+	reg.Header.Set(HeaderToken, tok("alice@h"))
+	w := httptest.NewRecorder()
+	s.Handler().ServeHTTP(w, reg)
+	if w.Code != 200 {
+		t.Fatalf("register: %d %s", w.Code, w.Body.String())
+	}
+	return b, s, tok
+}
+
+func descrOf(t *testing.T, b *core.Bus) string {
+	t.Helper()
+	rec, has := b.Lookup(b.DaemonOwner(), "#svc@h")
+	if !has {
+		t.Fatal("#svc@h is not there")
+	}
+	return rec.Descr
+}
+
+// A change whose body arrives after two rotations of the caller's token is
+// refused before it does anything; one under way during a single rotation
+// goes on, because the previous token still works.
+func TestAStalledChangeOnACredentialRetiredMeanwhileChangesNothing(t *testing.T) {
+	b, s, tok := withAgent(t)
+	w := postAfter(s.Handler(), "/manage", tok("admin@h"), `{"name":"#svc@h","descr":"stalled"}`, func() { rotateTwice(t, s, "admin@h") })
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("a change on a token retired meanwhile: %d %s", w.Code, w.Body.String())
+	}
+	if got := descrOf(t, b); got == "stalled" {
+		t.Error("the refused change was made")
+	}
+	w = postAfter(s.Handler(), "/manage", tok("admin@h"), `{"name":"#svc@h","descr":"once"}`, func() {
+		if _, err := s.tokens.Rotate("admin@h"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if w.Code != 200 || descrOf(t, b) != "once" {
+		t.Errorf("a change under way during one rotation: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// A request no token made is not checked again: the socket's own, and a key
+// login, whatever stray header it carries.
+func TestRequestsNoTokenMadeAreNotCheckedAgain(t *testing.T) {
+	b, s, tok := withAgent(t)
+	alice, _ := protocol.ParseName("alice@h")
+	w := postAfter(s.HandlerFor(alice), "/manage", "", `{"name":"#svc@h","descr":"socket"}`, func() { rotateTwice(t, s, "alice@h") })
+	if w.Code != 200 || descrOf(t, b) != "socket" {
+		t.Errorf("a socket change while its User's token was rotated: %d %s", w.Code, w.Body.String())
+	}
+	b.Directories(map[string]ports.Directory{"vouched": &countedEnrolDirectory{}}, nil)
+	stray := tok("alice@h")
+	rotateTwice(t, s, "alice@h")
+	w = postAfter(s.Handler(), "/enrol", stray, `{"name":"person@vouched"}`, func() {})
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"nonce"`) {
+		t.Errorf("a key login was refused: %d %s", w.Code, w.Body.String())
 	}
 }

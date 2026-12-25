@@ -39,7 +39,7 @@ func (s *Server) readStrictUpTo(w http.ResponseWriter, r *http.Request, v any, l
 		s.refuse(w, http.StatusBadRequest, "malformed", "bad json: "+err.Error())
 		return false
 	}
-	return true
+	return s.stillHeld(w, r)
 }
 
 func kvKind(s string) (ports.KVKind, error) {

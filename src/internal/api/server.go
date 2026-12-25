@@ -178,6 +178,7 @@ func (s *Server) routes(g guard) http.Handler {
 			if !s.query(w, r) {
 				return
 			}
+			r = r.WithContext(context.WithValue(r.Context(), heldKey{}, heldBy{caller.String(), credentialOf(r)}))
 			next(w, r, caller)
 		})
 	}
@@ -1265,7 +1266,26 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request, v any) bool {
 		}
 		return false
 	}
-	return true
+	return s.stillHeld(w, r)
+}
+
+// heldKey marks an authenticated request with who it stands for and the
+// credential that made it so.
+type heldKey struct{}
+
+type heldBy struct{ caller, via string }
+
+// stillHeld checks a request's credential again once its body is in: the body
+// can arrive long after the headers were authenticated, and a credential that
+// stopped working meanwhile gets nothing done. One lookup under a read lock.
+// A request no credential made — the socket's own, an enrolment — passes.
+func (s *Server) stillHeld(w http.ResponseWriter, r *http.Request) bool {
+	h, ok := r.Context().Value(heldKey{}).(heldBy)
+	if !ok || s.tokens.Recheck(h.caller, h.via) == nil {
+		return true
+	}
+	s.refuse(w, http.StatusUnauthorized, "credential", "bad token")
+	return false
 }
 
 // Kept as a call-site name for narrow operations; their field policy is shared.
