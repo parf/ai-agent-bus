@@ -82,6 +82,7 @@ echo $added['schedule']['next'], ' ', $added['warning'], "\n";
 - **Serve replies:** `new ServeOptions(onReply: fn(Message $m) => ...)` routes unmatched non-receipt `re` answers (with a `topic`, only that topic's) to the callback, never to the request handler; without it they remain dropped. Pending calls keep their answers. Late answers bearing this Bus's private call-tag prefix are excluded. The callback runs one at a time inside the synchronous serve loop, so a slow one holds up every request, and it sends no automatic ack, reply or done.
 - **Responses that do not get through:** `serve` runs the handler once for each request it takes, also when the sender cannot be told, and goes on serving. The log has one line for each response that does not get through; for a refusal it names the agent to add to the [Allow](../../../docs/02-access.md#answers) of the agent the answer goes to (the reply-to, else the sender).
 - **No answer:** a request that got no answer may have been carried out; check before you send it again.
+- **When the connection ends:** `serve` ends with an exception when its connection to the bus ends, for example at a restart. Run it in a loop with a short pause, or under a service manager.
 - **Self-calls:** outside `serve()` a call that takes its own request throws, since nothing here can answer it.
 - **Not here:** administration, minting tokens, writing config or secrets, resource content, a pinned `https://` daemon.
 
