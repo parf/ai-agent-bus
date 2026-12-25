@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,10 +79,25 @@ func TestAskAICLIIgnoresTheAISessionsIdentity(t *testing.T) {
 		t.Setenv("AGENT_BUS_ADDR", "")
 		os.Unsetenv("AGENT_BUS_ADDR")
 	}
+	t.Cleanup(func() { droppedSession = false })
+	t.Setenv("AGENT_BUS_SESSION_FILE", "")
+	if err := sessionFor("cli"); err != nil {
+		t.Fatal(err)
+	}
+	mismatch := errors.New("the names differ")
+	outside := notYourLogin("bob", "alice", mismatch)
+	if want := "Bus identity bob from " + identitySource() + " is not your login alice; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\nthe names differ"; outside.Error() != want || !errors.Is(outside, mismatch) {
+		t.Errorf("in a shell of one's own cli refuses with %q", outside)
+	}
 	set()
 	if err := sessionFor("cli"); err != nil {
 		t.Fatal(err)
 	}
+	inside := notYourLogin("bob", "alice", mismatch).Error()
+	if want := "Bus identity bob from " + identitySource() + " is not your login alice. agent-bus cli is for your User, in a terminal of their own."; inside != want {
+		t.Errorf("in a session's shell cli refuses with %q", inside)
+	}
+	printsNoWayOut(t, inside)
 	for _, key := range []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", "AGENT_BUS_NAME"} {
 		if v, ok := os.LookupEnv(key); ok {
 			t.Errorf("cli kept the session's %s=%q", key, v)

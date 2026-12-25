@@ -17,15 +17,12 @@ import (
 // calling and which bus it reaches.
 var sessionKeys = []string{"AGENT_BUS_TOKEN", "AGENT_BUS_NAME", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT"}
 
-// withoutSession is the command to act as your User from a session's shell.
-// The runtime's environment holds the session's token beside the file, so it
-// names both.
-const withoutSession = "env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
-
-// actOutside ends every refusal of a session file. On another bus the token given there
-// takes the place of the one in the environment; before env, not after it, it
-// is no program's argument, which others on the machine could read.
-const actOutside = "As your User: " + withoutSession + "\nOn another bus: AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …"
+// A refusal in a session's shell is mostly read by the session's agent. It
+// never prints a command for acting as the User: that is theirs to decide.
+const (
+	ifYouAreTheUser = "If you are the User, use a terminal of your own."
+	tellYourUser    = "Tell your User. Acting as them is for them to decide. " + ifYouAreTheUser
+)
 
 // loadSessionFile: a launcher session's runtime carries AGENT_BUS_SESSION_FILE,
 // the private file the launcher rewrites on a rename, while the environment it
@@ -46,14 +43,14 @@ func loadSessionFile() error {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("AGENT_BUS_SESSION_FILE: %v; the launcher session may have ended.\n%s", err, actOutside)
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE: %v; the launcher session may have ended. Nothing was sent.\n%s", err, tellYourUser)
 	}
 	var env map[string]any
 	if err := json.Unmarshal(data, &env); err != nil {
-		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s is not a session file: %v.\n%s", path, err, actOutside)
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s is not a session file: %v. Nothing was sent.\n%s", path, err, tellYourUser)
 	}
 	if env["AGENT_BUS_LOST"] == "1" {
-		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: another session has taken over the name %v (--take-over); nothing was sent.\n%s", path, env["AGENT_BUS_NAME"], actOutside)
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: another session has taken over the name %v (--take-over); nothing was sent.\nThis session has no name on the bus any more. %s", path, env["AGENT_BUS_NAME"], tellYourUser)
 	}
 	bus, _ := env["AGENT_BUS_ADDR"].(string)
 	named, by := cliAddress, "--addr"
@@ -61,7 +58,7 @@ func loadSessionFile() error {
 		named, by = os.Getenv("AGENT_BUS_ADDR"), "AGENT_BUS_ADDR"
 	}
 	if named != bus {
-		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: %s, but %s; nothing was sent.\n%s", path, sessionBus(bus), namedBus(by, named), actOutside)
+		return fmt.Errorf("AGENT_BUS_SESSION_FILE %s: %s, but %s; nothing was sent.\nFrom this shell only the session's own bus can be called. Another bus, or acting as your User, is for your User to decide. %s", path, sessionBus(bus), namedBus(by, named), ifYouAreTheUser)
 	}
 	for _, key := range sessionKeys {
 		if v, ok := env[key].(string); ok && v != "" {
@@ -116,7 +113,7 @@ func sessionHint(verb string, err error) string {
 	default:
 		return ""
 	}
-	return fmt.Sprintf("This shell acts as its session, %s%s. Only if your User wants this done as themselves: %s", sessionName, why, withoutSession)
+	return fmt.Sprintf("This shell acts as its session, %s%s. Whether to do this as your User is for them to decide: ask them. %s", sessionName, why, ifYouAreTheUser)
 }
 
 // sessionBus says which bus the session file names, its address as written.

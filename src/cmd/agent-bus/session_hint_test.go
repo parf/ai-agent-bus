@@ -12,7 +12,7 @@ import (
 	"testing"
 )
 
-const askedAsSession = "This shell acts as its session, #codex/s@h. Only if your User wants this done as themselves: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
+const askedAsSession = "This shell acts as its session, #codex/s@h. Whether to do this as your User is for them to decide: ask them. If you are the User, use a terminal of your own."
 
 // refusingBus answers /identity and /status, and every other call with code
 // and text, as a refusal for lack of rights.
@@ -40,7 +40,7 @@ func refusingBusOf(t *testing.T, code int, kind, text string) string {
 }
 
 // A verb that the bus refuses for lack of rights says whom it asked as, and
-// what to type instead, whatever way it goes to the bus.
+// that acting as the User is theirs to decide, whatever way it goes to the bus.
 func TestARefusalForLackOfRightsNamesTheSession(t *testing.T) {
 	bus := refusingBus(t, http.StatusForbidden, "the bus says no")
 	file := writeSession(t, map[string]string{"AGENT_BUS_ADDR": bus, "AGENT_BUS_TOKEN": "session-token-of-a-usual-length", "AGENT_BUS_NAME": "#codex/s@h"})
@@ -62,6 +62,7 @@ func TestARefusalForLackOfRightsNamesTheSession(t *testing.T) {
 		if strings.Contains(out, "session-token") {
 			t.Errorf("%s: the token was printed", line)
 		}
+		printsNoWayOut(t, out)
 	}
 }
 
@@ -119,7 +120,7 @@ func TestOtherFailuresDoNotNameTheSession(t *testing.T) {
 // Some verbs say "no such name" for a record that the caller may not see. Only
 // they get the line then, and it says that the name may not exist.
 func TestANameThatMayBeHiddenNamesTheSession(t *testing.T) {
-	const line = "This shell acts as its session, #codex/s@h: the name may not exist, or this session may not see it. Only if your User wants this done as themselves: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …"
+	const line = "This shell acts as its session, #codex/s@h: the name may not exist, or this session may not see it. Whether to do this as your User is for them to decide: ask them. If you are the User, use a terminal of your own."
 	run := func(text, args string) string {
 		bus := refusingBus(t, http.StatusNotFound, text)
 		file := writeSession(t, map[string]string{"AGENT_BUS_ADDR": bus, "AGENT_BUS_TOKEN": "session-token", "AGENT_BUS_NAME": "#codex/s@h"})

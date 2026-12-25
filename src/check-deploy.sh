@@ -100,7 +100,9 @@ try:
 except (RuntimeError,ValueError,AttributeError) as e:
     print(f'❌ cannot tell who the Owner is: {e}'); sys.exit(1)
 if not owner or you!=owner:
-    print(f'❌ the readers check needs the Owner: run as {owner or "the daemon Owner"} (env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh)')
+    if os.environ.get('AGENT_BUS_SESSION_FILE'):  # a session's shell: no command for acting as the Owner
+        print(f'❌ the readers check needs the Owner{", "+owner if owner else ""}: ask them to run it. If you are the Owner, use a terminal of your own.')
+    else: print(f'❌ the readers check needs the Owner: run as {owner or "the daemon Owner"} (env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh)')
     sys.exit(1)
 deadline=time.monotonic()+settle
 while True:

@@ -73,9 +73,9 @@ export async function sessionShells(outer: "codex" | "opencode", launcher: strin
   const record = (await person.ls()).find(r => r.name.startsWith(made));
   check("a record registered there is the person's", record?.owner === me, record);
   const refused = await next.shell(`'${cli}' unregister '${record?.name}'`);
-  check("a refusal there says whose name it was asked in, and the way to the person's", refused.includes(`This shell acts as its session, ${renamed}. Only if your User wants`), refused);
+  check("a refusal there says whose name it was asked in, and prints no way to act as the person", refused.includes(`This shell acts as its session, ${renamed}. Whether to do this as your User is for them to decide`) && !refused.includes("env -u"), refused);
   const outside = await next.shell(`env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN '${cli}' unregister '${record?.name}'`);
-  check("that way leads to the person", outside.includes("unregistered"), outside);
+  check("the documented way leads to the person", outside.includes("unregistered"), outside);
 
   // Another launcher started there is the person's own: a session of its own, never this one.
   const agy = join(root, "agy-runtime"), fixture = resolve(import.meta.dir, "../mcp/launcher-runtime-fixture.ts");

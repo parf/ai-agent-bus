@@ -158,8 +158,8 @@ esac
 }
 
 // Only the daemon Owner sees every record. Any other caller is refused before
-// the listing and the runner calls, naming the Owner and how to run as them;
-// the selftest still runs for it.
+// the listing and the runner calls, naming the Owner. How to run as them is
+// said outside a session's shell only. The selftest still runs.
 func TestDeployCheckReadersNeedTheOwner(t *testing.T) {
 	script, _ := filepath.Abs("../../check-deploy.sh")
 	dir := t.TempDir()
@@ -175,12 +175,19 @@ esac
 		t.Fatal(err)
 	}
 	calls := filepath.Join(dir, "calls")
-	cmd := exec.Command(script)
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "CHECK_DEPLOY_UNIT_DIR="+t.TempDir(), "CHECK_DEPLOY_SETTLE=0")
-	out, err := cmd.CombinedOutput()
-	want := "the readers check needs the Owner: run as parf (env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh)"
-	if err == nil || !strings.Contains(string(out), want) || !strings.Contains(string(out), "Checks: 1") {
-		t.Fatalf("exit %v, want the selftest and %q in:\n%s", err, want, out)
+	for session, want := range map[string]string{
+		"":                  "❌ the readers check needs the Owner: run as parf (env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN src/check-deploy.sh)\n",
+		"/run/bus-env.json": "❌ the readers check needs the Owner, parf: ask them to run it. If you are the Owner, use a terminal of your own.\n",
+	} {
+		cmd := exec.Command(script)
+		cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "CALLS="+calls, "CHECK_DEPLOY_UNIT_DIR="+t.TempDir(), "CHECK_DEPLOY_SETTLE=0", "AGENT_BUS_SESSION_FILE="+session)
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), want) || !strings.Contains(string(out), "Checks: 1") {
+			t.Fatalf("session file %q: exit %v, want the selftest and %q in:\n%s", session, err, want, out)
+		}
+		if session != "" && strings.Contains(string(out), "env -u") {
+			t.Errorf("a session's shell is told how to act as the Owner:\n%s", out)
+		}
 	}
 	log, _ := os.ReadFile(calls)
 	for _, line := range strings.Split(strings.TrimSpace(string(log)), "\n") {

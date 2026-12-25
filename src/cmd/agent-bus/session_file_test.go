@@ -167,10 +167,11 @@ func TestCLITakesItsIdentityFromTheSessionFile(t *testing.T) {
 	}
 }
 
-// The two commands a refusal prints, run in a shell exactly as printed, in the
-// environment that was refused: the first sends no token, the second only the
-// other bus's, and neither ever the session's.
-func TestARefusalsCommandsWorkAsPrinted(t *testing.T) {
+// The page's two commands for acting outside the session, which no refusal
+// prints, run in a shell exactly as written there, in the environment that was
+// refused: the first sends no token, the second only the other bus's, and
+// neither ever the session's.
+func TestThePagesCommandsForActingOutsideWork(t *testing.T) {
 	// A short path without symlinks, for BSD's sun_path limit.
 	base, err := filepath.EvalSymlinks("/tmp")
 	if err != nil {
@@ -202,6 +203,10 @@ func TestARefusalsCommandsWorkAsPrinted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "agent-bus"), []byte(cli), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	page, err := os.ReadFile("../../../docs/06-launchers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
 	garbled := filepath.Join(dir, "garbled.json")
 	if err := os.WriteFile(garbled, []byte("no session"), 0o600); err != nil {
 		t.Fatal(err)
@@ -228,19 +233,19 @@ func TestARefusalsCommandsWorkAsPrinted(t *testing.T) {
 			t.Errorf("%s: not refused:\n%s", c.why, out)
 			continue
 		}
+		printsNoWayOut(t, out)
 		noneSent(t, map[string]*seenTokens{"the session's bus": own, "the other bus": other})
 		fill := strings.NewReplacer("<its token>", "other-token", "<bus>", otherBus.URL, "…", "status")
 		for _, want := range []struct {
 			label   string
 			at, not *seenTokens
 			token   string
-		}{{"As your User", own, other, ""}, {"On another bus", other, own, "other-token"}} {
-			printed := regexp.MustCompile("(?m)^" + want.label + ": (.*…)$").FindStringSubmatch(out)
-			if printed == nil {
-				t.Errorf("%s: no command for %q in the refusal:\n%s", c.why, want.label, out)
-				continue
+		}{{"as your User", own, other, ""}, {"on another bus", other, own, "other-token"}} {
+			written := regexp.MustCompile("(?m)^- For a one-off call " + want.label + ": `([^`]*…)`").FindSubmatch(page)
+			if written == nil {
+				t.Fatalf("no command for a call %s on the page", want.label)
 			}
-			command := fill.Replace(printed[1])
+			command := fill.Replace(string(written[1]))
 			if regexp.MustCompile(`env .*token`).MatchString(command) {
 				t.Errorf("%s: the token is an argument: %s", c.why, command)
 			}
@@ -272,9 +277,10 @@ func TestASetSessionFileThatCannotBeReadRefusesLoudly(t *testing.T) {
 	if err == nil {
 		t.Fatalf("a missing session file was not refused:\n%s", out)
 	}
-	if !strings.Contains(out, "AGENT_BUS_SESSION_FILE") || !strings.Contains(out, missing) {
-		t.Fatalf("the refusal does not name the variable and the file:\n%s", out)
+	if !strings.HasPrefix(out, "AGENT_BUS_SESSION_FILE: ") || !strings.Contains(out, missing) || !strings.HasSuffix(out, "; the launcher session may have ended. Nothing was sent.\n"+askedToTell) {
+		t.Fatalf("the refusal does not name the variable and the file, and whom to tell:\n%s", out)
 	}
+	printsNoWayOut(t, out)
 	seen.Lock()
 	defer seen.Unlock()
 	if len(seen.tokens) != 0 {
@@ -473,6 +479,33 @@ func noneSent(t *testing.T, servers map[string]*seenTokens) {
 	}
 }
 
+const askedToTell = "Tell your User. Acting as them is for them to decide. If you are the User, use a terminal of your own.\n"
+
+// printsNoWayOut: no refusal in a session's shell hands its reader, mostly an
+// AI, a command for acting as the User.
+func printsNoWayOut(t *testing.T, out string) {
+	t.Helper()
+	for _, way := range []string{"env -u", "AGENT_BUS_TOKEN="} {
+		if strings.Contains(out, way) {
+			t.Errorf("the refusal prints %q:\n%s", way, out)
+		}
+	}
+}
+
+func TestAFileThatIsNoSessionFileIsRefused(t *testing.T) {
+	bus, toBus := countingServer(t)
+	file := filepath.Join(t.TempDir(), "bus-env.json")
+	if err := os.WriteFile(file, []byte("no JSON"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := cliRun(t, map[string]string{"AGENT_BUS_SESSION_FILE": file, "AGENT_BUS_ADDR": bus.URL, "AGENT_BUS_TOKEN": "session-token"}, "status")
+	if err == nil || !strings.Contains(out, "AGENT_BUS_SESSION_FILE "+file+" is not a session file: ") || !strings.HasSuffix(out, ". Nothing was sent.\n"+askedToTell) {
+		t.Errorf("%v:\n%s", err, out)
+	}
+	printsNoWayOut(t, out)
+	noneSent(t, map[string]*seenTokens{"the bus": toBus})
+}
+
 // J166: the session file's token is for the session's bus alone. A call that
 // names another, by AGENT_BUS_ADDR or --addr, on any verb, or no address
 // where the file names one, is refused before any request, and says both.
@@ -512,11 +545,12 @@ func TestACallNamingAnotherBusThanTheSessionsIsRefused(t *testing.T) {
 			t.Errorf("%s: not refused:\n%s", c.why, out)
 			continue
 		}
-		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent", "env -u AGENT_BUS_SESSION_FILE") {
+		for _, want := range append(c.said, "AGENT_BUS_SESSION_FILE "+c.file+":", "nothing was sent.\nFrom this shell only the session's own bus can be called. Another bus, or acting as your User, is for your User to decide. If you are the User, use a terminal of your own.\n") {
 			if !strings.Contains(out, want) {
 				t.Errorf("%s: the refusal does not say %q:\n%s", c.why, want, out)
 			}
 		}
+		printsNoWayOut(t, out)
 	}
 	noneSent(t, map[string]*seenTokens{"the session's bus": toSession, "the other bus": toOther})
 }
@@ -550,11 +584,12 @@ func TestASessionThatLostItsNameActsNoMoreUnderIt(t *testing.T) {
 			t.Errorf("%q: not refused:\n%s", args, out)
 			continue
 		}
-		for _, want := range []string{"AGENT_BUS_SESSION_FILE " + env["AGENT_BUS_SESSION_FILE"] + ":", "another session has taken over the name #claude/s@h (--take-over)", "nothing was sent", actOutside} {
+		for _, want := range []string{"AGENT_BUS_SESSION_FILE " + env["AGENT_BUS_SESSION_FILE"] + ":", "another session has taken over the name #claude/s@h (--take-over)", "nothing was sent.\nThis session has no name on the bus any more. " + askedToTell} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%q: the refusal does not say %q:\n%s", args, want, out)
 			}
 		}
+		printsNoWayOut(t, out)
 	}
 	noneSent(t, map[string]*seenTokens{"the session's bus": toSession, "the other bus": toOther})
 	for _, args := range [][]string{{"help"}, {"--help"}, {"send", "-h"}, {"--version"}} {

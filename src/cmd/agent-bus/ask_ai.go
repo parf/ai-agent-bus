@@ -53,7 +53,7 @@ func askAICLI(args []string) error {
 		return err
 	}
 	if err := askAIIdentity(person, account.Username, os.Getuid()); err != nil {
-		return fmt.Errorf("Bus identity %s from %s is not your login %s; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\n%w", person, identitySource(), account.Username, err)
+		return notYourLogin(person, account.Username, err)
 	}
 	out, code, err := callCtx(ctx, "GET", "/ls", url.Values{"kind": {protocol.KindAgent}}, nil)
 	if err != nil {
@@ -105,6 +105,15 @@ func askAIIdentity(person, login string, uid int) error {
 		return errors.New(askai.RunnerLoginMismatch)
 	}
 	return nil
+}
+
+// notYourLogin refuses agent-bus cli. In a session's shell it prints no command
+// for acting as the User, as no refusal there does.
+func notYourLogin(person, login string, err error) error {
+	if droppedSession {
+		return fmt.Errorf("Bus identity %s from %s is not your login %s. agent-bus cli is for your User, in a terminal of their own.", person, identitySource(), login)
+	}
+	return fmt.Errorf("Bus identity %s from %s is not your login %s; run agent-bus cli in a plain terminal, or: env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN -u AGENT_BUS_ADDR agent-bus cli\n%w", person, identitySource(), login, err)
 }
 
 // Where the person's session waits to be attached. The runner derives the
@@ -236,9 +245,14 @@ func askAICall(ctx context.Context, person, runner, action string, wait time.Dur
 // sessionIdentityKeys carry a launcher session's identity, never the login's.
 var sessionIdentityKeys = []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", "AGENT_BUS_NAME"}
 
+// droppedSession says that this process was started in a session's shell,
+// after dropSessionIdentity has removed every other trace of it.
+var droppedSession bool
+
 // dropSessionIdentity makes agent-bus cli the login's own: run inside an AI
 // session, it reaches the bus as the login, on its account socket.
 func dropSessionIdentity() {
+	droppedSession = os.Getenv("AGENT_BUS_SESSION_FILE") != ""
 	for _, key := range sessionIdentityKeys {
 		os.Unsetenv(key)
 	}
