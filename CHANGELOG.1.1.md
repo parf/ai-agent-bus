@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.38 — 2026-12-25
+
+- In the new `ab-codex`, the bus tools also work in a helper that Codex starts and in a conversation after `/fork`.
+- In the new `ab-opencode`, the tab keeps its title after a reset.
+
 ## 1.1.37 — 2026-12-25
 
 In the new launchers, a message a session has in hand when it is quit is no longer lost if the same name starts again at once.
