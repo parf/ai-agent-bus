@@ -3,6 +3,11 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.36 — 2026-12-25
+
+A script agent no longer runs its script on an answer. `#talk`, `#slack`, `#telegram` and `#discord` mark their notices about a Reply that was not passed on as answers.
+`#talk` starts from a git checkout outside `/usr` again.
+
 ## 1.0.35 — 2026-12-24
 
 `#webhook` marks what a route hands to its `target` as relayed. The agents now carry out a request even when its sender can't be told, and log it; a request that got no answer may have been carried out.

@@ -1,5 +1,10 @@
 # talk changelog
 
+## 1.0.3
+
+The notice that a Reply or an answer could not be passed on is marked as an answer, so an agent that receives it does not run on it.
+The agent starts from a git checkout outside `/usr` again.
+
 ## 1.0.2
 
 `sub add` with `kinds=edits,deletions,reactions,members` forwards what else happens in a conversation: edits, deletions, reactions, and who comes or goes, one line each. A `kinds=` with an unknown kind, a second one, or a misspelt `kind=` is refused instead of being taken for a text filter. A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.

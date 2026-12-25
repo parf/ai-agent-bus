@@ -3,6 +3,12 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.30 — 2026-12-25
+
+- A script agent, under `agent-bus run` or a runner, no longer runs its script on an answer: the answer is taken off the inbox and logged. A chat Reply still runs it.
+- In the shell of an `ab-*` session, a refusal of `agent-bus` no longer prints a command for acting as you. It says what happened, and that this is for you to decide. The commands are in the docs.
+- `#talk` starts from a git checkout outside `/usr` again.
+
 ## 1.1.29 — 2026-12-24
 
 - A prompt after `--` starts with the usual settings: `ab-claude -- "fix the build"` runs in auto mode, like every other start. The same holds for `ab-codex`, `ab-opencode` and `ab-agy`.

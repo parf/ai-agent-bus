@@ -1,5 +1,9 @@
 # telegram changelog
 
+## 1.0.12
+
+The notice that a Reply or an answer could not be passed on is marked as an answer, so an agent that receives it does not run on it.
+
 ## 1.0.11
 
 `sub add` refuses a filter that starts with `kinds=`.
