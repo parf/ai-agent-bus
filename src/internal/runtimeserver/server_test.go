@@ -61,6 +61,15 @@ func standIn(kind string, args []string) {
 	case "environment":
 		fmt.Printf("%q\n", os.Environ())
 		listen("127.0.0.1:0")
+	case "socket": // its file is there before it listens
+		fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		if err == nil {
+			err = syscall.Bind(fd, &syscall.SockaddrUnix{Name: args[0]})
+		}
+		time.Sleep(300 * time.Millisecond)
+		if err = errors.Join(err, syscall.Listen(fd, 8)); err != nil {
+			panic(err)
+		}
 	case "closes":
 		l := listen("127.0.0.1:0")
 		<-told
@@ -133,6 +142,42 @@ func TestServerRunsUntilItIsStopped(t *testing.T) {
 				t.Fatal("it still listens")
 			}
 		})
+	}
+}
+
+func TestServerOnASocket(t *testing.T) {
+	dir, err := os.MkdirTemp("", "rs-") // t.TempDir may be too long for a socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	socket := filepath.Join(dir, "s")
+	o := options(t, "socket", socket)
+	o.Socket = socket
+	s, err := Start(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if c, err := net.Dial("unix", socket); err != nil || s.URL != "unix://"+socket || s.Check() != nil {
+		t.Fatalf("at %s: %v, %v", s.URL, err, s.Check())
+	} else {
+		c.Close()
+	}
+	s.Stop()
+	if s.Check() == nil {
+		t.Error("it is still said to run")
+	}
+	o = options(t, "socket", socket)
+	o.Socket = filepath.Join(dir, strings.Repeat("x", socketMost-len(dir)))
+	if s, err := Start(t.Context(), o); err == nil || !strings.Contains(err.Error(), "set TMPDIR to a shorter folder") {
+		if err == nil {
+			s.Stop()
+		}
+		t.Errorf("a path too long by one: %v", err)
+	}
+	if _, err := os.Stat(o.Log); err == nil {
+		t.Error("the server was started all the same")
 	}
 }
 

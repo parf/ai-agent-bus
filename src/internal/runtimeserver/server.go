@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"net/url"
 	"os"
@@ -32,7 +33,13 @@ type Options struct {
 	Log     string // the file its output goes to, made here; it must not exist
 	Prefix  string // what stands before the address in the line that names it
 	Scheme  string // of that address
+	// Socket is the path of the Unix socket that Command makes the server listen on,
+	// instead of a port that it names in a line. Its folder is the person's alone.
+	Socket string
 }
+
+// socketMost is how long a socket's path can be here: 107 bytes, on a Mac 103.
+const socketMost = len(syscall.RawSockaddrUnix{}.Path) - 1
 
 // Server is a running one. It has a process group of its own, so that Ctrl-C in
 // the terminal does not reach it.
@@ -48,6 +55,9 @@ type Server struct {
 // Start runs the server and returns once it listens. When it fails, nothing of
 // the server is left but its log, which the error names.
 func Start(ctx context.Context, o Options) (*Server, error) {
+	if len(o.Socket) > socketMost {
+		return nil, fmt.Errorf("the path of the %s's socket is longer than the %d characters that this system allows; set TMPDIR to a shorter folder: %s", o.Name, socketMost, o.Socket)
+	}
 	log, err := os.OpenFile(o.Log, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
@@ -93,6 +103,14 @@ func Start(ctx context.Context, o Options) (*Server, error) {
 
 // find sets where the server listens, once it has said so and the kernel agrees.
 func (s *Server) find() error {
+	if s.o.Socket != "" {
+		// Not by the file: that is there a moment before anybody listens.
+		if c, err := net.DialTimeout("unix", s.o.Socket, lookEvery); err == nil {
+			c.Close()
+			s.URL = "unix://" + s.o.Socket
+		}
+		return nil
+	}
 	text, err := readUpTo(s.o.Log, logMost)
 	if err != nil {
 		return err
@@ -115,6 +133,9 @@ func (s *Server) Check() error {
 	case <-s.done:
 		return fmt.Errorf("the %s has ended", s.o.Name)
 	default:
+	}
+	if s.o.Socket != "" {
+		return nil // nobody else can put one there
 	}
 	ours, err := listens(s.at, s.cmd.Process.Pid)
 	if err == nil && !ours {
