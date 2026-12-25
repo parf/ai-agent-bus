@@ -38,8 +38,12 @@ func (b *Backend) paid(to identity, id string) {
 	}
 }
 
-// settle tells the bus what s's name still owes it, before s's client closes.
+// settle tells the bus what s's name still owes it, before s's client closes. One that
+// only stood beside the reader leaves that to the reader.
 func (s *Session) settle() {
+	if !s.hadTurn() {
+		return
+	}
 	id := s.b.owing(s.id)
 	if id == "" {
 		return

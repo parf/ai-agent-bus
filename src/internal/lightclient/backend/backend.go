@@ -132,9 +132,10 @@ type Backend struct {
 	stopping bool
 	stopBy   time.Time // when a planned stop is over, whatever is open
 	conns    int
-	quiet    time.Time // since when there is no connection
-	sessions map[identity]*Session
-	owed     map[identity]string // what the bus is to hear is done with (owed.go)
+	quiet    time.Time               // since when there is no connection
+	sessions map[identity]*Session   // who reads each inbox
+	beside   map[identity][]*Session // the other connectors of such a session (beside.go)
+	owed     map[identity]string     // what the bus is to hear is done with (owed.go)
 	held     map[holder]*held
 	wake     chan struct{} // conns or held changed
 	done     sync.WaitGroup
@@ -175,7 +176,7 @@ func New(o Options) *Backend {
 		o.Log = io.Discard
 	}
 	return &Backend{opts: o, peer: link.PeerUID, quiet: time.Now(),
-		sessions: map[identity]*Session{}, owed: map[identity]string{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
+		sessions: map[identity]*Session{}, beside: map[identity][]*Session{}, owed: map[identity]string{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
 }
 
 // Run serves the listening socket this process was started with, until it has
@@ -270,6 +271,9 @@ func (b *Backend) Serve(ctx context.Context, l *net.UnixListener) error {
 		sessions := make([]*Session, 0, len(b.sessions))
 		for _, s := range b.sessions {
 			sessions = append(sessions, s)
+		}
+		for _, beside := range b.beside {
+			sessions = append(sessions, beside...)
 		}
 		b.mu.Unlock()
 		if cutOff {

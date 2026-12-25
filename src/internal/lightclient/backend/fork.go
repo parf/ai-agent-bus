@@ -57,7 +57,7 @@ func (s *Session) NameFree() {
 
 // InboxHeld says whether somebody else reads this session's inbox, so that a
 // tool can say why nothing arrives.
-func (s *Session) InboxHeld() bool { return s.elsewhere.Load() }
+func (s *Session) InboxHeld() bool { return s.reader().elsewhere.Load() }
 
 // fork asks the launcher for a name for a session whose own is held. It
 // returns the refusal that sends the session to it, or nil when the session is

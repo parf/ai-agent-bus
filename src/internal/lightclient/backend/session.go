@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,9 +70,11 @@ type Session struct {
 	elsewhere atomic.Bool // somebody else reads its inbox
 	followed  atomic.Bool // it is replaced by a connector of its own session
 	reading   bool        // its inbox is being read; under b.mu
+	parting   bool        // it is leaving its name with all of its session (part); under b.mu
 
 	work    sync.WaitGroup // requests being answered, and the inbox loop
 	slots   chan struct{}
+	turn    chan struct{} // it is the one that reads its session's inbox (beside.go)
 	unread  chan struct{} // the inbox loop has ended
 	greeted chan struct{} // Attached is sent; nothing may come before it
 	read    chan struct{} // the reader has returned
@@ -157,7 +160,7 @@ func (b *Backend) admit(c *net.UnixConn, conn *link.Conn) (s *Session, err error
 		return nil, refusal{link.LevelRefusal(a.Level)}
 	}
 	s = &Session{b: b, attach: a, conn: conn, gone: func() bool { return hungUp(c) }, ready: make(chan struct{}), quiet: make(chan struct{}),
-		greeted: make(chan struct{}), unread: make(chan struct{}), read: make(chan struct{}), slots: make(chan struct{}, inFlight),
+		greeted: make(chan struct{}), turn: make(chan struct{}), unread: make(chan struct{}), read: make(chan struct{}), slots: make(chan struct{}, inFlight),
 		ended: make(chan struct{}), confirmed: make(chan struct{}, 1), answers: map[uint64]chan bool{},
 		dropped: map[uint64]bool{}, asks: map[string]*followUp{}}
 	if a.Attachment == "" || len(a.Attachment) > 128 {
@@ -200,7 +203,8 @@ func (b *Backend) admit(c *net.UnixConn, conn *link.Conn) (s *Session, err error
 	return s, nil
 }
 
-// enrol makes s the one attachment of its identity.
+// enrol makes s the one attachment of its identity, or puts it beside the others of
+// its session.
 func (b *Backend) enrol(s *Session) error {
 	for {
 		b.mu.Lock()
@@ -208,19 +212,22 @@ func (b *Backend) enrol(s *Session) error {
 			b.mu.Unlock()
 			return refuse(link.CodeStopping, "this backend is leaving; attach again")
 		}
-		old := b.sessions[s.id]
-		if old == nil {
+		all := b.all(s.id)
+		own := slices.IndexFunc(all, func(o *Session) bool { return o.attach.Attachment == s.attach.Attachment })
+		if len(all) == 0 || own < 0 && standsBeside(all[0].attach, s.attach) {
 			s.ctx, s.cancel = context.WithCancelCause(context.Background())
 			s.taking, s.enough = context.WithCancel(s.ctx)
-			b.sessions[s.id] = s
-			b.passOn(s)
-			if b.draining {
-				s.enough()
+			var err error
+			if len(all) == 0 {
+				b.reads(s)
+			} else {
+				err = b.join(s)
 			}
 			b.mu.Unlock()
-			return nil
+			return err
 		}
 		b.mu.Unlock()
+		old := all[max(own, 0)]
 		if old.endsIn(goneWait) { // a connector that has just gone does not hold its name
 			continue
 		}
@@ -256,9 +263,14 @@ func (b *Backend) enrol(s *Session) error {
 		if sameSession(old.attach, s.attach) { // as after /mcp with one that hangs
 			old.followed.Store(true)
 		}
-		old.cancel(refuse(link.CodeReplaced, "another connector took %s over", s.id.name))
-		if !old.endsIn(b.opts.endWait) {
-			return refuse(link.CodeInUse, "%s's last session is still ending", s.id.name)
+		all = b.part(old)
+		for _, o := range all {
+			o.cancel(refuse(link.CodeReplaced, "another connector took %s over", s.id.name))
+		}
+		for end := time.Now().Add(b.opts.endWait); len(all) > 0; all = all[1:] {
+			if !all[0].endsIn(time.Until(end)) {
+				return refuse(link.CodeInUse, "%s's last session is still ending", s.id.name)
+			}
 		}
 	}
 }
@@ -305,7 +317,7 @@ func (s *Session) tearDown(c *net.UnixConn) {
 			go s.b.watch(s.holder(), h, s.attach)
 		}
 	}
-	delete(s.b.sessions, s.id)
+	s.b.leaves(s)
 	s.b.mu.Unlock()
 	func() {
 		defer func() {
@@ -461,7 +473,7 @@ func mark(text string) []byte { return []byte(fmt.Sprintf("%-*s", markSize, text
 
 // written says whether this connector was ever written a message, by any backend.
 func (s *Session) written() bool {
-	v, _ := s.State(deliveredKey)
+	v, _ := s.own(deliveredKey)
 	return string(v) != string(mark(nothing))
 }
 
@@ -550,6 +562,13 @@ func (s *Session) sorry(id json.RawMessage, text string) error {
 // inbox delivers messages one at a time. Nothing is taken before the runtime
 // can show it, and nothing more is taken until the last one is confirmed.
 func (s *Session) inbox() {
+	select {
+	case <-s.turn:
+	case <-s.taking.Done():
+		if !s.hadTurn() { // else there may be a message in hand, for which a planned stop waits
+			return
+		}
+	}
 	h := s.b.waiting(s.holder())
 	enough := s.taking.Done()
 	if h != nil { // a planned stop waits for this one
@@ -570,7 +589,7 @@ func (s *Session) inbox() {
 	if h != nil {
 		// Taken for this session by an earlier attachment and never confirmed.
 		// Its mark in the restored state means the runtime was written it.
-		if v, _ := s.State(deliveredKey); string(v) == h.mark {
+		if v, _ := s.own(deliveredKey); string(v) == h.mark {
 			s.has(h)
 		} else if !s.deliver(h) {
 			return
@@ -605,7 +624,7 @@ func (s *Session) inbox() {
 			// Handed out again by the bus, after an earlier backend took it and
 			// ended without a word, or after a restart of the bus that does not
 			// say so: its mark says whether the runtime has it.
-			if v, _ := s.State(deliveredKey); string(v) == h.mark {
+			if v, _ := s.own(deliveredKey); string(v) == h.mark {
 				s.has(h)
 				continue
 			}
@@ -803,8 +822,16 @@ func (s *Session) Save(c link.Change) error {
 	return s.save(c)
 }
 
-// State is one entry of the session's state.
+// State is one entry of the session's state: this connector's, or else that of the one
+// that reads the inbox, where the messages pushed to the session left theirs.
 func (s *Session) State(key string) ([]byte, bool) {
+	if v, ok := s.own(key); ok {
+		return v, true
+	}
+	return s.reader().own(key)
+}
+
+func (s *Session) own(key string) ([]byte, bool) {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	return s.state.Get(key)
