@@ -20,14 +20,15 @@ const password = "the-password"
 // fake answers as OpenCode 2 does: under /api, with the answer under "data". It
 // refuses what OpenCode would not understand.
 type fake struct {
-	asked   []string
-	prompts []map[string]any
-	list    string
-	broken  map[string]int // status by path
+	asked    []string
+	prompts  []map[string]any
+	list     string
+	broken   map[string]int // status by path
+	password string
 }
 
 func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if user, pass, _ := r.BasicAuth(); user != "opencode" || pass != password {
+	if user, pass, _ := r.BasicAuth(); user != "opencode" || pass != f.password {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -66,6 +67,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func client(t *testing.T, f *fake) *Client {
+	f.password = password
 	server := httptest.NewServer(f)
 	t.Cleanup(server.Close)
 	return New(server.URL, password, func() error { return nil })

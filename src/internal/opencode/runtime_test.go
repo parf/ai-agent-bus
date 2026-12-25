@@ -1,0 +1,174 @@
+package opencode
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/parf/ai-agent-bus/internal/launcher"
+)
+
+// The test's own program stands in for OpenCode's server.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		serve()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func serve() {
+	if want := Serve("")[1:]; !slices.Equal(os.Args[1:], want) {
+		fmt.Printf("no such arguments: %q\n", os.Args[1:])
+		os.Exit(2)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		panic(err)
+	}
+	f := &fake{list: `[{"id":"ses_1","title":"A title"}]`, password: os.Getenv("OPENCODE_SERVER_PASSWORD"), broken: map[string]int{}}
+	if os.Getenv("STAND_IN") == "old" {
+		f.broken["/api/config"] = http.StatusNotFound
+	}
+	dir, _ := os.Getwd()
+	fmt.Printf("in %s with %q\nserver listening on http://%s\n", dir, os.Environ(), l.Addr())
+	http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Println("asked", r.Method, r.URL.Path)
+		f.ServeHTTP(w, r)
+	}))
+}
+
+func opened(t *testing.T, args ...string) (r *Runtime, log string) {
+	t.Helper()
+	r, place := closed(t, args...)
+	if err := r.Open(t.Context(), place); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close() })
+	return r, filepath.Join(filepath.Dir(strings.TrimPrefix(place.Settings[0], "AGENT_BUS_SESSION_FILE=")), "server.log")
+}
+
+func closed(t *testing.T, args ...string) (*Runtime, launcher.Place) {
+	t.Helper()
+	run := filepath.Join(t.TempDir(), "run")
+	if err := os.Mkdir(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := append(os.Environ(), "AGENT_BUS_TOKEN=the-person's", "AGENT_BUS_NAME=#outer", "AB_TAB_TITLE=x")
+	return NewRuntime(os.Args[0], dir, args, env, []string{"/bin/agent-bus", "connector"}),
+		launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}}
+}
+
+func asked(t *testing.T, log string) (out []string) {
+	text, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(text)) {
+		if what, ok := strings.CutPrefix(line, "asked "); ok && !strings.Contains(what, "/api/config") {
+			out = append(out, strings.TrimSpace(what))
+		}
+	}
+	return out
+}
+
+func TestRuntime(t *testing.T) {
+	r, log := opened(t, "--model", "m", "--prompt", "one", "--auto", "--", "two")
+	list, err := r.Sessions(t.Context())
+	if want := []launcher.Session{{ID: "ses_1", Title: "A title"}}; err != nil || !reflect.DeepEqual(list, want) {
+		t.Fatalf("got %v, %v", list, err)
+	}
+	if s, err := r.New(t.Context(), ""); err != nil || s.ID != "ses_new" {
+		t.Fatalf("got %v, %v", s, err)
+	}
+	// A reset: the old turn has ended before there is a new conversation.
+	if s, err := r.New(t.Context(), "ses_1"); err != nil || s.ID != "ses_new" {
+		t.Fatalf("got %v, %v", s, err)
+	}
+	if got, want := asked(t, log), []string{"GET /api/session", "POST /api/session", "POST /api/session/ses_1/interrupt", "POST /api/experimental/session/ses_1/wait", "POST /api/session"}; !slices.Equal(got, want) {
+		t.Errorf("asked %q", got)
+	}
+	// It never made a new one beside a turn that goes on.
+	if s, err := r.New(t.Context(), "ses_unknown"); err == nil {
+		t.Errorf("got %v", s)
+	}
+	for first, want := range map[bool][]string{true: {"--model", "m", "--prompt", "one", "--auto", "--", "two"}, false: {"--model", "m", "--auto"}} {
+		cmd, err := r.Command(launcher.Session{ID: "ses_2"}, []string{"AGENT_BUS_NAME=#me"}, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want = append([]string{os.Args[0], "--server", r.server.URL, "--session", "ses_2"}, want...); !slices.Equal(cmd.Args, want) || cmd.Dir != r.dir {
+			t.Errorf("first %v: %q in %s", first, cmd.Args, cmd.Dir)
+		}
+		if n := len(cmd.Env); cmd.Env[n-2] != "AGENT_BUS_NAME=#me" || cmd.Env[n-1] != "OPENCODE_SERVER_PASSWORD="+r.password {
+			t.Errorf("first %v: its environment ends with %q", first, cmd.Env[n-2:])
+		}
+		if env := strings.Join(cmd.Env, "\n"); strings.Contains(env, "the-person's") || strings.Contains(env, "#outer") || strings.Contains(env, "AB_TAB_TITLE") {
+			t.Errorf("first %v: the outer launcher's settings are in %q", first, cmd.Env)
+		}
+	}
+	text, _ := os.ReadFile(log)
+	begin, _, _ := strings.Cut(string(text), "\n")
+	if !strings.HasPrefix(begin, "in "+r.dir+" with ") || !strings.Contains(begin, `"PWD=`+r.dir+`"`) || strings.Contains(begin, "the-person's") || strings.Contains(begin, "#outer") {
+		t.Errorf("the server is %s", begin)
+	}
+}
+
+func TestResetOfAnUnclearCommandLine(t *testing.T) {
+	r, _ := opened(t, "--unknown", "value-or-prompt")
+	if _, err := r.Command(launcher.Session{ID: "ses_1"}, nil, true); err != nil {
+		t.Error(err)
+	}
+	if cmd, err := r.Command(launcher.Session{ID: "ses_1"}, nil, false); err == nil || strings.Contains(err.Error(), "value-or-prompt") {
+		t.Errorf("got %v, %v", cmd, err)
+	}
+}
+
+func TestRuntimeEnds(t *testing.T) {
+	r, _ := opened(t)
+	select {
+	case <-r.Down():
+		t.Fatal("it is down")
+	default:
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-r.Down():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server outlived its session")
+	}
+	if _, err := r.Sessions(t.Context()); err == nil {
+		t.Error("a password went to a port that is nobody's")
+	}
+}
+
+func TestOpenFails(t *testing.T) {
+	t.Setenv("STAND_IN", "old") // OpenCode 1 has another server
+	r, place := closed(t)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 700*time.Millisecond, fmt.Errorf("not ready"))
+	defer cancel()
+	err := r.Open(ctx, place)
+	if err == nil || !strings.Contains(err.Error(), "not ready; its log: ") {
+		t.Fatalf("got %v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Error(err)
+	}
+	if strings.Contains(err.Error(), r.password) {
+		t.Errorf("the password is in %q", err)
+	}
+}

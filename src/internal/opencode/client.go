@@ -1,5 +1,5 @@
 // Package opencode is what an ab-opencode start needs of OpenCode itself: its
-// server's requests about conversations. It knows nothing of the bus.
+// server, its conversations and its programs. The launcher does the rest.
 package opencode
 
 import (

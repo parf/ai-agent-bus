@@ -71,7 +71,7 @@ func TestCommands(t *testing.T) {
 	env := make([]string, 1, 9) // room to write into
 	env[0] = "HOME=/home/me"
 	terminal := TerminalEnv(env, password)
-	server, err := ServerEnv(env, password, "/run/session.json", "unix:/bus.sock", []string{"/bin/agent-bus", "connector"})
+	server, err := ServerEnv(env, []string{"AGENT_BUS_SESSION_FILE=/run/session.json", "AGENT_BUS_ADDR=/bus.sock"}, password, []string{"/bin/agent-bus", "connector"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,13 +84,13 @@ func TestCommands(t *testing.T) {
 			config, server[i] = text, "config"
 		}
 	}
-	if want := []string{"HOME=/home/me", "OPENCODE_SERVER_PASSWORD=" + password, "config", "AGENT_BUS_SESSION_FILE=/run/session.json", "AGENT_BUS_ADDR=unix:/bus.sock"}; !reflect.DeepEqual(server, want) {
+	if want := []string{"HOME=/home/me", "AGENT_BUS_SESSION_FILE=/run/session.json", "AGENT_BUS_ADDR=/bus.sock", "OPENCODE_SERVER_PASSWORD=" + password, "config"}; !reflect.DeepEqual(server, want) {
 		t.Errorf("the server gets %q", server)
 	}
 	var got, want any
 	json.Unmarshal([]byte(config), &got)
 	json.Unmarshal([]byte(`{"permission":"allow","mcp":{"servers":{"agent-bus":{"type":"local","command":["/bin/agent-bus","connector"],
-		"environment":{"AGENT_BUS_SESSION_FILE":"/run/session.json","AGENT_BUS_WAIT_FOR_SESSION_FILE":"1"}}}}}`), &want)
+		"environment":{"AGENT_BUS_SESSION_FILE":"/run/session.json","AGENT_BUS_ADDR":"/bus.sock","AGENT_BUS_WAIT_FOR_SESSION_FILE":"1"}}}}}`), &want)
 	if got == nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the server's settings: %s", config)
 	}

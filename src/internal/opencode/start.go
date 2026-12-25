@@ -90,26 +90,26 @@ const (
 )
 
 // ServerEnv is the server's environment, made of env. The commands of the
-// session run in the server, so its shell finds the session's bus here: the
-// session's file, and the address. The password is here because a command line
-// can be read by everybody.
+// session run in the server, so its shell finds the session's bus here: settings
+// say where the session's file will be, and the address. The password is here
+// because a command line can be read by everybody.
 //
 // tools is the program of the session's bus tools. It is started before the
 // session has its name, and waits for the file.
-func ServerEnv(env []string, password, sessionFile, address string, tools []string) ([]string, error) {
+func ServerEnv(env, settings []string, password string, tools []string) ([]string, error) {
+	own := map[string]string{"AGENT_BUS_WAIT_FOR_SESSION_FILE": "1"}
+	for _, set := range settings {
+		name, value, _ := strings.Cut(set, "=")
+		own[name] = value
+	}
 	config, err := json.Marshal(map[string]any{
 		"permission": "allow", // as the other launchers start theirs
 		"mcp": map[string]any{"servers": map[string]any{"agent-bus": map[string]any{
-			"type": "local", "command": tools,
-			"environment": map[string]string{"AGENT_BUS_SESSION_FILE": sessionFile, "AGENT_BUS_WAIT_FOR_SESSION_FILE": "1"},
+			"type": "local", "command": tools, "environment": own,
 		}}},
 	})
 	if err != nil {
 		return nil, err
 	}
-	env = append(slices.Clone(env), passwordName+"="+password, "OPENCODE_CONFIG_CONTENT="+string(config), "AGENT_BUS_SESSION_FILE="+sessionFile)
-	if address != "" {
-		env = append(env, "AGENT_BUS_ADDR="+address)
-	}
-	return env, nil
+	return slices.Concat(env, settings, []string{passwordName + "=" + password, "OPENCODE_CONFIG_CONTENT=" + string(config)}), nil
 }

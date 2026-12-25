@@ -16,8 +16,8 @@ import { localAddress } from "./local.ts";
 type Env = Record<string, string | undefined>;
 export const REFUSED = 97;
 const HERE = import.meta.path;
-/** The Go launcher until `agent-bus launcher` is there (internal/launcher/trial-launcher, ab-claude-go and ab-agy-go). */
-const TRIAL = "trial-launcher", GO = [TRIAL, "ab-claude-go", "ab-agy-go"];
+/** The Go launcher until `agent-bus launcher` is there (internal/launcher/trial-launcher, ab-claude-go, ab-agy-go and ab-opencode-go). */
+const TRIAL = "trial-launcher", GO = [TRIAL, "ab-claude-go", "ab-agy-go", "ab-opencode-go"];
 
 /** Where the system goes for `path`: every link is followed before a `..` after it, and parts may be missing. */
 function real(path: string): string {
@@ -137,7 +137,7 @@ const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 export const guarded = (program: string, ...args: string[]): string[] =>
   ["/bin/sh", "-c", `PATH=$(${quoted(process.execPath)} ${quoted(HERE)} "$0" "$@") || exit ${REFUSED}; exec "$0" "$@"`, program, ...args];
 
-const COMMANDS = /^(agent-bus|trial-launcher|ab-((claude|agy)(-go)?|codex|opencode))$/;
+const COMMANDS = /^(agent-bus|trial-launcher|ab-((claude|agy|opencode)(-go)?|codex))$/;
 
 // Asking for the version or the help reaches no bus, except from the trial program, which knows neither.
 const shim = (name: string, program: string) => {

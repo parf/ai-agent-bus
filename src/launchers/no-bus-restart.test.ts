@@ -193,7 +193,7 @@ test("the guard goes by the address a program would really reach, and never lets
   const beyond = asked("agent-bus", { AB_TEST_BUS: join(dir, "run/agent-bus/bus.sock") });
   expect([beyond.exitCode, beyond.stderr.toString().includes(`would reach ${socket}`)]).toEqual([REFUSED, true]);
   // The Go launcher's trial program searches as agent-bus does, but knows neither --addr nor a session's file.
-  for (const go of ["trial-launcher", "ab-claude-go", "ab-agy-go"]) expect(asked(go).exitCode).toBe(REFUSED);
+  for (const go of ["trial-launcher", "ab-claude-go", "ab-agy-go", "ab-opencode-go"]) expect(asked(go).exitCode).toBe(REFUSED);
   const trial = (more: Record<string, string>, ...args: string[]) => refusal({ ...env, AGENT_BUS_SESSION_FILE: session, AB_TEST_BUS: "http://127.0.0.1:1", ...more }, "trial-launcher", other, args) ?? "passed";
   expect(trial({}, "--addr=http://127.0.0.1:1")).toContain(`would reach ${join(dir, "run/agent-bus/bus.sock")}`);
   expect(trial({ AGENT_BUS_ADDR: "http://127.0.0.1:2" })).toContain("would reach http://127.0.0.1:2");
@@ -293,7 +293,7 @@ test("a launcher or agent-bus started in a test session's shell without the addr
   const build = join(dir, "build"), typed = join(dir, "typed"), kept = join(dir, "kept"), done = join(dir, "cli");
   mkdirSync(build);
   for (const runtime of ["claude", "codex", "opencode", "agy"]) symlinkSync(join(import.meta.dir, `ab-${runtime}`), join(build, `ab-${runtime}`));
-  for (const go of ["trial-launcher", "ab-claude-go", "ab-agy-go"]) writeFileSync(join(build, go), `#!/bin/sh\necho trial "$@" >> '${done}'\n`, { mode: 0o700 });
+  for (const go of ["trial-launcher", "ab-claude-go", "ab-agy-go", "ab-opencode-go"]) writeFileSync(join(build, go), `#!/bin/sh\necho trial "$@" >> '${done}'\n`, { mode: 0o700 });
   writeFileSync(join(build, "agent-bus"), `#!/bin/sh\necho "$@" >> '${done}'\n`, { mode: 0o700 });
   const copy = guardedBuild(build, join(dir, "copy"));
   const lost = "env -u AGENT_BUS_ADDR -u AGENT_BUS_SESSION_FILE";
@@ -301,8 +301,8 @@ test("a launcher or agent-bus started in a test session's shell without the addr
 [ "$1" = plugin ] && exit 0
 [ "$1" = conversations ] && exit 0
 echo "\${AGENT_BUS_SESSION_FILE:-none}" > '${kept}'
-for x in ab-claude ab-codex ab-opencode ab-agy trial-launcher ab-claude-go ab-agy-go 'agent-bus status'; do ${lost} ${copy}/$x >> '${typed}' 2>&1; echo "$x $?" >> '${typed}'; done
-for x in ab-claude trial-launcher ab-claude-go ab-agy-go 'agent-bus status' 'agent-bus cli'; do ${lost} $x >> '${typed}' 2>&1; echo "by name: $x $?" >> '${typed}'; done
+for x in ab-claude ab-codex ab-opencode ab-agy trial-launcher ab-claude-go ab-agy-go ab-opencode-go 'agent-bus status'; do ${lost} ${copy}/$x >> '${typed}' 2>&1; echo "$x $?" >> '${typed}'; done
+for x in ab-claude trial-launcher ab-claude-go ab-agy-go ab-opencode-go 'agent-bus status' 'agent-bus cli'; do ${lost} $x >> '${typed}' 2>&1; echo "by name: $x $?" >> '${typed}'; done
 env -u AGENT_BUS_ADDR agent-bus cli >> '${typed}' 2>&1; echo "with the session's file: agent-bus cli $?" >> '${typed}'
 ${copy}/agent-bus kept; ${lost} ${copy}/agent-bus --version
 for x in --help --version; do ${lost} trial-launcher $x >> '${typed}' 2>&1; echo "trial-launcher $x $?" >> '${typed}'; done
@@ -326,9 +326,9 @@ exit 0
     clearTimeout(timer);
     expect(await proc.exited, text).toBe(0);
     const said = readFileSync(typed, "utf8");
-    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "trial-launcher", "ab-claude-go", "ab-agy-go", "agent-bus status",
-      "by name: ab-claude", "by name: trial-launcher", "by name: ab-claude-go", "by name: ab-agy-go", "by name: agent-bus status", "by name: agent-bus cli", "with the session's file: agent-bus cli", "trial-launcher --help", "trial-launcher --version"].map(x => `${x} ${REFUSED}`));
-    expect(said.split("would reach").length).toBe(18);
+    expect(said.split("\n").filter(l => / \d+$/.test(l))).toEqual(["ab-claude", "ab-codex", "ab-opencode", "ab-agy", "trial-launcher", "ab-claude-go", "ab-agy-go", "ab-opencode-go", "agent-bus status",
+      "by name: ab-claude", "by name: trial-launcher", "by name: ab-claude-go", "by name: ab-agy-go", "by name: ab-opencode-go", "by name: agent-bus status", "by name: agent-bus cli", "with the session's file: agent-bus cli", "trial-launcher --help", "trial-launcher --version"].map(x => `${x} ${REFUSED}`));
+    expect(said.split("would reach").length).toBe(20);
     // With the session's file it is the test's bus; the version needs none.
     expect(readFileSync(kept, "utf8")).not.toBe("none\n");
     expect(readFileSync(done, "utf8")).toBe("kept\n--version\n");
