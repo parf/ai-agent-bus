@@ -224,7 +224,7 @@ function transcript(): string {
   return readdirSync(dir).flatMap(d => readdirSync(join(dir, d)).filter(f => f.endsWith(".jsonl")).map(f => readFileSync(join(dir, d, f), "utf8"))).join("\n");
 }
 async function reading() {
-  await until(async () => { try { return !!(await owner.ls()).find(r => r.name === name)?.reading; } catch { return false; } }, "session inbox has its reader again", 30000);
+  await until(async () => { try { return !!(await owner.ls()).find(r => r.name === name)?.readers; } catch { return false; } }, "session inbox has its reader again", 30000);
 }
 
 // ---- launch ----------------------------------------------------------------
@@ -241,7 +241,7 @@ async function started() {
   await until(async () => {
     if (live && !confirmed && flat().includes("Iamusingthisforlocaldevelopment")) { confirmed = true; await Bun.sleep(500); proc!.terminal!.write("\r"); }
     const tui = runtime === "codex" ? output.includes("Ask Codex") : runtime === "opencode" ? output.includes("commands") : true;
-    return tui && !!(await owner.ls()).find(r => r.name === name)?.reading;
+    return tui && !!(await owner.ls()).find(r => r.name === name)?.readers;
   }, "native TUI and inbox reader ready", 90000);
 }
 async function type(text: string) {
@@ -357,7 +357,7 @@ try {
   check(proc!.exitCode === null, "runtime TUI stays open after its MCP face is killed");
   if (live) {
     check(said("to restore it, type /mcp in this session, select agent-bus and choose Reconnect"), "the report says how to restore it");
-    check(!(await owner.ls()).find(r => r.name === name)?.reading, "the inbox has no reader while the face is down");
+    check(!(await owner.ls()).find(r => r.name === name)?.readers, "the inbox has no reader while the face is down");
     await followClaudeRecovery();
   } else check(said(runtime === "codex" ? "reloading the agent-bus MCP server" : "reconnecting the agent-bus MCP server"), "the launcher restores the face through the runtime");
   await until(() => said("the agent-bus MCP server is back; bus delivery resumed"), "the launcher reports the face back", 60000);
