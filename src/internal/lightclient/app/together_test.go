@@ -100,9 +100,9 @@ func (w *world) stream(what string, to ...*claude) (end func() []string) {
 }
 
 // Messages come all the time while the name changes hands. The one that the
-// holder has in hand at that moment can be lost: whether its Claude was shown it
-// is not known, so nobody else gets it. The light client says so in its log,
-// today's face does not. No other message may be missing, and none comes twice.
+// holder has in hand at that moment can be missing: it is lost, or the bus hands
+// it out again, to today's face only after a minute. The light client says so in
+// its log, today's face does not. No other one may be missing, and none comes twice.
 func TestEitherFaceTakesANameOverFromTheOther(t *testing.T) {
 	for what, faces := range map[string][2]func(*claude){"new from today's": {todays, light}, "today's from new": {light, todays}, "new from new": {light, light}} {
 		t.Run(what, func(t *testing.T) {
@@ -144,7 +144,7 @@ func TestEitherFaceTakesANameOverFromTheOther(t *testing.T) {
 				}
 				// The line does not say which message, and few runs lose one:
 				// TestAnIdleBackendLeavesUnlessItHoldsAMessage checks the line.
-				named := strings.Count(log, "a message for #one@h was taken and never confirmed; it is lost")
+				named := strings.Count(log, "a message for #one@h was taken and never confirmed; ")
 				if !holder.today && len(missing) > named {
 					t.Errorf("%q was lost, and the backend's log names %d", missing, named)
 				}
