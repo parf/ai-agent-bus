@@ -353,9 +353,9 @@ not stop the process. Record authority is required. Drain live queued work and s
 It deletes:
 
 - the record, with its Configuration, Secret, allow list and Deliver-To list;
-- its inbox, its credentials and a local account mapped to the name;
+- its inbox with its activity history, its credentials and a local account mapped to the name;
 - its [key-value store](03-records-kv.md#key-value-store), [bigfiles](03-records-kv.md#bigfiles), and [schedules](03-records-schedules.md#schedules) with their outcomes;
-- its [private log](agents/bus.md#agent-logs): alerts, subscriptions to it and the subscriptions it made;
+- its [private log](agents/bus.md#agent-logs) with its alerts, the subscriptions to that log, and the subscriptions the name made;
 - every reference to the name in other records: ACL, Maintainer, Group member and Deliver-To entries;
 - its [locks and pending takes](#shared-locks), and the reads it held elsewhere.
 
@@ -367,12 +367,11 @@ It deletes:
   prune expired messages.
 * A User's own 👤 record is never removed, and only a User owns records, so
   a removed name owns nothing.
-* The removal is one commit, and a commit that fails removes nothing; the
-  bigfiles go right after it.
+* The removal is one commit, and a commit that fails removes nothing; the bigfiles go right after it, or at the next start if that fails.
 * A removed name is free for reuse, without priority for its former owner.
   Re-registration starts with an empty inbox, no configuration, no references
   and a new internal ID, so nothing the former holder kept answers for it.
-  Existing history remains history.
+  Its [audit log](constitution.md#logs) entries and the messages it already sent stay.
 
 </details>
 
