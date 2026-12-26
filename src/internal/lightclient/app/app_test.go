@@ -511,6 +511,18 @@ func (c *claude) tool(want, tool string, args map[string]any) {
 	}
 }
 
+// lists waits for a name in ab_ls, which leaves out a session between two reads.
+func (c *claude) lists(name string) {
+	c.w.t.Helper()
+	until(c.w.t, c.name+" has "+name+" in ab_ls", func() bool {
+		l := c.answer(c.calls("ab_ls", nil))
+		if l.Result.IsError {
+			c.w.t.Fatalf("%s: ab_ls answers %q", c.name, l.raw)
+		}
+		return strings.Contains(l.text(), name)
+	})
+}
+
 func (c *claude) pushed(text string) []line {
 	return c.find(func(l line) bool { return l.Method != "" && strings.Contains(l.Params.Content, text) })
 }
@@ -605,7 +617,7 @@ func TestTwoSessionsShareOneBackendAndNothingElse(t *testing.T) {
 			t.Errorf("%s is offered %q", c.name, names)
 		}
 		// Each part acts as this session, on what only this session may use.
-		c.tool("#two@h", "ab_ls", nil)
+		c.lists("#two@h")
 		c.tool("", "ab_send", map[string]any{"to": "#peer@h", "topic": "hello", "text": "from " + c.name})
 		if got := w.answer(5 * time.Second); got != c.name+", hello: from "+c.name {
 			t.Errorf("%s has sent %q", c.name, got)
@@ -778,7 +790,7 @@ func TestANameThatIsReadElsewhereStopsTheToolsOfThatSessionAlone(t *testing.T) {
 		l := one.answer(one.calls("ab_ls", nil))
 		return l.Result.IsError && strings.Contains(l.text(), "#one@h is already read by another session")
 	})
-	two.tool("#two@h", "ab_ls", nil)
+	two.lists("#two@h")
 	w.send("#two@h", "to the other")
 	two.sees("to the other")
 	select {
@@ -842,5 +854,5 @@ func TestATakeOverReachesASessionOnAnotherReleasesBackend(t *testing.T) {
 	if len(old.pushed("after")) > 0 {
 		t.Error("the old session was shown it as well")
 	}
-	taker.tool("#one@h", "ab_ls", nil)
+	taker.lists("#one@h")
 }

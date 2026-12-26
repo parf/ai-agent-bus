@@ -111,6 +111,18 @@ func (w *whole) call(tool string, args any) string {
 	return w.until(fmt.Sprintf(`"call %d"`, w.n))
 }
 
+// lists waits for a name in ab_ls, which leaves out a session between two reads.
+func (w *whole) lists(name string) {
+	w.t.Helper()
+	said := ""
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		if said = w.call("ab_ls", nil); strings.Contains(said, name) {
+			return
+		}
+	}
+	w.t.Errorf("ab_ls never has %s: %s", name, said)
+}
+
 func (w *whole) client(name string) *busclient.Client {
 	c, err := busclient.New(busclient.Options{Addr: w.addr, Token: w.tokens[name]})
 	check(w.t, err)
@@ -246,9 +258,7 @@ func TestACallAnsweredLongAfterARename(t *testing.T) {
 	_, err = peer.Send(t.Context(), protocol.Envelope{To: "#new@h", Topic: "t", Body: "to the new name"})
 	check(t, err)
 	w.until("> to the new name")
-	if said := w.call("ab_ls", nil); !strings.Contains(said, "#new@h") {
-		t.Errorf("a call under the new name: %s", said)
-	}
+	w.lists("#new@h")
 	time.Sleep(time.Until(renamed.Add(6500 * time.Millisecond)))
 	if said := w.said(`"open"`); said != "" {
 		t.Fatalf("the open call ended before its answer: %s", said)
