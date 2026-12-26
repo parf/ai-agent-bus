@@ -116,18 +116,25 @@ func (c *Claude) updates(source string) string {
 	if len(steps) == 0 || err != nil {
 		return ""
 	}
-	claude := "claude plugin"
+	var claude string
+	for _, part := range c.program {
+		claude += word(part) + " "
+	}
+	claude += "plugin"
 	if c.account.ConfigDir != "" {
 		claude = "CLAUDE_CONFIG_DIR=" + word(c.account.ConfigDir) + " " + claude
 	}
-	var commands []string
+	commands, then := "", ""
 	for _, step := range steps {
-		for i := range step {
-			step[i] = word(step[i])
+		commands += then + claude
+		for _, part := range step {
+			commands += " " + word(part)
 		}
-		commands = append(commands, claude+" "+strings.Join(step, " "))
+		if then = " && "; step[0] == "uninstall" || step[1] == "remove" { // it may be gone already, see ensurePlugin
+			then = "; "
+		}
 	}
-	return "; update it: " + strings.Join(commands, " && ")
+	return "; update it: " + commands
 }
 
 // word is text as one word for a shell.

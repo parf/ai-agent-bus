@@ -249,7 +249,8 @@ func TestAPluginThatIsTooOld(t *testing.T) {
 		t.Error("the start changed the account's plugin")
 	}
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", commands)
-	cmd.Env = []string{"PATH=" + person + ":/usr/bin:/bin"}
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	write(t, filepath.Join(home, "fail"), "uninstall") // it is gone already
 	if text, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%s: %v: %s", commands, err, text)
 	}

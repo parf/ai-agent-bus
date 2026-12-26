@@ -200,3 +200,63 @@ func TestTheLaunchersOwnAgentBus(t *testing.T) {
 		t.Errorf("without a PATH: %q, %v", path, err)
 	}
 }
+
+// A launcher that was started from such a session does not count on that session's folder.
+func TestAnAgentBusOfAnOuterSession(t *testing.T) {
+	defer func(was func() string) { ownProgram = was }(ownProgram)
+	const good = "#!/bin/sh\n[ \"$*\" = 'connector --hands-over' ] && echo yes || echo 1.2.3\n"
+	runs, there, own := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "agent-bus")
+	outer, inner := filepath.Join(runs, "agy-1"), filepath.Join(runs, "agy-2")
+	for _, dir := range []string{outer, inner} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := filepath.Join(there, "agent-bus")
+	for file, script := range map[string]string{own: good, old: "#!/bin/sh\necho 1.0.0\n"} {
+		if err := writeProgram(file, script); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ownProgram = func() string { return own }
+	rest := there + "::/usr/bin:/bin" // an empty entry stays too
+	start := func(path, dir string) string {
+		t.Helper()
+		program, path, err := busTools(t.Context(), []string{"PATH=" + path}, "agy", "1.2.3", dir, func(string) {})
+		if err != nil || program != own {
+			t.Fatalf("%q, %v", program, err)
+		}
+		return path
+	}
+	path := start(start(rest, outer), inner)
+	if err := os.RemoveAll(outer); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := lookIn([]string{"PATH=" + path}, "agent-bus"); path != inner+"/bin:"+rest || found != inner+"/bin/agent-bus" {
+		t.Errorf("after the outer session: %q in %q, %v", found, path, err)
+	}
+
+	// The one on PATH has become good: it serves, and the folder is left out all the same.
+	if err := os.Rename(own, old); err != nil {
+		t.Fatal(err)
+	}
+	if program, path, err := busTools(t.Context(), []string{"PATH=" + inner + "/bin:" + rest}, "agy", "1.2.3", filepath.Join(runs, "agy-3"), func(string) {}); program != old || path != rest || err != nil {
+		t.Errorf("a good one: %q, PATH %q, %v", program, path, err)
+	}
+
+	// A folder that PATH cannot name.
+	if err := writeProgram(own, good); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := busTools(t.Context(), []string{"PATH=/usr/bin:/bin"}, "agy", "1.2.3", mkdir(t, filepath.Join(runs, "a:b")), func(string) {}); err == nil || !strings.Contains(err.Error(), "cannot stand in PATH") {
+		t.Errorf("a colon in its place: %v", err)
+	}
+}
+
+func mkdir(t *testing.T, dir string) string {
+	t.Helper()
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}

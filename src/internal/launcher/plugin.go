@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -59,14 +60,28 @@ var programWait, programSlow = 15 * time.Second, 2 * time.Second
 
 // busTools gives the program of the session's bus tools: the agent-bus on env's PATH,
 // or this launcher's own when that one is missing or cannot serve the session. A
-// plugin starts it by its name, so then path is what has to be the session's PATH, with
-// a folder in dir first that has nothing but the own program; else it is "".
+// plugin starts it by its name, so then path has a folder first, in the run directory
+// dir, that has nothing but the own program. path is what has to be the session's PATH,
+// or "" for the one that it has.
+//
+// The folder of another session, from which this launcher was started, does not count and
+// is left out: it goes with that session, and this one would go on with whatever
+// agent-bus comes next.
 func busTools(ctx context.Context, env []string, runtime, version, dir string, warn func(string)) (program, path string, err error) {
+	was := setting(env, "PATH")
+	entries := filepath.SplitList(was)
+	kept := slices.DeleteFunc(slices.Clone(entries), func(entry string) bool {
+		return filepath.Base(entry) == "bin" && filepath.Dir(filepath.Dir(entry)) == filepath.Dir(dir)
+	})
+	if len(kept) < len(entries) {
+		was = strings.Join(kept, string(filepath.ListSeparator))
+		path, env = was, append(slices.Clone(env), "PATH="+was)
+	}
 	if program, err = lookIn(env, BusTools); err == nil {
 		err = serves(ctx, program, env, runtime, version, warn)
 	}
 	if err == nil {
-		return program, "", nil
+		return program, path, nil
 	}
 	old := program
 	if program = ownProgram(); program == "" || ctx.Err() != nil {
@@ -85,10 +100,14 @@ func busTools(ctx context.Context, env []string, runtime, version, dir string, w
 	if err := os.Symlink(program, filepath.Join(bin, BusTools)); err != nil {
 		return "", "", err
 	}
-	if was := setting(env, "PATH"); was != "" { // an empty entry would be the folder of the session
-		return program, bin + string(filepath.ListSeparator) + was, nil
+	path = bin
+	if was != "" { // an empty entry would be the folder of the session
+		path += string(filepath.ListSeparator) + was
 	}
-	return program, bin, nil
+	if found, err := lookIn([]string{"PATH=" + path}, BusTools); err != nil || found != filepath.Join(bin, BusTools) {
+		return "", "", fmt.Errorf("%s cannot stand in PATH, so the session would not find its bus tools", bin)
+	}
+	return program, path, nil
 }
 
 // serves says why program, an agent-bus, cannot serve a session of this launcher, or
