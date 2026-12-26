@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // The name that is made of a title is the one that the title was made of.
@@ -209,5 +211,50 @@ func TestClaudesTitles(t *testing.T) {
 	}
 	if got := args(id); slices.Contains(got, "--name=-Later") {
 		t.Error("another conversation gets it:", got)
+	}
+}
+
+// asked is a runtime whose answer about a title takes a while.
+type asked struct {
+	listed
+	takes time.Duration
+	busy  time.Time // until then it says only that it does not answer
+}
+
+func (a *asked) Title(ctx context.Context, id string) (string, error) {
+	if time.Now().Before(a.busy) {
+		return "", ErrSilent
+	}
+	select {
+	case <-time.After(a.takes):
+		return "the title", nil
+	case <-ctx.Done():
+		return "", errors.Join(ErrNotNow, ctx.Err())
+	}
+}
+
+func TestARenameWaitsForTheTitle(t *testing.T) {
+	for _, c := range []struct {
+		takes, busy, end, took time.Duration
+		want                   string
+	}{
+		{takes: 25 * time.Second, took: 25 * time.Second},
+		{busy: 25 * time.Second, took: 25 * time.Second},
+		{takes: time.Hour, took: 30 * time.Second, want: "did not say in 30 seconds"},
+		{busy: time.Hour, took: 30 * time.Second, want: "did not say in 30 seconds"},
+		{takes: time.Hour, end: 3 * time.Second, took: 3 * time.Second, want: "the launcher is stopping"},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if c.end > 0 {
+				time.AfterFunc(c.end, cancel)
+			}
+			began := time.Now()
+			title, err := (&titles{of: &asked{takes: c.takes, busy: began.Add(c.busy)}}).now(ctx, "s")
+			if took := time.Since(began); took < c.took || took > c.took+titleRetry || c.want == "" && (err != nil || title != "the title") || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("%+v: %q, %v after %s", c, title, err, took)
+			}
+		})
 	}
 }

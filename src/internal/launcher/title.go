@@ -26,12 +26,17 @@ type Titled interface {
 // ErrMadeUp is for a runtime that makes titles itself and does not say which.
 var ErrMadeUp = errors.New("nobody can tell whether the person chose its title")
 
+// ErrSilent is ErrNotNow from a runtime that leaves an earlier question unanswered.
+var ErrSilent = fmt.Errorf("%w: it does not answer", ErrNotNow)
+
 // ErrElsewhere has a title that waits for a conversation given up.
 var ErrElsewhere = errors.New("the session has gone on to another conversation")
 
 const (
 	titleEvery = 2 * time.Second
-	titleWait  = 2 * time.Second // for one question
+	titleWait  = 2 * time.Second  // for one question
+	titleAsked = 30 * time.Second // for one that a person waits for, in a rename
+	titleRetry = 200 * time.Millisecond
 )
 
 // ownTitle is what a conversation without a title is called: the session's bus

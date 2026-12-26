@@ -601,8 +601,10 @@ func (r *Runtime) titled(id string) (string, error) {
 			return "", launcher.ErrElsewhere
 		}
 	}
-	if id != r.id || !r.watched || r.client.silent.Load() {
+	if id != r.id || !r.watched {
 		return "", launcher.ErrNotNow
+	} else if r.client.silent.Load() {
+		return "", launcher.ErrSilent
 	}
 	return id, nil
 }

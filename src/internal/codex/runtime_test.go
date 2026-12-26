@@ -846,3 +846,12 @@ func TestAnOldCodexIsNotStarted(t *testing.T) {
 		t.Errorf("got %v, and %q", err, events(t, "server"))
 	}
 }
+
+// Nobody has to think that such a conversation is not open yet.
+func TestASilentCodexHasNoTitle(t *testing.T) {
+	r := &Runtime{id: "x", watched: true, client: &Client{}}
+	r.client.silent.Store(true)
+	if _, err := r.titled("x"); !errors.Is(err, launcher.ErrSilent) || !errors.Is(err, launcher.ErrNotNow) {
+		t.Errorf("got %v", err)
+	}
+}

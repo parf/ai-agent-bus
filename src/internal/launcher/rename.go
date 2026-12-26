@@ -160,10 +160,21 @@ func (h *Held) releaseOld(name string) string {
 func (t *titles) now(ctx context.Context, conversation string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, titleWait)
+	asking, cancel := context.WithTimeout(ctx, titleAsked)
 	defer cancel()
-	title, err := t.of.Title(ctx, conversation)
+	title, err := t.of.Title(asking, conversation)
+	for errors.Is(err, ErrSilent) && asking.Err() == nil { // it may only be slow
+		select {
+		case <-time.After(titleRetry):
+			title, err = t.of.Title(asking, conversation)
+		case <-asking.Done():
+		}
+	}
 	switch {
+	case err != nil && ctx.Err() == nil && asking.Err() != nil:
+		return "", fmt.Errorf("the runtime did not say in %d seconds what the conversation is called; try again. Nothing was changed", int(titleAsked.Seconds()))
+	case err != nil && asking.Err() != nil:
+		return "", errors.New("the launcher is stopping, or the rename has taken too long. Nothing was changed")
 	case errors.Is(err, ErrNotNow):
 		return "", errors.New("the runtime has not opened this conversation yet; send its first message, then rename. Nothing was changed")
 	case err != nil && !errors.Is(err, ErrMadeUp):
