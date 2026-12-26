@@ -1,5 +1,5 @@
 #!/bin/bash
-# Each program of a finished release starts on this machine, whose system and CPU the archives
+# The programs of a finished release start on this machine, whose system and CPU the archives
 # must be for: the release workflow runs it on a Mac before anything is published.
 #
 #   src/release-start.sh <archive.tar.gz>...
@@ -22,6 +22,8 @@ for archive; do
   mkdir "$work/$name.d"
   tar -xzf "$archive" -C "$work/$name.d"
   root=$work/$name.d/$name
+  # Only the full macOS edition carries one.
+  [ ! -e "$root/tools/tmux" ] || "$root/tools/tmux" -V || fail "$name: tools/tmux -V"
   for script in ab-claude ab-codex ab-opencode ab-agy; do
     rc=0
     out=$(env -i HOME="$work/home" PATH=/usr/bin:/bin "$root/launchers/$script" --help </dev/null 2>&1) || rc=$?

@@ -580,10 +580,10 @@ func (f *installFixture) runMac(args ...string) (string, error) {
 }
 
 // runMacCPU runs it where uname -m says cpu and sysctl hw.optional.arm64 says
-// arm64, fails when that is empty, or is not there when it is "absent".
+// arm64, fails when that is empty, or is not in PATH when it is "not in PATH".
 func (f *installFixture) runMacCPU(cpu, arm64 string, args ...string) (string, error) {
 	path, called := macPath(f.t, cpu, arm64)
-	if arm64 == "absent" {
+	if arm64 == "not in PATH" {
 		os.Remove(filepath.Join(path, "sysctl"))
 	}
 	f.findCalled = called
@@ -645,8 +645,9 @@ func TestInstallShRefusesAnIntelMacBeforeAnyDownload(t *testing.T) {
 	const words = "AgentBus for macOS is now made for Apple silicon only, no longer for Intel. Nothing was downloaded, and an installed version stays as it is"
 	refused := func(args ...string) {
 		t.Helper()
-		// Unknown name, no, nothing, something else, no sysctl at all.
-		for _, arm64 := range []string{"", "0", "''", "yes", "absent"} {
+		// Unknown name, no, nothing, something else, none in PATH: install.sh then
+		// finds at most this machine's own in /usr/sbin, which does not know the name.
+		for _, arm64 := range []string{"", "0", "''", "yes", "not in PATH"} {
 			if out, err := f.runMacCPU("x86_64", arm64, args...); err == nil || !strings.Contains(out, words) || strings.Contains(out, "sysctl") {
 				t.Fatalf("install.sh %v on an Intel Mac whose sysctl says %q: %v %s", args, arm64, err, out)
 			}

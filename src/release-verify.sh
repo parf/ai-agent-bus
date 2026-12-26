@@ -58,7 +58,7 @@ if [ "$#" = 1 ] && [ -d "$1" ]; then
       b=$(basename "$f")
       [ -f "$f" ] && { grep -qxF "$(cd "$rel" && sha256sum "$b")" "$rel/SHA256SUMS" || bad "$b does not match SHA256SUMS"; }
     done
-    [ "$(wc -l <"$rel/SHA256SUMS")" = $# ] || bad "SHA256SUMS does not list exactly the $# archives"
+    [ "$(wc -l <"$rel/SHA256SUMS")" -eq $# ] || bad "SHA256SUMS does not list exactly the $# archives"
   else
     bad "SHA256SUMS is missing"
   fi

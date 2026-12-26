@@ -143,7 +143,7 @@ jobs:
           name: archives-darwin-arm64
           path: dist/*.tar.gz
   darwin-start:
-    # The archives are built on Linux, which cannot start a Mac's programs. Here each one starts
+    # The archives are built on Linux, which cannot start a Mac's programs. Here they start
     # once, without an account, a bus or an AI program. Gatekeeper isn't asked: files that
     # come this way have no quarantine mark.
     needs: [darwin]
@@ -157,7 +157,7 @@ jobs:
         with:
           name: archives-darwin-arm64
           path: dist
-      - name: Every program of both macOS editions starts
+      - name: The programs of both macOS editions start
         shell: bash
         run: |
           version=$(tr -d '[:space:]' < src/internal/version/VERSION)

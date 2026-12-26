@@ -175,6 +175,7 @@ mkdir "$work/macbin"
 printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; *) echo x86_64 ;; esac\n' >"$work/macbin/uname"
 printf '#!/bin/sh\nexit 1\n' >"$work/macbin/sha256sum"
 printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 2\nshift 2\nexec %s "$@"\n' "$(command -v sha256sum)" >"$work/macbin/shasum"
+printf '#!/bin/sh\nprintf "%%8d\\n" "$(%s "$@")"\n' "$(command -v wc)" >"$work/macbin/wc" # pads with spaces, as a Mac's
 chmod +x "$work/macbin/"*
 out=$(PATH="$work/macbin:$PATH" "$here/release-verify.sh" "$d/agent-bus-client-$v-darwin-$arch.tar.gz") || { echo "good darwin client refused on a Mac: $out"; exit 1; }
 d="$work/darwin-unstamped"; mkdir "$d"; mkdarwin "$d" agent-bus-client 'development (unstamped)'
@@ -259,6 +260,7 @@ arch=$native_arch
 cp "$work/darwin-fixtures/"*.tar.gz "$work/darwin-set/"
 "$here/release-sign.sh" "$work/darwin-set" "$v" >/dev/null
 out=$("$here/release-verify.sh" --os "linux darwin" "$work/darwin-set" 2>&1) || { echo "checksummed Darwin client-only set refused: $out"; exit 1; }
+out=$(PATH="$work/macbin:$PATH" "$here/release-verify.sh" --os "linux darwin" "$work/darwin-set" 2>&1) || { echo "the same set refused on a Mac: $out"; exit 1; }
 arch=aarch64; mkdarwin "$work/darwin-fixtures" agent-bus 'u@h 2026-01-01 00:00:00'
 arch=$native_arch
 cp "$work/darwin-fixtures/"*.tar.gz "$work/darwin-set/"
@@ -308,6 +310,8 @@ PLUGIN
   grep -qF -- "$2" <<<"$out" || { echo "release-start, $1: failed, but not on '$2': $out"; exit 1; }
 }
 starts good ok true
+starts other-lines ok "sed -i '2i echo a warning >\&2' launchers/ab-codex agent-bus-mcp; grep -q warning launchers/ab-codex; mkdir tools; printf '#!/bin/sh\n[ \$1 = -V ]\n' >tools/tmux; chmod +x tools/tmux"
+starts tmux 'tools/tmux -V' "mkdir tools; printf '#!/bin/sh\nexit 1\n' >tools/tmux; chmod +x tools/tmux"
 starts version 'agent-busd reports 9.9.9' 'sed -i s/1.2.3/9.9.9/ agent-busd'
 starts killed 'agent-bus-setup --version failed' "printf '#!/bin/sh\nkill -9 \$\$\n' >agent-bus-setup"
 starts file-gone 'MANIFEST.sha256 does not match' 'rm launchers/ab-codex'
