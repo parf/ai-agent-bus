@@ -8,8 +8,9 @@ AgentBus runs on Macs with Apple silicon (M1 and later). Intel Macs are not supp
 
 | On an Intel Mac | What happens |
 |---|---|
-| The `install.sh` installer or `npm install` | stops before it changes anything, and says why: `<quote from #ab-w2a/#ab-w1a>` |
-| A version installed earlier | keeps working as it is; no newer version comes for it |
+| The client install script [`install.sh`](../../install.sh), which installs only the client on macOS | stops before it downloads anything, and prints: `agent-bus install: AgentBus for macOS needs a Mac with Apple silicon, and this one has an Intel processor. Nothing was downloaded, and an installed version stays as it is` |
+| A version installed earlier | stays as it is; no newer version comes for it |
+| npm | `<npm on an Intel Mac: from #ab-w2a, ~16:00>` |
 
 - The Mac release archives are built for Apple silicon only, named `darwin-aarch64`, such as `agent-bus-<version>-darwin-aarch64.tar.gz`.
 

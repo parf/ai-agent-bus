@@ -31,7 +31,7 @@ Install the selected npm package, then use its commands. Installing the full pac
 |---|---|
 | Runtime | Node 18 or later for the npm command shims; release binaries contain the TypeScript runtime, so no separate bun or Go; Python for Python agents; Linux sandbox prerequisites remain in the [runner guide](../../docs/runner/security.md#isolation-today) |
 | Update | Install the selected package at the new shared version, then explicitly upgrade the node; preserve configuration, credentials and data |
-| Platforms | Linux x64 and arm64 packages exist in the builder; the macOS client platform package is built from the Apple silicon client archive ([which Macs](../../docs/platforms/macos.md#which-macs)) ([MAC.1](macos.md#mac1-client-and-runner-on-macos)); the Mac run proves them. Windows is [R1.1](../R1.2/windows-cli.md#windows-cli-client) |
+| Platforms | Linux x64 and arm64 packages exist in the builder; the macOS client platform package is built from the Apple silicon client archive ([which Macs](../../docs/platforms/macos.md#which-macs); [MAC.1](macos.md#mac1-client-and-runner-on-macos)); the Mac run proves them. Windows is [R1.1](../R1.2/windows-cli.md#windows-cli-client) |
 | Other installers | `curl … \| sh` and the `install.sh` path are [deferred](FUTURE.md#shell-installer), not an R1 publication prerequisite |
 
 ## npm
@@ -93,11 +93,15 @@ GitHub service; the [1.0.0 hosted run](done/release-1.0-publication.md#published
 
 ## macOS
 
-The owner’s Mac is the test host ([RD164](DECISIONS.md#recorded-decisions)); Apple code signing and notarization are not required ([RD165](DECISIONS.md#recorded-decisions)). The [macOS plan](macos.md#order) owns the supported parts. The macOS client npm package is built for Apple silicon only ([which Macs](../../docs/platforms/macos.md#which-macs)); local-tarball installation and a bus call passed on arm64 ([P.1c evidence](done/p1c-macos-npm.md#native-acceptance)). Registry publication is recorded [separately](done/release-1.0-publication.md#registry-publication).
+The owner’s Mac is the test host ([RD164](DECISIONS.md#recorded-decisions)); Apple code signing and notarization are not required ([RD165](DECISIONS.md#recorded-decisions)). The [macOS plan](macos.md#order) owns the supported parts. The macOS npm package follows [which Macs](../../docs/platforms/macos.md#which-macs); local-tarball installation and a bus call passed on arm64 ([P.1c evidence](done/p1c-macos-npm.md#native-acceptance)). Registry publication is recorded [separately](done/release-1.0-publication.md#registry-publication).
 
 ### Prepared tagged release path
 
-The owner settled [Q313](DECISIONS.md#recorded-decisions): macOS ships in 1.0.0 (`be60a2eb`). The workflow landed at `c6b8f8ec` (0.9.288); the first real tag run remains the proof of its hosted release path. Since 2026-12-26 the Mac builds are Apple silicon only ([which Macs](../../docs/platforms/macos.md#which-macs)); the two-CPU proof below is history.
+The release builds one Apple silicon client archive for the Mac; the macOS npm package follows [which Macs](../../docs/platforms/macos.md#which-macs).
+
+#### History: two CPUs, to 2026-12-26
+
+The owner settled [Q313](DECISIONS.md#recorded-decisions): macOS ships in 1.0.0 (`be60a2eb`). The workflow landed at `c6b8f8ec` (0.9.288); the first real tag run remained the proof of its hosted release path.
 Its proof is local execution of the stamped `src/package.sh`, `src/release-verify.sh`
 and `src/npm-pack.sh` commands: full and client archives for both Darwin CPUs,
 with the two client-only macOS npm packages. The Ubuntu Go/Bun cross-build job

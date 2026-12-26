@@ -23,7 +23,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
   - Nothing else may load the host. `agent_guide`'s CPU control fails under load (1.1.21, 1.1.29): when it is the only red, run `src/smoke.sh --slow all --shard agent_guide` alone and record both results. Without `all` the changes choose the level, and only the fast part may run.
   - Do not run across midnight.
   - On `main` itself, as after the version commit, `--normal` finds no changes and checks nothing. Name every subsystem of the [map](../../Plans/subsystems.md): `--normal A,B,C` and so on.
-- The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple silicon. It runs those checks without executing Darwin binaries or creating release archives.
+- The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple Silicon and Intel. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A landing that changes an agent runs that agent's [whole suite](#agent-shards) instead of its fast list.
 - A landing that changes a Go package runs all its tests, as the check `go_packages`: beside the fast lists, with 60 s for each package and no gate lock.
