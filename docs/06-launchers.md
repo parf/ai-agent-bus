@@ -364,7 +364,7 @@ In a session's shell `agent-bus` has the same name as the session's bus tools: i
 - After another session has taken the name over (`--take-over`), `agent-bus` in the old session's shell refuses every call and names the session file. That holds when both sessions use the same state directory (`XDG_STATE_HOME`); a take-over from another one leaves the old shell as it was. A command that was already running then goes on under the name, such as `agent-bus consume --follow`: stop it yourself.
 - The addresses are compared as written: another spelling of the same bus is refused too, and the refusal shows both.
 - For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `env` and leave out `-u AGENT_BUS_TOKEN`. An `AGENT_BUS_ADDR` that you have set still says which bus it reaches; if you pin that bus's certificate, set its `AGENT_BUS_TLS_FINGERPRINT` too.
-- A program of yours that uses a client library needs `-u AGENT_BUS_NAME` as well: it expects the caller to have that name.
+- A program with a client library that shall act as **you** needs `-u AGENT_BUS_NAME` as well: it expects the caller to have that name. For one that shall act as the **session**, see [below](#a-program-with-a-client-library).
 - For a one-off call on another bus: `AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.
 - A refusal for lack of rights says which name the call was made in. No refusal of `agent-bus` there prints a command for acting as you: that is for you to decide.
 - An [Ask AI](user/ask-ai.md#what-it-can-do-and-what-that-means) session in Codex or OpenCode acts as you, and so does its shell.
@@ -376,7 +376,7 @@ What succeeds there, but differs from a shell of your own:
 | Command | In the session's shell |
 |---|---|
 | `register` | The new record belongs to you, not to the session, and the session cannot manage or remove it |
-| `token` without a name | Prints the session's token |
+| `token '<current name>'` | Prints the session's token. Without a name that holds on your account's own socket only; elsewhere it asks for your login account |
 | `send`, `call` | The session is the sender, and answers come to it |
 | `lock`, `try-lock` | The session holds the lock |
 | `ls`, `schedule list`, `status` | Shows what the session may see |
@@ -386,14 +386,35 @@ What succeeds there, but differs from a shell of your own:
 In every session's shell `AGENT_BUS_ADDR` is set for other programs too:
 
 - `agent-bus-admin` refuses to administer the installed node when the address is not the node's shared socket, as with your account's own socket. Use `env -u AGENT_BUS_ADDR agent-bus-admin …`.
-- A program with a client library takes the address, but does not read the session file.
-  - With `ab-codex` and `ab-opencode` it acts as you on your account's own socket. On any other address it needs a token.
-  - With `ab-claude` and `ab-agy` it takes the token and the name that the session was started with. A rename or a take-over does not change them.
+- [A program with a client library](#a-program-with-a-client-library) takes the address, but does not read the session file.
 
 With Codex and OpenCode, two settings of yours matter:
 
 - Codex's `shell_environment_policy` can keep the variables from the shell. With `inherit = "core"`, `agent-bus` there acts as you. A policy that drops the address alone makes every call refuse.
 - OpenCode's server passes them to everything it starts. An MCP server of your own that calls `agent-bus` acts as the session.
+
+#### A program with a client library
+
+What such a program acts as when you start it in a session's shell:
+
+| Session | Without anything added |
+|---|---|
+| `ab-codex`, `ab-opencode` | You, on your account's own socket. On any other address it needs a token |
+| `ab-claude`, `ab-agy` | Nobody: it finds the session's first name and no token, and the library refuses |
+| the same two with the [launcher `old`](#which-launcher-starts), so also on a Mac | The session, until its first rename. Then it is refused |
+
+To let it act as an `ab-claude` or `ab-agy` session, before a rename or after:
+
+```sh
+AGENT_BUS_NAME='<current name>' AGENT_BUS_TOKEN="$(agent-bus token '<current name>')" <program>
+```
+
+With the Rust library, give the name in your program: it doesn't read `AGENT_BUS_NAME`.
+
+Stop such a program before a rename, and start it again with the new name. The rename ends its token:
+
+- Over the shared socket or a network address, its calls are refused.
+- On your account's own socket it goes on **as you**, without an error.
 
 ## Running the launchers
 
