@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""P.1c: macOS platform packages from the npm builder, on local tarballs only.
+"""P.1c: the macOS platform package from the npm builder, on local tarballs only.
 
-The macOS client archives are the Linux client's files under darwin names, with
+The macOS client archive is the Linux client's files under a darwin name, with
 the db agent's psycopg_binary wheel tree replaced by a small macOS stand-in (the
 builder never runs a binary), so this runs on any Linux node; the Mac itself runs
 the acceptance steps in the plan. Nothing is published.
@@ -30,15 +30,25 @@ pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
 
 ARCH = 'aarch64' if os.uname().machine == 'aarch64' else 'x86_64'
-MAC = {'arm64': 'aarch64', 'x64': 'x86_64'}  # npm cpu -> the archive name's CPU, as package.sh names it
-
+# Loaded before an installed command: it sees a Mac with this build of Node.js, and MAC_SYSCTL is the Mac's sysctl.
+MAC = '''"use strict";
+Object.defineProperty(process, "platform", {value: "darwin"});
+Object.defineProperty(process, "arch", {value: process.env.MAC_NODE});
+const child = require("node:child_process"), run = child.spawnSync;
+child.spawnSync = (file, ...rest) => run(file === "/usr/sbin/sysctl" ? process.env.MAC_SYSCTL : file, ...rest);
+'''
+# Its answer about the hardware; an Intel Mac does not know the name.
+SYSCTL = '''#!/bin/sh
+if [ "$*" = "-n hw.optional.arm64" ] && [ -n "$MAC_ARM64" ]; then echo "$MAC_ARM64"; exit 0; fi
+echo "sysctl: unknown oid '$2'" >&2; exit 1
+'''
 
 # A macOS psycopg_binary wheel tree in miniature: its own extension module and dylib names.
 DARWIN_WHEEL = {
     'agents/db/support/lib/psycopg_binary/__init__.py': '',
     'agents/db/support/lib/psycopg_binary/_psycopg.cpython-312-darwin.so': 'mach-o stand-in',
     'agents/db/support/lib/psycopg_binary/.dylibs/libpq.5.dylib': 'mach-o stand-in',
-    'agents/db/support/lib/psycopg_binary-3.3.6.dist-info/WHEEL': 'Tag: cp312-cp312-macosx_11_0_{cpu}',
+    'agents/db/support/lib/psycopg_binary-3.3.6.dist-info/WHEEL': 'Tag: cp312-cp312-macosx_11_0_arm64',
 }
 
 
@@ -68,19 +78,16 @@ def rewrite(root, drop=lambda name: False, add=None):
     (root / 'MANIFEST.sha256').write_text(''.join(line + '\n' for line in lines))
 
 
-def darwin_archive(client_archive, version, mac_cpu, out, wheel=None, change=None):
+def darwin_archive(client_archive, version, out, wheel=DARWIN_WHEEL, change=None):
     """The Linux client's release directory under a darwin name, archived. Its Linux psycopg_binary
     wheel tree is replaced by wheel (none when empty); change edits the tree before archiving."""
-    work = out / ('src-' + mac_cpu)
+    work = out / 'src'
     work.mkdir(parents=True)
     with tarfile.open(client_archive) as tar:
         tar.extractall(work, filter='data')
     old = next(work.iterdir())
-    name = f'agent-bus-client-{version}-darwin-{MAC[mac_cpu]}'
+    name = f'agent-bus-client-{version}-darwin-aarch64'
     old.rename(work / name)
-    if wheel is None:
-        cpu = {'x64': 'x86_64', 'arm64': 'arm64'}[mac_cpu]
-        wheel = {path: text.format(cpu=cpu) for path, text in DARWIN_WHEEL.items()}
     rewrite(work / name, drop=pack.platform_wheel, add=wheel)
     if change:
         change(work / name)
@@ -135,14 +142,17 @@ class DarwinPackages(unittest.TestCase):
         cls.client = slim(dist / full.name.replace('agent-bus-', 'agent-bus-client-', 1), cls.work / 'slim', cls.version)
         cls.names = pack.names()
         (cls.work / 'mac').mkdir()
-        cls.mac = {cpu: darwin_archive(cls.client, cls.version, cpu, cls.work / 'mac') for cpu in MAC}
-        # The release packed once with both macOS archives; the checks that read the result share it.
+        cls.mac = darwin_archive(cls.client, cls.version, cls.work / 'mac')
+        # The release packed once with the macOS archive; the checks that read the result share it.
         cls.packed = cls.work / 'packed'
         cls.packed.mkdir()
-        cls.sums_of([cls.full, cls.client, *cls.mac.values()], cls.packed)
+        cls.sums_of([cls.full, cls.client, cls.mac], cls.packed)
         with contextlib.redirect_stdout(None):
-            pack.build(cls.full, cls.client, cls.packed / 'SHA256SUMS', cls.packed / 'tarballs', darwin=list(cls.mac.values()))
+            pack.build(cls.full, cls.client, cls.packed / 'SHA256SUMS', cls.packed / 'tarballs', darwin=[cls.mac])
         cls.tarballs = cls.packed / 'tarballs'
+        (cls.work / 'mac.cjs').write_text(MAC)
+        (cls.work / 'sysctl').write_text(SYSCTL)
+        (cls.work / 'sysctl').chmod(0o755)
 
     @staticmethod
     def sums_of(archives, directory):
@@ -152,16 +162,6 @@ class DarwinPackages(unittest.TestCase):
 
     def sums(self, archives, directory):
         return self.sums_of(archives, directory)
-
-    def build(self, name, *, darwin=None, full=None):
-        directory = self.work / name
-        directory.mkdir()
-        darwin = list(self.mac.values()) if darwin is None else darwin
-        full = full or self.full
-        sums = self.sums([full, self.client, *darwin], directory)
-        with contextlib.redirect_stdout(None):
-            pack.build(full, self.client, sums, directory / 'tarballs', darwin=darwin)
-        return directory / 'tarballs'
 
     @staticmethod
     def metadata(tarball):
@@ -173,30 +173,28 @@ class DarwinPackages(unittest.TestCase):
         found = [p for p in tarballs.glob('*.tgz') if cls.metadata(p)[0]['name'] == name]
         return cls.metadata(found[0]) if found else (None, [])
 
-    def test_darwin_platform_packages_exist_with_names_os_cpu_and_files(self):
-        tarballs = self.tarballs
-        for cpu in ('arm64', 'x64'):
-            meta, files = self.package(tarballs, f"{self.names['client']}-darwin-{cpu}")
-            self.assertIsNotNone(meta, f'no macOS {cpu} platform package')
-            self.assertEqual((meta['os'], meta['cpu'], meta['version']), (['darwin'], [cpu], self.version))
-            for program in ('agent-bus', 'agent-bus-runner', 'agent-bus-ts', 'launchers/ab-claude', 'LICENSE.md'):
-                self.assertTrue(any(f.endswith('/' + program) for f in files), f'{cpu} package lacks {program}')
-            self.assertNotIn('package/bundle/agent-busd', files, 'the daemon is not in a macOS client package')
-        self.assertIsNone(self.package(tarballs, f"{self.names['bus']}-darwin-arm64")[0], 'no macOS bus platform package exists')
+    def test_the_packages_and_where_npm_installs_them(self):
+        client, bus = self.names['client'], self.names['bus']
+        cpu = {'aarch64': 'arm64', 'x86_64': 'x64'}[ARCH]
+        found = {meta['name']: (meta['os'], meta['cpu']) for meta, _ in map(self.metadata, self.tarballs.glob('*.tgz'))}
+        # An Intel build of Node.js on Apple silicon takes the macOS files too. Linux files are for one CPU.
+        self.assertEqual(found, {client: (['linux', 'darwin'], ['x64', 'arm64']), bus: (['linux', 'darwin'], ['x64', 'arm64']),
+                                 f'{client}-linux-{cpu}': (['linux'], [cpu]), f'{bus}-linux-{cpu}': (['linux'], [cpu]),
+                                 f'{client}-darwin-arm64': (['darwin'], ['arm64', 'x64'])})
+        meta, files = self.package(self.tarballs, f'{client}-darwin-arm64')
+        self.assertEqual(meta['version'], self.version)
+        for program in ('agent-bus', 'agent-bus-runner', 'agent-bus-ts', 'launchers/ab-claude', 'LICENSE.md'):
+            self.assertTrue(any(f.endswith('/' + program) for f in files), f'the macOS package lacks {program}')
+        self.assertNotIn('package/bundle/agent-busd', files, 'the daemon is not in a macOS client package')
 
-    def test_both_command_packages_wire_the_macos_platforms(self):
-        tarballs = self.tarballs
+    def test_both_command_packages_wire_the_macos_platform(self):
+        mac = self.names['client'] + '-darwin-arm64'
         for kind in ('client', 'bus'):
-            meta, _ = self.package(tarballs, self.names[kind])
-            self.assertIn('darwin', meta['os'])
-            self.assertIn('linux', meta['os'])
-            for cpu in ('arm64', 'x64'):
-                self.assertEqual(meta['optionalDependencies'].get(f"{self.names['client']}-darwin-{cpu}"), self.version,
-                                 f'{kind} does not pin the macOS {cpu} client package')
-                self.assertEqual(meta['agentBus']['clientPlatforms'].get('darwin-' + cpu), f"{self.names['client']}-darwin-{cpu}")
+            meta, _ = self.package(self.tarballs, self.names[kind])
+            self.assertEqual({name: version for name, version in meta['optionalDependencies'].items() if 'darwin' in name}, {mac: self.version})
+            self.assertEqual({key: name for key, name in meta['agentBus']['clientPlatforms'].items() if 'darwin' in key}, {'darwin-arm64': mac})
             self.assertIn('agent-bus', meta['bin'])
-        bus, _ = self.package(tarballs, self.names['bus'])
-        self.assertFalse([k for k in bus['agentBus']['platforms'] if k.startswith('darwin')], 'the bus has no macOS platform')
+        self.assertFalse([k for k in meta['agentBus']['platforms'] if k.startswith('darwin')], 'the bus has no macOS platform')
 
     def install(self, tarballs, package, prefix, os_name, cpu):
         server = registry(tarballs)
@@ -208,32 +206,48 @@ class DarwinPackages(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr[-1500:])
         return env
 
-    def as_mac(self, prefix, env, package, program, *args):
-        """The command through the installed launcher, as macOS arm64 reports itself."""
-        launcher = prefix / 'lib/node_modules' / package / 'launch.cjs'
-        script = ('Object.defineProperty(process,"platform",{value:"darwin"});Object.defineProperty(process,"arch",{value:"arm64"});'
-                  f'require({json.dumps(str(launcher))})({json.dumps(program)},{json.dumps(list(args))});')
-        return subprocess.run(['node', '-e', script], env=env, capture_output=True, text=True, timeout=30)
+    def as_mac(self, prefix, env, program, *args, node='arm64', silicon=None, sysctl=True):
+        """An installed command, started by this build of Node.js. silicon is the Mac's own answer; without sysctl it cannot be asked."""
+        env = {**env, 'MAC_NODE': node, 'MAC_ARM64': silicon or '', 'MAC_SYSCTL': str(self.work / ('sysctl' if sysctl else 'none'))}
+        return subprocess.run(['node', '--require', str(self.work / 'mac.cjs'), str(prefix / 'bin' / program), *args],
+                              env=env, capture_output=True, text=True, timeout=30)
 
     def test_the_agent_bus_command_resolves_on_macos(self):
         # One install serves both: the bus package pulls the macOS client package in for its agent-bus command.
         prefix = self.work / 'prefix' / 'p'
         prefix.parent.mkdir()
         env = self.install(self.tarballs, self.names['bus'], prefix, 'darwin', 'arm64')
-        self.assertTrue(any(self.names['client'] + '-darwin-arm64' in str(p) for p in (prefix / 'lib/node_modules').rglob('package.json')),
-                        'the macOS client package was not installed')
-        result = self.as_mac(prefix, env, self.names['bus'], 'agent-bus', '--version')
+        result = self.as_mac(prefix, env, 'agent-bus', '--version')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines()[0], self.version)
         # The daemon is Linux's: on macOS its command says so instead of running anything.
-        refused = self.as_mac(prefix, env, self.names['bus'], 'agent-busd', '--version')
+        refused = self.as_mac(prefix, env, 'agent-busd', '--version')
         self.assertNotEqual(refused.returncode, 0)
         self.assertIn('unsupported platform darwin-arm64', refused.stderr)
+
+    def test_an_intel_mac_is_told_the_last_version_for_it(self):
+        for kind, count in (('client', 7), ('bus', 10)):
+            name = self.names[kind]
+            prefix = self.work / ('intel-' + kind) / 'p'
+            prefix.parent.mkdir()
+            env = self.install(self.tarballs, name, prefix, 'darwin', 'x64')
+            told = ('agent-bus: AgentBus for macOS is now made for Apple silicon only, no longer for Intel. '
+                    f'The last npm version for Intel Macs is 1.1.15: npm install -g {name}@1.1.15\n')
+            programs = sorted(path.name for path in (prefix / 'bin').iterdir())
+            self.assertEqual(len(programs), count, programs)
+            for program, answer in [*((program, {}) for program in programs), ('agent-bus', {'silicon': '0'})]:
+                with self.subTest(package=name, program=program, answer=answer):
+                    done = self.as_mac(prefix, env, program, '--version', node='x64', **answer)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (1, '', told))
+            # The same build of Node.js on Apple silicon runs the programs; so does a Mac that cannot be asked.
+            for answer in ({'silicon': '1'}, {'sysctl': False}):
+                done = self.as_mac(prefix, env, 'agent-bus', '--version', node='x64', **answer)
+                self.assertEqual((done.returncode, done.stdout.splitlines()[:1]), (0, [self.version]), (answer, done.stderr))
 
     def test_a_macos_archive_must_match_the_release(self):
         # a version that differs from the Linux set
         (self.work / 'badversion').mkdir()
-        bad = darwin_archive(self.client, self.version, 'arm64', self.work / 'badversion')
+        bad = darwin_archive(self.client, self.version, self.work / 'badversion')
         renamed = bad.with_name(bad.name.replace(self.version, '9.9.9'))
         bad.rename(renamed)
         directory = self.work / 'badver-out'
@@ -244,7 +258,7 @@ class DarwinPackages(unittest.TestCase):
         self.assertIn('same version', str(caught.exception))
         # a macOS client archive that lacks a file the Linux client has, its manifest kept consistent
         (self.work / 'lacking').mkdir()
-        short = darwin_archive(self.client, self.version, 'arm64', self.work / 'lacking')
+        short = darwin_archive(self.client, self.version, self.work / 'lacking')
         unpacked = self.work / 'lacking' / 'x'
         unpacked.mkdir()
         with tarfile.open(short) as tar:
@@ -266,15 +280,15 @@ class DarwinPackages(unittest.TestCase):
         directory.mkdir()
         sums = self.sums([self.full, self.client], directory)
         with self.assertRaises(ValueError) as caught:
-            pack.build(self.full, self.client, sums, directory / 'tarballs', darwin=[self.mac['arm64']])
+            pack.build(self.full, self.client, sums, directory / 'tarballs', darwin=[self.mac])
         self.assertIn('does not match SHA256SUMS', str(caught.exception))
         # two archives for one CPU
         twin = self.work / 'twin'
         twin.mkdir()
-        duplicate = shutil.copy2(self.mac['arm64'], twin / self.mac['arm64'].name)
-        sums = self.sums([self.full, self.client, self.mac['arm64']], twin)
+        duplicate = shutil.copy2(self.mac, twin / self.mac.name)
+        sums = self.sums([self.full, self.client, self.mac], twin)
         with self.assertRaises(ValueError):
-            pack.build(self.full, self.client, sums, twin / 'tarballs', darwin=[self.mac['arm64'], Path(duplicate)])
+            pack.build(self.full, self.client, sums, twin / 'tarballs', darwin=[self.mac, Path(duplicate)])
 
     def refused(self, label, archive):
         directory = self.work / (label + '-out')
@@ -291,17 +305,17 @@ class DarwinPackages(unittest.TestCase):
         self.assertFalse(any('psycopg_binary.libs/' in f for f in files), 'the Linux wheel libraries leaked into the macOS package')
         # a differing file beside the wheel tree, in the same lib directory, is still refused
         (self.work / 'beside').mkdir()
-        beside = darwin_archive(self.client, self.version, 'arm64', self.work / 'beside',
+        beside = darwin_archive(self.client, self.version, self.work / 'beside',
                                 change=lambda root: rewrite(root, add={'agents/db/support/lib/psycopg_extra/__init__.py': ''}))
         self.assertIn('differs from the Linux client in files: agents/db/support/lib/psycopg_extra/__init__.py', self.refused('beside', beside))
 
     def test_a_macos_archive_without_its_wheel_tree_is_refused(self):
         (self.work / 'nowheel').mkdir()
-        bare = darwin_archive(self.client, self.version, 'arm64', self.work / 'nowheel', wheel={})
+        bare = darwin_archive(self.client, self.version, self.work / 'nowheel', wheel={})
         self.assertIn('carries no macOS psycopg_binary wheel tree', self.refused('nowheel', bare))
         # the Linux tree under a darwin name is not a macOS tree either
         (self.work / 'linuxwheel').mkdir()
-        linux = darwin_archive(self.client, self.version, 'arm64', self.work / 'linuxwheel', wheel={
+        linux = darwin_archive(self.client, self.version, self.work / 'linuxwheel', wheel={
             'agents/db/support/lib/psycopg_binary/_psycopg.cpython-312-x86_64-linux-gnu.so': 'elf stand-in'})
         self.assertIn('carries no macOS psycopg_binary wheel tree', self.refused('linuxwheel', linux))
 

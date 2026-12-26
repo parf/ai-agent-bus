@@ -1,9 +1,19 @@
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
-const {spawn} = require("node:child_process");
+const {spawn, spawnSync} = require("node:child_process");
 const meta = require("./package.json");
-const platform = `${process.platform}-${process.arch}`;
+// A Mac has one program, for Apple silicon. An Intel build of Node.js says x64 there too, and can start it.
+const platform = process.platform === "darwin" ? "darwin-arm64" : `${process.platform}-${process.arch}`;
+const lastForIntelMacs = "1.1.15";
+
+function intelMac() {
+  if (process.platform !== "darwin" || process.arch !== "x64") return false;
+  // The hardware's own answer counts, as in install.sh; an Intel Mac does not know the name. Where nothing can
+  // be asked, the program is started: it fails by itself on an Intel Mac.
+  const answer = spawnSync("/usr/sbin/sysctl", ["-n", "hw.optional.arm64"], {encoding: "utf8"});
+  return !answer.error && answer.stdout.trim() !== "1";
+}
 
 function bundle(name, search = __dirname) {
   if (!name) throw new Error(`unsupported platform ${platform}`);
@@ -33,6 +43,8 @@ function child(file, args, cleanup = () => {}, detachSignals = () => {}) {
 
 module.exports = function launch(program, args) {
   try {
+    if (intelMac()) throw new Error("AgentBus for macOS is now made for Apple silicon only, no longer for Intel. "
+      + `The last npm version for Intel Macs is ${lastForIntelMacs}: npm install -g ${meta.name}@${lastForIntelMacs}`);
     const installing = program === "agent-bus-setup" && !(args.length === 1 && ["--version", "--help"].includes(args[0]));
     if (installing) {
       if (process.getuid?.() !== 0) throw new Error("setup requires explicit sudo; npm install never creates accounts or units");

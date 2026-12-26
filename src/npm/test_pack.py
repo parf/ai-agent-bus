@@ -67,10 +67,13 @@ class ReleaseArchiveChecks(unittest.TestCase):
             pack.build(self.full, self.client, sums, self.root / 'output', darwin=mac)
         return npm.call_count
 
-    def test_native_and_universal_wheels_match_their_archives(self):
-        arm = self.mac(additions={WHEEL: 'Tag: cp312-cp312-macosx_11_0_arm64.macosx_11_0_universal2\n'})
-        intel = self.mac('x86_64', 'x86_64')
-        self.assertEqual(self.build(arm, intel), 6)
+    def test_native_and_universal_wheels_match_the_archive(self):
+        mac = self.mac(additions={WHEEL: 'Tag: cp312-cp312-macosx_11_0_arm64.macosx_11_0_universal2\n'})
+        self.assertEqual(self.build(mac), 5)
+
+    def test_an_archive_for_intel_macs_is_refused(self):
+        with self.assertRaisesRegex(ValueError, 'for Apple silicon.*-darwin-x86_64'):
+            self.build(self.mac(), self.mac('x86_64', 'x86_64'))
 
     def test_a_wrong_cpu_in_any_wheel_tag_is_refused(self):
         mac = self.mac(additions={

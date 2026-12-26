@@ -81,7 +81,7 @@ def ship_legal(release, root):
         shutil.copy2(release / name, root / name)
 
 
-DARWIN_CPU = {'x86_64': 'x64', 'aarch64': 'arm64'}  # package.sh's names for the archives, npm's for the packages
+DARWIN_CPU = {'aarch64': 'arm64'}  # package.sh's name for the archive, npm's for the package: macOS is Apple silicon only
 
 # The db agent vendors psycopg_binary from a wheel built for each platform: its
 # extension modules and bundled libraries differ between Linux and macOS (.so
@@ -91,7 +91,6 @@ DARWIN_CPU = {'x86_64': 'x64', 'aarch64': 'arm64'}  # package.sh's names for the
 DB_LIB = 'agents/db/support/lib'
 PLATFORM_WHEEL = re.compile(rf'{DB_LIB}/psycopg_binary(?:-[^/]+\.dist-info|\.libs)?/')
 DARWIN_WHEEL = re.compile(rf'{DB_LIB}/psycopg_binary/[^/]+-darwin\.so')
-DARWIN_WHEEL_CPU = {'x64': 'x86_64', 'arm64': 'arm64'}
 
 
 def platform_wheel(name):
@@ -125,7 +124,7 @@ def verify_darwin_wheel(root, files, cpu):
     info = sorted(lib.glob('psycopg_binary-*.dist-info'))
     if not info:
         raise ValueError(f'the macOS {cpu} archive has no psycopg_binary WHEEL metadata')
-    platform = re.compile(rf'macosx_[0-9]+_[0-9]+_(?:{DARWIN_WHEEL_CPU[cpu]}|universal2)')
+    platform = re.compile(rf'macosx_[0-9]+_[0-9]+_(?:{cpu}|universal2)')
     for directory in info:
         wheel = directory / 'WHEEL'
         name = wheel.relative_to(root).as_posix()
@@ -141,7 +140,7 @@ def verify_darwin_wheel(root, files, cpu):
 
 
 def build(full, client, checksums, output, darwin=()):
-    """Wrap the Linux full and client archives, and any macOS client archives, as npm packages.
+    """Wrap the Linux full and client archives, and a macOS client archive if there is one, as npm packages.
 
     macOS npm packages remain client-only; the full Darwin archive uses reduced setup separately.
     A Darwin client archive becomes a client platform package, listed beside the Linux ones in both command
@@ -158,9 +157,9 @@ def build(full, client, checksums, output, darwin=()):
     sums = manifest(checksums)
     darwin_cpus = {}
     for archive in darwin:
-        found = re.fullmatch(rf'agent-bus-client-{re.escape(version)}-darwin-(x86_64|aarch64)\.tar\.gz', archive.name)
+        found = re.fullmatch(rf'agent-bus-client-{re.escape(version)}-darwin-(aarch64)\.tar\.gz', archive.name)
         if not found or DARWIN_CPU[found.group(1)] in darwin_cpus:
-            raise ValueError('expected one macOS client archive per CPU, of the same version: ' + archive.name)
+            raise ValueError('expected one macOS client archive, for Apple silicon and of the same version: ' + archive.name)
         darwin_cpus[DARWIN_CPU[found.group(1)]] = archive
     for archive in (full, client, *darwin_cpus.values()):
         if sums.get(archive.name) != digest(archive):
@@ -232,7 +231,8 @@ def build(full, client, checksums, output, darwin=()):
             ship_legal(mac_root, root)
             write_json(root / 'package.json', {'name': platform_sets['client']['darwin-' + mac_cpu], 'version': version,
                 'description': f'agent-bus client files for macOS {mac_cpu}',
-                'author': AUTHOR, 'license': 'SEE LICENSE IN LICENSE.md', 'os': ['darwin'], 'cpu': [mac_cpu],
+                # npm goes by the build of Node.js, and an Intel one runs on Apple silicon too.
+                'author': AUTHOR, 'license': 'SEE LICENSE IN LICENSE.md', 'os': ['darwin'], 'cpu': [mac_cpu, 'x64'],
                 'files': ['bundle', *LEGAL], 'agentBusRelease': provenance})
             packages.append(root)
         for kind in ('client', 'bus'):
@@ -254,6 +254,7 @@ def build(full, client, checksums, output, darwin=()):
                      'bin': {program: 'bin/' + program for program in bins},
                      'files': ['bin', 'launch.cjs', *LEGAL], 'engines': {'node': '>=18'},
                      'optionalDependencies': {name: version for name in {**platform_sets[kind], **{k: v for k, v in platform_sets['client'].items() if k.startswith('darwin-')}}.values()},
+                     # These two cannot leave out Intel Macs alone: launch.cjs refuses there.
                      'os': ['linux', *(['darwin'] if darwin_roots else [])], 'cpu': ['x64', 'arm64'],
                      'agentBus': {'kind': kind, 'platforms': platform_sets[kind],
                                   'client': package_names['client'], 'clientPlatforms': platform_sets['client']},
@@ -280,7 +281,7 @@ def main():
     parser.add_argument('checksums', type=Path, help='SHA256SUMS from the verified release')
     parser.add_argument('output', type=Path)
     parser.add_argument('--darwin-client', type=Path, action='append', default=[], metavar='ARCHIVE',
-                        help='a macOS client archive (agent-bus-client-<version>-darwin-x86_64|aarch64.tar.gz); one per CPU')
+                        help='a macOS client archive (agent-bus-client-<version>-darwin-aarch64.tar.gz)')
     args = parser.parse_args()
     build(*(path.resolve() for path in (args.full, args.client, args.checksums, args.output)),
           darwin=[path.resolve() for path in args.darwin_client])
