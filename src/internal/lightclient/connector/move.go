@@ -20,6 +20,7 @@ const besideAfter = 250 * time.Millisecond
 // side is one connection at work: a reader and a writer beside the event loop.
 type side struct {
 	*peer
+	all    context.Context // the session's
 	ctx    context.Context
 	cancel context.CancelFunc
 	frames chan link.Piece
@@ -32,7 +33,7 @@ type side struct {
 }
 
 func (p *peer) open(ctx context.Context) *side {
-	o := &side{peer: p, frames: make(chan link.Piece), resume: make(chan struct{}), writes: make(chan writeFrame), done: make(chan struct{}),
+	o := &side{peer: p, all: ctx, frames: make(chan link.Piece), resume: make(chan struct{}), writes: make(chan writeFrame), done: make(chan struct{}),
 		// One waiting request and Quiet, plus at most one delivery and
 		// all 64 backend request slots awaiting confirmation.
 		queue: make([]writeFrame, 0, 2+1+64)}
@@ -49,7 +50,8 @@ func (p *peer) open(ctx context.Context) *side {
 
 // close hangs up. Closing it again does nothing.
 func (o *side) close() {
-	detach := o.ctx.Err() != nil // the session ends, and not only this connection
+	// The session ends, and not only this connection. o.ctx says so a moment too late.
+	detach := o.all.Err() != nil
 	o.cancel()
 	_ = o.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
 	<-o.done

@@ -1,7 +1,9 @@
 package connector
 
 import (
+	"context"
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -303,4 +305,28 @@ func TestAStopWithoutANewNameWaitsForItsEnd(t *testing.T) {
 	check(t, old.Signal(link.TypeBye))
 	next, _ := f.accept()
 	next.restore()
+}
+
+// justEnded is a session's context in the moment after its end, before the contexts
+// made from it have ended too.
+type justEnded struct{ context.Context }
+
+func (justEnded) Err() error { return context.Canceled }
+
+func TestTheSessionsEndIsToldAtOnce(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		ctx  context.Context
+		told bool
+	}{{"the session ends", justEnded{t.Context()}, true}, {"only the connection ends", t.Context(), false}} {
+		a, b := net.Pipe()
+		defer b.Close()
+		check(t, b.SetDeadline(time.Now().Add(3*time.Second)))
+		on := (&peer{a, link.New(a, link.Connector)}).open(c.ctx)
+		go on.close()
+		p, err := link.New(b, link.Backend).Next()
+		if told := err == nil && p.Type == link.TypeDetach; told != c.told {
+			t.Errorf("%s: told %v, %v", c.what, told, err)
+		}
+	}
 }
