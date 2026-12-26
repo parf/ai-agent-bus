@@ -3,6 +3,12 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.42 — 2026-12-26
+
+- ab-agy starts the launcher inside agent-bus on Linux.
+- A session that ends says goodbye to the bus also when calls were kept open at a rename.
+- Folder names on a Mac are written as the disk spells them.
+
 ## 1.1.41 — 2026-12-26
 
 - A message that a quit cuts off in ab-agy goes to the next session of its name, and the line on the screen says so.
