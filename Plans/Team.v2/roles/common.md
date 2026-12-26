@@ -42,6 +42,8 @@ Smoke lock identity: [CLAUDE.md § Verification](../../../CLAUDE.md#verification
 
 ## Less overhead
 
+- **Before giving out or starting any work, ask: does the user or the release need this? If not, it is not started** (owner, 2026-12-26). No plan pages, rehearsals, second readings or tools for small jobs. Independent pieces run at the same time; tests run once, at the end.
+
 Owner, 2026-11-06 ([TD7](../DECISIONS.md#TD7)):
 
 | Rule | Means |
