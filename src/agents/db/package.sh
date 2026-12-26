@@ -28,7 +28,6 @@ arch=${GOARCH:-$(go env GOARCH)}
 case "$os/$arch" in
   linux/amd64) platforms="manylinux_2_17_x86_64" ;;
   linux/arm64) platforms="manylinux_2_28_aarch64" ;;
-  darwin/amd64) platforms="macosx_10_9_x86_64 macosx_10_13_x86_64 macosx_10_15_x86_64" ;;
   darwin/arm64) platforms="macosx_11_0_arm64" ;;
   *) echo "db/package.sh: no driver wheels for $os/$arch" >&2; exit 1 ;;
 esac

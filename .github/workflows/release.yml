@@ -1,4 +1,4 @@
-# A version tag builds both editions for Linux and macOS on both CPUs.
+# A version tag builds both editions for Linux on both CPUs and for macOS on Apple silicon.
 # Publish the checked archives and SHA256SUMS as the npm wrapping source.
 # Proof is local command execution only: the ubuntu-24.04 Go/Bun cross-build
 # and release-job npm packing have not run on GitHub; foreign verification reads
@@ -89,13 +89,6 @@ jobs:
           path: dist-tools/tmux
   darwin:
     needs: [darwin-tmux]
-    strategy:
-      matrix:
-        include:
-          - goarch: arm64
-            archivearch: aarch64
-          - goarch: amd64
-            archivearch: x86_64
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -125,13 +118,13 @@ jobs:
         env:
           BUILD_COMMIT: ${{ github.sha }}
           GOOS: darwin
-          GOARCH: ${{ matrix.goarch }}
+          GOARCH: arm64
           AGENT_BUS_DARWIN_TMUX: ${{ github.workspace }}/dist-tools/tmux
         run: src/package.sh "$PWD/dist"
       - name: Verify both macOS editions before upload
         shell: bash
         env:
-          ARCHIVE_ARCH: ${{ matrix.archivearch }}
+          ARCHIVE_ARCH: aarch64
         run: |
           version=$(tr -d '[:space:]' < src/internal/version/VERSION)
           for edition in agent-bus agent-bus-client; do
@@ -146,7 +139,7 @@ jobs:
           src/release-verify.sh dist/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: archives-darwin-${{ matrix.goarch }}
+          name: archives-darwin-arm64
           path: dist/*.tar.gz
   release:
     needs: [build, darwin]
@@ -173,10 +166,8 @@ jobs:
           version=$(tr -d '[:space:]' < src/internal/version/VERSION)
           src/npm-pack.sh "dist/agent-bus-$version-linux-x86_64.tar.gz" \
             "dist/agent-bus-client-$version-linux-x86_64.tar.gz" dist/SHA256SUMS npm-dist \
-            --darwin-client "dist/agent-bus-client-$version-darwin-aarch64.tar.gz" \
-            --darwin-client "dist/agent-bus-client-$version-darwin-x86_64.tar.gz"
+            --darwin-client "dist/agent-bus-client-$version-darwin-aarch64.tar.gz"
           test -f "npm-dist/ai-agent-bus-client-darwin-arm64-$version.tgz"
-          test -f "npm-dist/ai-agent-bus-client-darwin-x64-$version.tgz"
           assets=(dist/*.tar.gz dist/SHA256SUMS npm-dist/ai-agent-bus-client-darwin-*.tgz)
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" "${assets[@]}" --clobber

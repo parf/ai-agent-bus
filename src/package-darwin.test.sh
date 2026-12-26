@@ -11,10 +11,13 @@ version=$(tr -d '[:space:]' <internal/version/VERSION)
 # Independent expected Mach-O 64-bit magic and CPU words.
 macho() {
   local head; head=$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')
-  case $2 in arm64) [ "$head" = cffaedfe0c000001 ] ;; amd64) [ "$head" = cffaedfe07000001 ] ;; esac
+  [ "$head" = cffaedfe0c000001 ]
 }
-for goarch in ${DARWIN_TEST_ARCHES:-arm64 amd64}; do
-  case $goarch in arm64) arch=aarch64 ;; amd64) arch=x86_64 ;; *) fail "unsupported fixture CPU $goarch" ;; esac
+if out=$(GOOS=darwin GOARCH=amd64 ./package.sh "$work/amd64" 2>&1); then fail 'package.sh made archives for an Intel Mac'; fi
+grep -q 'Apple silicon only' <<<"$out" && [ -z "$(ls "$work/amd64")" ] || fail "an Intel Mac: wrong refusal, or files left: $out"
+# shellcheck disable=SC2043 # the one CPU macOS archives are for
+for goarch in arm64; do
+  arch=aarch64
   out=$work/$goarch
   GOOS=darwin GOARCH=$goarch ./package.sh "$out" >"$work/build.log" 2>&1 || { cat "$work/build.log" >&2; fail "package.sh GOOS=darwin GOARCH=$goarch"; }
   expected=$(printf '%s\n' "agent-bus-$version-darwin-$arch.tar.gz" "agent-bus-$version-darwin-$arch.tar.gz.sha256" "agent-bus-client-$version-darwin-$arch.tar.gz" "agent-bus-client-$version-darwin-$arch.tar.gz.sha256" | sort)
@@ -38,7 +41,7 @@ for goarch in ${DARWIN_TEST_ARCHES:-arm64 amd64}; do
       fi
     done
     for p in $programs; do
-      macho "$root/$p" "$goarch" || fail "$goarch $edition: $p is not a Mach-O binary for $goarch"
+      macho "$root/$p" || fail "$goarch $edition: $p is not a Mach-O binary for $goarch"
       grep -aqF "$version" "$root/$p" || fail "$goarch $edition: $p does not carry $version"
       grep -aqE '[A-Za-z0-9._-]+@[A-Za-z0-9._-]+ [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$root/$p" || fail "$goarch $edition: $p carries no build stamp"
     done
@@ -47,7 +50,7 @@ for goarch in ${DARWIN_TEST_ARCHES:-arm64 amd64}; do
       grep -aqF '/Library/LaunchDaemons/agent-busd.plist' "$root/agent-bus-setup" || fail "$goarch: full setup lacks the launchd path"
     fi
     if [ "$edition" = full ]; then
-      python3 -B - "$archive" "$work" "$goarch" <<'PYTHON'
+      python3 -B - "$archive" "$work" <<'PYTHON'
 import importlib.util
 from pathlib import Path
 import sys
@@ -55,7 +58,7 @@ import tempfile
 spec = importlib.util.spec_from_file_location('mac2', 'acceptance/mac2-install-check.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
-m.platform.machine = lambda: 'arm64' if sys.argv[3] == 'arm64' else 'x86_64'
+m.platform.machine = lambda: 'arm64'
 with tempfile.TemporaryDirectory(dir=sys.argv[2]) as directory:
     m.archive_bundle(Path(sys.argv[1]), Path(directory))
 PYTHON
@@ -63,4 +66,4 @@ PYTHON
     evidence=$(./release-verify.sh "$archive" 2>&1) && grep -q "darwin-$arch ok (version $version, $edition, read)" <<<"$evidence" || fail "$goarch $edition: release-verify: $evidence"
   done
 done
-echo 'macOS packaging: full and client, per-edition programs, Mach-O for each CPU, manifests, stamped'
+echo 'macOS packaging: full and client, per-edition programs, Mach-O for Apple silicon, manifests, stamped'

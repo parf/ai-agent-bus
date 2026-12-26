@@ -8,7 +8,8 @@
 #   src/release-verify.sh <archive.tar.gz>...
 #   src/release-verify.sh [--arches "x86_64 aarch64"] [--os "linux darwin"] <release-dir>
 # A directory holds the selected full/client archives and SHA256SUMS;
-# Darwin full archives are optional, but complete for the selected CPUs if present.
+# macOS is Apple silicon only: aarch64, whichever other CPUs are selected.
+# Its full archive is optional.
 # Checksums and manifests are required; release signatures are not used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -35,17 +36,12 @@ if [ "$#" = 1 ] && [ -d "$1" ]; then
   rel=$(cd "$1" && pwd); name=release
   set --
   for o in $oses; do
+    cpus=$arches
+    if [ "$o" = darwin ]; then case " $arches " in *" aarch64 "*) cpus=aarch64 ;; *) cpus= ;; esac; fi
     for edition in agent-bus agent-bus-client; do
-      # Preserve the collector's client-only Darwin set. Once any full
-      # archive is present, require the complete selected CPU pair too.
-      if [ "$o $edition" = "darwin agent-bus" ]; then
-        full=no
-        for a in $arches; do
-          [ ! -e "$rel/agent-bus-$want-darwin-$a.tar.gz" ] || full=yes
-        done
-        [ "$full" = yes ] || continue
-      fi
-      for a in $arches; do set -- "$@" "$rel/$edition-$want-$o-$a.tar.gz"; done
+      # A client-only macOS set is valid too.
+      [ "$o $edition" != "darwin agent-bus" ] || [ -e "$rel/agent-bus-$want-darwin-aarch64.tar.gz" ] || continue
+      for a in $cpus; do set -- "$@" "$rel/$edition-$want-$o-$a.tar.gz"; done
     done
   done
   for f in "$@"; do [ -f "$f" ] || bad "$(basename "$f") is missing"; done
@@ -65,7 +61,7 @@ if [ "$#" = 1 ] && [ -d "$1" ]; then
 fi
 for archive in "$@"; do
   name=$(basename "$archive" .tar.gz)
-  if ! grep -Eq '^agent-bus(-client)?-[0-9]+\.[0-9]+\.[0-9]+-(linux|darwin)-(x86_64|aarch64)$' <<<"$name"; then
+  if ! grep -Eq '^agent-bus(-client)?-[0-9]+\.[0-9]+\.[0-9]+-(linux-(x86_64|aarch64)|darwin-aarch64)$' <<<"$name"; then
     bad "not a release archive name"; continue
   fi
   edition=full; [[ $name == agent-bus-client-* ]] && edition=client
@@ -92,7 +88,6 @@ for archive in "$@"; do
     header=$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')
     case $arch in
       aarch64) [ "$header" = cffaedfe0c000001 ] ;;
-      x86_64) [ "$header" = cffaedfe07000001 ] ;;
       *) return 1 ;;
     esac
   }

@@ -28,8 +28,8 @@ assert not re.search(r'ssh-keygen|release-sign|SHA256SUMS\.sig|owner[^\n]*(?:sig
 builds, separator, release = text.partition('\n  release:\n')
 build, darwin_separator, darwin = builds.partition('\n  darwin:\n')
 assert darwin_separator, 'release workflow has no Darwin build job'
-assert 'GOOS: darwin' in darwin and 'GOARCH: ${{ matrix.goarch }}' in darwin, 'Darwin builds must cross-build the selected CPU'
-assert set(re.findall(r'^          - goarch: (.+)$', darwin, re.M)) == {'arm64', 'amd64'}, 'both Darwin CPUs are required'
+assert 'GOOS: darwin' in darwin and 'GOARCH: arm64' in darwin, 'the macOS build must be for Apple silicon'
+assert not re.search(r'amd64|x86_64|x64', darwin.split('uses: actions/download-artifact@')[1] + release.replace('linux-x86_64', '')), 'nothing for an Intel Mac may be built or published'
 assert 'BUILD_COMMIT: ${{ github.sha }}' in darwin and 'run: src/package.sh ' in darwin, 'Darwin archives need the stamped documented build'
 assert darwin.index('src/release-verify.sh dist/*.tar.gz') < darwin.index('uses: actions/upload-artifact@'), 'Darwin verification must precede upload'
 assert separator, 'release workflow has no release job'
@@ -43,7 +43,7 @@ assert 'src/release-verify.sh --os "linux darwin" dist' in release, 'publication
 assert 'dist/*.tar.gz dist/SHA256SUMS' in release, 'publication must include archives and SHA256SUMS'
 assert release.index('src/release-verify.sh --os "linux darwin" dist') < release.index('gh release create'), 'publication precedes verification'
 assert release.count('src/npm-pack.sh ') == 1, 'release must run npm-pack exactly once'
-for cpu, archivearch in [('arm64', 'aarch64'), ('x64', 'x86_64')]:
+for cpu, archivearch in [('arm64', 'aarch64')]:
     assert f'--darwin-client "dist/agent-bus-client-$version-darwin-{archivearch}.tar.gz"' in release, f'npm-pack must include the Darwin {cpu} client archive'
     assert f'test -f "npm-dist/ai-agent-bus-client-darwin-{cpu}-$version.tgz"' in release, f'release must require the Darwin {cpu} npm tarball'
 assert 'dist/*.tar.gz dist/SHA256SUMS npm-dist/ai-agent-bus-client-darwin-*.tgz' in release, 'release must attach archives and only Darwin client npm tarballs'
@@ -153,7 +153,7 @@ mkdarwin() { # dir edition stamp-text
   for p in $programs; do
     case $arch in
       aarch64) printf '\317\372\355\376\014\000\000\001' >"$root/$p" ;;
-      x86_64) printf '\317\372\355\376\007\000\000\001' >"$root/$p" ;;
+      x86_64) printf '\317\372\355\376\007\000\000\001' >"$root/$p" ;; # an Intel Mac's
     esac
     printf '\000%s %s\000' $v "$3" >>"$root/$p"; chmod +x "$root/$p"
   done
@@ -161,6 +161,7 @@ mkdarwin() { # dir edition stamp-text
   (cd "$root" && find . -type f ! -name MANIFEST.sha256 -printf '%P\n' | sort | xargs sha256sum >MANIFEST.sha256)
   tar -C "$1" -czf "$1/$n.tar.gz" "$n"
 }
+native_arch=$arch arch=aarch64
 d="$work/darwin"; mkdir "$d"; mkdarwin "$d" agent-bus-client 'u@h 2026-01-01 00:00:00'
 out=$("$here/release-verify.sh" "$d/agent-bus-client-$v-darwin-$arch.tar.gz") && grep -q "darwin-$arch ok (version 1.2.3, client, read)" <<<"$out" || { echo "good darwin client refused: $out"; exit 1; }
 d="$work/darwin-unstamped"; mkdir "$d"; mkdarwin "$d" agent-bus-client 'development (unstamped)'
@@ -179,6 +180,10 @@ MANIFEST
 tar -C "$d" -czf "$d/agent-bus-$v-darwin-$arch.tar.gz" "agent-bus-$v-darwin-$arch"
 out=$("$here/release-verify.sh" "$d/agent-bus-$v-darwin-$arch.tar.gz" 2>&1) && { echo 'wrong Darwin daemon header accepted'; exit 1; }
 grep -qF "agent-busd is not a Mach-O binary for $arch" <<<"$out" || { echo "wrong Darwin daemon header: wrong failure: $out"; exit 1; }
+arch=x86_64; d="$work/darwin-intel"; mkdir "$d"; mkdarwin "$d" agent-bus-client 'u@h 2026-01-01 00:00:00'
+out=$("$here/release-verify.sh" "$d/agent-bus-client-$v-darwin-$arch.tar.gz" 2>&1) && { echo 'an archive for an Intel Mac accepted'; exit 1; }
+grep -qF 'not a release archive name' <<<"$out" || { echo "an archive for an Intel Mac: wrong failure: $out"; exit 1; }
+arch=$native_arch
 # A file changed after the manifest was written.
 d="$work/tamper"; mkdir "$d"; mk "$d"; echo x >>"$d/$name/agent-bus-ts"; pack "$d"
 out=$(wired_verify "$d/$name.tar.gz" "$client" 2>&1) && { echo "tampered file accepted"; exit 1; }
@@ -236,21 +241,33 @@ echo 'unsigned release set: checksums required; obsolete --signers refused'
 mkdir "$work/darwin-set" "$work/darwin-fixtures"
 for cpu in x86_64 aarch64; do cp "$work/matrix-$cpu/"*.tar.gz "$work/darwin-set/"; done
 native_arch=$arch
-for arch in x86_64 aarch64; do mkdarwin "$work/darwin-fixtures" agent-bus-client 'u@h 2026-01-01 00:00:00'; done
+arch=aarch64; mkdarwin "$work/darwin-fixtures" agent-bus-client 'u@h 2026-01-01 00:00:00'
 arch=$native_arch
 cp "$work/darwin-fixtures/"*.tar.gz "$work/darwin-set/"
 "$here/release-sign.sh" "$work/darwin-set" "$v" >/dev/null
 out=$("$here/release-verify.sh" --os "linux darwin" "$work/darwin-set" 2>&1) || { echo "checksummed Darwin client-only set refused: $out"; exit 1; }
-for arch in x86_64 aarch64; do mkdarwin "$work/darwin-fixtures" agent-bus 'u@h 2026-01-01 00:00:00'; done
+arch=aarch64; mkdarwin "$work/darwin-fixtures" agent-bus 'u@h 2026-01-01 00:00:00'
 arch=$native_arch
 cp "$work/darwin-fixtures/"*.tar.gz "$work/darwin-set/"
 "$here/release-sign.sh" "$work/darwin-set" "$v" >/dev/null
 "$here/release-verify.sh" --os "linux darwin" "$work/darwin-set" >/dev/null || { echo 'checksummed Darwin full/client set refused'; exit 1; }
-rm "$work/darwin-set/agent-bus-$v-darwin-aarch64.tar.gz"
+# A stray archive for an Intel Mac, also when the checksum list has it.
+cp "$work/darwin-set/SHA256SUMS" "$work/sums.good"
+for edition in agent-bus agent-bus-client; do
+  stray=$edition-$v-darwin-x86_64.tar.gz
+  cp "$work/darwin-intel/agent-bus-client-$v-darwin-x86_64.tar.gz" "$work/darwin-set/$stray"
+  out=$("$here/release-sign.sh" "$work/darwin-set" "$v" 2>&1) && { echo "release-sign accepted $stray"; exit 1; }
+  grep -qF "$stray is not one of this release's archives" <<<"$out" || { echo "release-sign, $stray: wrong refusal: $out"; exit 1; }
+  (cd "$work/darwin-set" && sha256sum "$stray" >>SHA256SUMS)
+  out=$("$here/release-verify.sh" --os "linux darwin" "$work/darwin-set" 2>&1) && { echo "release-verify accepted $stray"; exit 1; }
+  grep -qF "$stray is not part of this release" <<<"$out" || { echo "release-verify, $stray: wrong refusal: $out"; exit 1; }
+  rm "$work/darwin-set/$stray"; cp "$work/sums.good" "$work/darwin-set/SHA256SUMS"
+done
+rm "$work/darwin-set/agent-bus-client-$v-darwin-aarch64.tar.gz"
 for tool in release-sign release-verify; do
   args=("$work/darwin-set" "$v")
   [ "$tool" != release-verify ] || args=(--os "linux darwin" "$work/darwin-set")
-  out=$("$here/$tool.sh" "${args[@]}" 2>&1) && { echo "$tool accepted a partial Darwin full pair"; exit 1; }
-  grep -qF "agent-bus-$v-darwin-aarch64.tar.gz is missing" <<<"$out" || { echo "$tool partial Darwin pair: wrong refusal: $out"; exit 1; }
+  out=$("$here/$tool.sh" "${args[@]}" 2>&1) && { echo "$tool accepted a macOS set without its client"; exit 1; }
+  grep -qF "agent-bus-client-$v-darwin-aarch64.tar.gz is missing" <<<"$out" || { echo "$tool, no macOS client: wrong refusal: $out"; exit 1; }
 done
-echo 'Darwin sets: client-only and full pairs accepted by both tools; partial full pair refused'
+echo 'Darwin sets: client-only and full accepted by both tools; a full one without its client and an Intel archive refused'

@@ -1,21 +1,21 @@
 #!/bin/bash
 # An unsigned throwaway release for trying install.sh --client on a Mac,
-# made on Linux from package.sh's two macOS client archives and Linux stand-ins.
+# made on Linux from package.sh's macOS client archive and Linux stand-ins.
 # It generates SHA256SUMS and a copy of install.sh fetching from loopback HTTP.
 #
-#   src/acceptance/mac-throwaway-release.sh <dir with the darwin archives> <out dir> [port]
+#   src/acceptance/mac-throwaway-release.sh <dir with the darwin archive> <out dir> [port]
 #
 # On the Mac: cd <out>/serve && python3 -m http.server <port> --bind 127.0.0.1,
 # then, in another shell: sh <out>/install-throwaway.sh --client --version <v>
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 src=$(cd "$here/.." && pwd)
-in=$(realpath "${1:?usage: mac-throwaway-release.sh <dir with the darwin archives> <out dir> [port]}")
+in=$(realpath "${1:?usage: mac-throwaway-release.sh <dir with the darwin archive> <out dir> [port]}")
 out=$(realpath -m "${2:?out dir}")
 port=${3:-8787}
 [ ! -e "$out" ] || { echo "$out exists" >&2; exit 1; }
 mapfile -t archives < <(ls "$in"/agent-bus-client-*-darwin-*.tar.gz)
-[ ${#archives[@]} = 2 ] || { echo "want the two macOS client archives in $in, found ${#archives[@]}" >&2; exit 1; }
+[ ${#archives[@]} = 1 ] || { echo "want the one macOS client archive in $in, found ${#archives[@]}" >&2; exit 1; }
 version=$(basename "${archives[0]}" | sed -E 's/^agent-bus-client-([0-9.]+)-darwin-.*/\1/')
 rel=$out/serve/download/v$version
 mkdir -p "$rel"

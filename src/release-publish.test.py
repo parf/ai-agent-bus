@@ -29,7 +29,7 @@ class ReleasePublication(unittest.TestCase):
             version = '1.2.3'
             (work / 'src/internal/version/VERSION').write_text(version + '\n')
             for edition in ['agent-bus', 'agent-bus-client']:
-                for platform in ['linux-x86_64', 'linux-aarch64', 'darwin-aarch64', 'darwin-x86_64']:
+                for platform in ['linux-x86_64', 'linux-aarch64', 'darwin-aarch64']:
                     (work / f'dist/{edition}-{version}-{platform}.tar.gz').write_bytes(b'fixture archive')
             # Archive verification and npm packing have their own checks. Here
             # they produce only fixture assets; no archive is built or executed.
@@ -38,9 +38,7 @@ class ReleasePublication(unittest.TestCase):
 set -eu
 mkdir -p npm-dist
 version=$(cat src/internal/version/VERSION)
-for cpu in arm64 x64; do
-  printf fixture > "npm-dist/ai-agent-bus-client-darwin-$cpu-$version.tgz"
-done
+printf fixture > "npm-dist/ai-agent-bus-client-darwin-arm64-$version.tgz"
 ''')
             (work / 'bin/gh').write_text('''#!/usr/bin/env python3
 import json, os, sys

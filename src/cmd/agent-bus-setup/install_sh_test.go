@@ -141,7 +141,7 @@ func (f *installFixture) publishForged(edition, version string, checksums bool, 
 	// three are stand-ins here.
 	others := []string{"linux/agent-bus/x86_64", "linux/agent-bus/aarch64", "linux/agent-bus-client/x86_64", "linux/agent-bus-client/aarch64"}
 	if osName == "darwin" {
-		others = append(others, "darwin/agent-bus-client/x86_64", "darwin/agent-bus-client/aarch64")
+		others = append(others, "darwin/agent-bus-client/aarch64")
 	}
 	for _, o := range others {
 		p := strings.Split(o, "/")
@@ -621,25 +621,26 @@ func TestInstallShFullNodeIsRefusedOnMacOS(t *testing.T) {
 	}
 }
 
-// release-sign.sh checksums the macOS client edition with the four, both CPUs or neither.
-func TestReleaseSumsTakesTheMacOSClientBothOrNone(t *testing.T) {
+// release-sign.sh checksums the macOS client edition with the four, for Apple silicon only.
+func TestReleaseSumsTakesTheMacOSClientForAppleSiliconOnly(t *testing.T) {
 	f := newInstallFixture(t)
 	rel := f.publish("1.0.0", false)
 	checksums := func() (string, error) {
 		out, err := exec.Command("../../release-sign.sh", rel, "1.0.0").CombinedOutput()
 		return string(out), err
 	}
-	one := filepath.Join(rel, "agent-bus-client-1.0.0-darwin-aarch64.tar.gz")
-	os.WriteFile(one, []byte("mac"), 0o644)
-	if out, err := checksums(); err == nil || !strings.Contains(out, "agent-bus-client-1.0.0-darwin-x86_64.tar.gz is missing") {
-		t.Fatalf("one macOS archive was checksummed: %v %s", err, out)
+	intel := filepath.Join(rel, "agent-bus-client-1.0.0-darwin-x86_64.tar.gz")
+	os.WriteFile(intel, []byte("mac"), 0o644)
+	if out, err := checksums(); err == nil || !strings.Contains(out, "agent-bus-client-1.0.0-darwin-x86_64.tar.gz is not one of this release's archives") {
+		t.Fatalf("an archive for an Intel Mac was checksummed: %v %s", err, out)
 	}
-	os.WriteFile(filepath.Join(rel, "agent-bus-client-1.0.0-darwin-x86_64.tar.gz"), []byte("mac"), 0o644)
+	os.Remove(intel)
+	os.WriteFile(filepath.Join(rel, "agent-bus-client-1.0.0-darwin-aarch64.tar.gz"), []byte("mac"), 0o644)
 	if out, err := checksums(); err != nil {
-		t.Fatalf("both macOS archives refused: %v %s", err, out)
+		t.Fatalf("the macOS client refused: %v %s", err, out)
 	}
 	sums, _ := os.ReadFile(filepath.Join(rel, "SHA256SUMS"))
-	if n := strings.Count(string(sums), "\n"); n != 6 || !strings.Contains(string(sums), "-darwin-aarch64.tar.gz") {
+	if n := strings.Count(string(sums), "\n"); n != 5 || !strings.Contains(string(sums), "-darwin-aarch64.tar.gz") {
 		t.Fatalf("the checksummed list holds %d lines:\n%s", n, sums)
 	}
 }
@@ -647,10 +648,8 @@ func TestReleaseSumsTakesTheMacOSClientBothOrNone(t *testing.T) {
 // The Linux-side Mac fixture needs no release key and writes an exact checksum list.
 func TestReleaseSumsThrowawayMac(t *testing.T) {
 	in := t.TempDir()
-	for _, arch := range []string{"x86_64", "aarch64"} {
-		if err := os.WriteFile(filepath.Join(in, "agent-bus-client-1.0.0-darwin-"+arch+".tar.gz"), []byte("mac archive"), 0644); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(in, "agent-bus-client-1.0.0-darwin-aarch64.tar.gz"), []byte("mac archive"), 0644); err != nil {
+		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "release")
 	result, err := exec.Command("../../acceptance/mac-throwaway-release.sh", in, out, "8789").CombinedOutput()
@@ -664,8 +663,8 @@ func TestReleaseSumsThrowawayMac(t *testing.T) {
 		t.Fatalf("throwaway sums: %v %s", err, result)
 	}
 	entries, _ := os.ReadDir(rel)
-	if len(entries) != 7 {
-		t.Fatalf("release has %d files, want six archives and SHA256SUMS", len(entries))
+	if len(entries) != 6 {
+		t.Fatalf("release has %d files, want five archives and SHA256SUMS", len(entries))
 	}
 	if _, err := os.Stat(filepath.Join(out, "key")); !os.IsNotExist(err) {
 		t.Fatal("throwaway fixture left release keys")
@@ -679,34 +678,29 @@ func TestReleaseSumsThrowawayMac(t *testing.T) {
 	}
 }
 
-// Full Darwin releases join the checksum set as a complete CPU pair beside clients.
-func TestReleaseSumsTakesTheMacOSFullBothOrNone(t *testing.T) {
+// The full macOS edition joins the checksum set only beside its client.
+func TestReleaseSumsTakesTheMacOSFullWithItsClient(t *testing.T) {
 	f := newInstallFixture(t)
 	rel := f.publish("1.0.0", false)
-	for _, arch := range []string{"x86_64", "aarch64"} {
-		if err := os.WriteFile(filepath.Join(rel, "agent-bus-client-1.0.0-darwin-"+arch+".tar.gz"), []byte("client"), 0644); err != nil {
-			t.Fatal(err)
-		}
-	}
 	full := filepath.Join(rel, "agent-bus-1.0.0-darwin-aarch64.tar.gz")
 	if err := os.WriteFile(full, []byte("full"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	run := func() ([]byte, error) { return exec.Command("../../release-sign.sh", rel, "1.0.0").CombinedOutput() }
-	if out, err := run(); err == nil || !strings.Contains(string(out), "agent-bus-1.0.0-darwin-x86_64.tar.gz is missing") {
-		t.Fatalf("partial full Darwin pair: %v %s", err, out)
+	if out, err := run(); err == nil || !strings.Contains(string(out), "agent-bus-client-1.0.0-darwin-aarch64.tar.gz is missing") {
+		t.Fatalf("full macOS edition without its client: %v %s", err, out)
 	}
-	if err := os.WriteFile(filepath.Join(rel, "agent-bus-1.0.0-darwin-x86_64.tar.gz"), []byte("full"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(rel, "agent-bus-client-1.0.0-darwin-aarch64.tar.gz"), []byte("client"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := run(); err != nil {
-		t.Fatalf("complete full Darwin pair: %v %s", err, out)
+		t.Fatalf("both macOS editions: %v %s", err, out)
 	}
 	sums, err := os.ReadFile(filepath.Join(rel, "SHA256SUMS"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(string(sums), "\n") != 8 || !strings.Contains(string(sums), "agent-bus-1.0.0-darwin-x86_64.tar.gz") {
+	if strings.Count(string(sums), "\n") != 6 || !strings.Contains(string(sums), "agent-bus-1.0.0-darwin-aarch64.tar.gz") {
 		t.Fatalf("full/client Darwin set not checksummed: %s", sums)
 	}
 }

@@ -25,6 +25,7 @@ case $(go env GOARCH) in
 esac
 export BUN_TARGET=bun-$os-$bun_cpu
 if [ "$os" = darwin ]; then
+  [ "$arch" = aarch64 ] || { echo "agent-bus package for macOS is for Apple silicon only: GOARCH=arm64" >&2; exit 1; }
   # Both editions use Darwin backends. The full edition installs the reduced
   # launchd daemon setup; it does not enable Linux units or a sandbox.
   export CGO_ENABLED=0 PROGRAMS="./cmd/agent-bus ./cmd/agent-busd ./cmd/agent-bus-admin ./cmd/agent-bus-runner ./cmd/agent-bus-setup"
