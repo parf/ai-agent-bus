@@ -97,7 +97,7 @@ The owner’s Mac is the test host ([RD164](DECISIONS.md#recorded-decisions)); A
 
 ### Prepared tagged release path
 
-The release builds one Apple silicon client archive for the Mac; the macOS npm package follows [which Macs](../../docs/platforms/macos.md#which-macs).
+The release builds the full and client archives for Apple silicon only; the macOS npm package follows [which Macs](../../docs/platforms/macos.md#which-macs).
 
 #### History: two CPUs, to 2026-12-26
 
