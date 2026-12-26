@@ -18,6 +18,7 @@ import (
 	"golang.org/x/net/websocket"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
+	"github.com/parf/ai-agent-bus/internal/runtimeserver"
 )
 
 // held is what the launcher is to a runtime.
@@ -672,6 +673,87 @@ func TestTheMarker(t *testing.T) {
 	rests()
 	if want = append(want, ""); !shows(want...) {
 		t.Fatalf("the person has stopped it, and nobody is asked any more: %q", h.shown())
+	}
+}
+
+// Codex 0.180.0 lets the model ask beside its turn, which goes on: no flag of the
+// conversation tells of it. The answer comes as a message of the person's.
+func TestAQuestionBesideTheTurn(t *testing.T) {
+	item := func(thread, item string) string {
+		return `item/completed {"threadId":"` + thread + `","turnId":"1","item":` + item + `}`
+	}
+	asks := func(titles ...string) string {
+		var questions []map[string]any
+		for _, title := range titles {
+			questions = append(questions, map[string]any{"title": title, "options": []string{"Red", "Blue"}})
+		}
+		text, _ := json.Marshal(questions)
+		return `{"type":"agentMessage","id":"call_1","text":"Which?\n- Red\n- Blue","phase":"final_answer","delivery":"async","questions":` + string(text) + `}`
+	}
+	says := func(text string) string {
+		quoted, _ := json.Marshal(text)
+		return item("x", `{"type":"userMessage","id":"m","clientId":null,"content":[{"type":"text","text":`+string(quoted)+`,"text_elements":[]}]}`)
+	}
+	const answer = `{"answer":"Blue","question":"Which?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"}`
+	replies := func(json string) string {
+		return says("<send_user_message_question_reply>\n" + json + "\n</send_user_message_question_reply>")
+	}
+	question, reply := item("x", asks("Which?")), replies("["+answer+"]")
+	const (
+		begins   = `turn/started {"threadId":"x","turn":{"id":"2","status":"inProgress"}}`
+		ends     = `turn/completed {"threadId":"x","turn":{"id":"1","status":"completed"}}`
+		active   = `thread/status/changed {"threadId":"x","status":{"type":"active","activeFlags":[]}}`
+		approval = `thread/status/changed {"threadId":"x","status":{"type":"active","activeFlags":["waitingOnApproval"]}}`
+		idle     = `thread/status/changed {"threadId":"x","status":{"type":"idle"}}`
+		other    = `thread/started {"thread":{"id":"y","cwd":"/w","status":{"type":"idle"}}}`
+		crash    = "" // the terminal program ends and is started again
+		none     = launcher.MarkNone
+		ask      = launcher.MarkAsk
+		stop     = launcher.MarkStop
+	)
+	for what, c := range map[string]struct{ told, shown []string }{
+		"it is answered":                 {[]string{question, reply, active}, []string{ask, none}},
+		"an answer without brackets":     {[]string{question, replies(answer)}, []string{ask, none}},
+		"the turn ends":                  {[]string{question, ends, active}, []string{ask, none}},
+		"the turn ends with the marker":  {[]string{question, item("x", `{"type":"agentMessage","text":"I wait 🟥🟥🟥"}`), ends, idle}, []string{ask, stop}},
+		"another turn":                   {[]string{question, begins, active}, []string{ask, none}},
+		"nothing runs any more":          {[]string{question, idle, active}, []string{ask, none}},
+		"the conversation is closed":     {[]string{question, `thread/closed {"threadId":"x"}`, active}, []string{ask, none}},
+		"another conversation":           {[]string{question, other}, []string{ask, none}},
+		"a turn in another conversation": {[]string{question, other, strings.Replace(active, `"x"`, `"y"`, 1)}, []string{ask, none}},
+		"a crash":                        {[]string{question, crash, active}, []string{ask, none}},
+		"a crash with an approval open":  {[]string{question, approval, crash}, []string{ask}},
+		"one after the other":            {[]string{question, reply, question, reply}, []string{ask, none, ask, none}},
+		"two are open":                   {[]string{question, question, reply, active}, []string{ask}},
+		"both are answered":              {[]string{question, question, reply, reply}, []string{ask, none}},
+		"two in one message":             {[]string{item("x", asks("Which?", "And why?")), reply}, []string{ask}},
+		"two in one answer":              {[]string{question, question, replies("[" + answer + "," + answer + "]")}, []string{ask, none}},
+		"an approval ends first":         {[]string{question, approval, active, reply}, []string{ask, none}},
+		"an approval is still open":      {[]string{question, approval, reply}, []string{ask}},
+		"an approval ends last":          {[]string{question, approval, reply, active}, []string{ask, none}},
+		"other messages":                 {[]string{question, item("x", `{"type":"agentMessage","text":"I go on","questions":null}`), says("from #peer: <send_user_message_question_reply>[]")}, []string{ask}},
+		"a message without the field":    {[]string{item("x", `{"type":"agentMessage","text":"I go on"}`), says("go on")}, nil},
+		"the field in another form":      {[]string{item("x", `{"type":"agentMessage","text":"I wait 🟥🟥🟥","questions":"x"}`), ends}, []string{stop}},
+		"a helper's":                     {[]string{item("helper", asks("Which?"))}, nil},
+	} {
+		h := &held{}
+		r := &Runtime{dir: "/w", id: "x", watched: true, status: "active", turn: "1", mark: h.mark, woken: make(chan struct{}, 1), open: map[string]bool{"x": true}, server: &runtimeserver.Server{}}
+		for _, one := range c.told {
+			if one == crash {
+				if _, err := r.Command(launcher.Session{ID: "x"}, nil, false); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			method, params, _ := strings.Cut(one, " ")
+			if !json.Valid([]byte(params)) {
+				t.Fatal(params)
+			}
+			r.told(method, json.RawMessage(params))
+		}
+		if got := h.shown(); !slices.Equal(got, c.shown) {
+			t.Errorf("%s: the tab shows %q, not %q", what, got, c.shown)
+		}
 	}
 }
 

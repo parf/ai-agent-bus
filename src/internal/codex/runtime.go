@@ -60,6 +60,8 @@ type Runtime struct {
 	status  string          // as Codex calls it: idle, active, notLoaded, systemError
 	turn    string          // that runs in it, if Codex has told it
 	stops   string          // the turn whose last answer ends with the stop marker
+	waits   bool            // Codex waits for the person, by its last status
+	asks    int             // the open questions that the model has asked beside its turn, which goes on
 	left    []string        // those before it, as long as this connection watches them
 	open    map[string]bool // every conversation in the server's memory, helpers too
 	opened  []string        // those of them that nobody has looked at yet, of the time since id
@@ -187,6 +189,7 @@ func (r *Runtime) turnTo(id, status string, bound bool) {
 		r.left = append(r.left, r.id)
 	}
 	r.id, r.status, r.bound, r.watched, r.gone, r.turn, r.opened = id, status, bound, false, false, "", nil
+	r.closes()
 	r.wake()
 }
 
@@ -256,6 +259,11 @@ func (r *Runtime) Command(session launcher.Session, settings []string, first boo
 			return nil, err
 		}
 	}
+	r.mu.Lock()
+	if r.asks > 0 { // a program that is started again shows them, but takes no answer
+		r.opens(r.waits, 0)
+	}
+	r.mu.Unlock()
 	id := session.ID
 	switch {
 	case strings.HasPrefix(id, madeUp), r.lost(id):
@@ -371,7 +379,11 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 			ActiveFlags []string
 		}
 		Turn turn
-		Item struct{ Type, Text string }
+		Item struct {
+			Type, Text string
+			Questions  json.RawMessage // apart: a form that is not known costs nothing else of the event
+			Content    json.RawMessage
+		}
 	}
 	if json.Unmarshal(params, &p) != nil {
 		return
@@ -403,25 +415,33 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 	}
 	switch method {
 	case "thread/status/changed":
-		switch r.status = p.Status.Type; {
-		case r.status != "active":
+		if r.status = p.Status.Type; r.status == "active" {
+			r.opens(slices.ContainsFunc(p.Status.ActiveFlags, func(flag string) bool { return strings.HasPrefix(flag, "waitingOn") }), r.asks) // Approval, UserInput
+		} else {
 			r.turn = "" // the turn's end has set the marker
-		case slices.ContainsFunc(p.Status.ActiveFlags, func(flag string) bool { return strings.HasPrefix(flag, "waitingOn") }): // Approval, UserInput
-			r.mark(launcher.MarkAsk)
-		default:
-			r.mark(launcher.MarkNone)
+			r.closes()
 		}
 		r.wake()
 	case "turn/started":
 		r.turn = p.Turn.ID
-		r.mark(launcher.MarkNone)
+		r.opens(false, 0)
 	case "item/completed":
-		if p.Item.Type == "agentMessage" {
+		switch p.Item.Type {
+		case "agentMessage":
 			if r.stops = ""; launcher.EndsWithStop(p.Item.Text) {
 				r.stops = p.TurnID
 			}
+			var questions []json.RawMessage
+			if json.Unmarshal(p.Item.Questions, &questions); len(questions) > 0 {
+				r.opens(r.waits, r.asks+len(questions))
+			}
+		case "userMessage":
+			if n := answers(p.Item.Content); n > 0 {
+				r.opens(r.waits, r.asks-n)
+			}
 		}
 	case "turn/completed":
+		r.waits, r.asks = false, 0 // what is still open can no longer be answered
 		if r.turn == p.Turn.ID {
 			r.turn = ""
 		}
@@ -432,7 +452,41 @@ func (r *Runtime) told(method string, params json.RawMessage) {
 		}
 	case "thread/closed":
 		r.gone, r.watched = !r.watched, false // only one with a message can be watched
+		r.closes()
 	}
+}
+
+// opens shows whether the person is waited for: by Codex, or by open questions. The
+// caller has r.mu.
+func (r *Runtime) opens(waits bool, asks int) {
+	if r.waits, r.asks = waits, max(0, asks); r.waits || r.asks > 0 {
+		r.mark(launcher.MarkAsk)
+	} else {
+		r.mark(launcher.MarkNone)
+	}
+}
+
+// closes is for when nobody is waited for any more. The marker of a turn's end stays.
+// The caller has r.mu.
+func (r *Runtime) closes() {
+	if r.waits || r.asks > 0 {
+		r.opens(false, 0)
+	}
+}
+
+// answers is how many questions a message of the person's answers. The terminal
+// program sends the answers as JSON in tags.
+func answers(content json.RawMessage) (n int) {
+	var parts []struct{ Text string }
+	json.Unmarshal(content, &parts)
+	for _, part := range parts {
+		if text, is := strings.CutPrefix(part.Text, "<send_user_message_question_reply>"); is {
+			var several []json.RawMessage
+			json.NewDecoder(strings.NewReader(text)).Decode(&several)
+			n += max(1, len(several)) // one alone may stand without brackets
+		}
+	}
+	return n
 }
 
 // takes says whether t is a conversation that the terminal program shows, so that
