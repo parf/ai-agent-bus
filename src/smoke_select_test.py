@@ -604,7 +604,7 @@ class Selection(unittest.TestCase):
         self.assertEqual(changed('mcp_rpc_body() {\n', 'mcp_rpc_body() {\n  mcp_names\n'), ([], ['mcp_rpc']))
         self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ok_exit "a tok or an ab in a title" 0   # $PORT\n'), ([], []))
 
-    def test_the_two_launcher_parts_have_every_runtime_once_and_are_chosen_together(self):
+    def test_the_launcher_parts_have_every_runtime_once_and_are_chosen_together(self):
         def parts(text):
             called = re.findall(r'^(\w+)\(\) \{ mcp_face "[^"]+" mcp_launcher_body ([\w,]+); \}$', text, re.M)
             return [name for name, _ in called], sorted(r for _, runtimes in called for r in runtimes.split(','))
@@ -613,8 +613,8 @@ class Selection(unittest.TestCase):
         names, runtimes = parts(text)
         self.assertEqual(runtimes, sorted(json.loads(known[1])))
         body = re.search(r'^mcp_launcher_body\(\) \{.*?^\}', text, re.M | re.S)[0]
-        self.assertRegex(body, r'timeout 120 env TEST_RUNTIME_ONLY="\$1" [^|;]*\bbun run launchers/smoke\.ts')  # or both parts run everything
-        for old, new in (('codex,opencode; }', 'codex; }'), ('mcp_launcher_body claude;', 'mcp_launcher_body claude,codex;')):
+        self.assertRegex(body, r'timeout 120 env TEST_RUNTIME_ONLY="\$1" [^|;]*\bbun run launchers/smoke\.ts')  # or each part runs everything
+        for old, new in (('mcp_launcher_body opencode;', 'mcp_launcher_body codex;'), ('mcp_launcher_body claude;', 'mcp_launcher_body claude,codex;')):
             self.assertEqual(text.count(old), 1, old)
             self.assertNotEqual(parts(text.replace(old, new))[1], runtimes)
         for mode in ('fast', 'normal', 'slow'):

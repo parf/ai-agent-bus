@@ -146,7 +146,10 @@
     "mcp_launcher": {
       "tags": "BHJ"
     },
-    "mcp_launcher_servers": {
+    "mcp_launcher_codex": {
+      "tags": "BHJ"
+    },
+    "mcp_launcher_opencode": {
       "tags": "BHJ"
     },
     "mcp_rename": {
