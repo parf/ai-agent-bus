@@ -54,6 +54,10 @@ func without(runtime string) string {
 	return fmt.Sprintf("; AB_LAUNCHER=old ab-%s starts without it", runtime)
 }
 
+// programWait is how long agent-bus has for busProgram's two questions. A test waits
+// less.
+var programWait = 15 * time.Second
+
 // busProgram says why the agent-bus on env's PATH, which the runtime starts as the
 // session's bus tools, cannot serve a session of this launcher, or nil. It must be of
 // version or later. And for a runtime without a channel it must know how to hand a
@@ -64,7 +68,7 @@ func busProgram(ctx context.Context, env []string, runtime, version string) erro
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, programWait)
 	defer cancel()
 	says := func(args ...string) string {
 		cmd := exec.CommandContext(ctx, program, args...)
@@ -77,10 +81,27 @@ func busProgram(ctx context.Context, env []string, runtime, version string) erro
 		first, _, _ := strings.Cut(string(text), "\n")
 		return first
 	}
-	if !atLeast(says("--version"), version) {
+	late := func(args string) error {
+		if ctx.Err() == nil {
+			return nil
+		}
+		return fmt.Errorf("%s did not answer %s in %s%s", program, args, spoken(programWait), without(runtime))
+	}
+	has := says("--version")
+	if err := late("--version"); err != nil {
+		return err
+	}
+	if !atLeast(has, version) {
 		return fmt.Errorf("%s is not of version %s or later%s", program, version, without(runtime))
 	}
-	if link.Handed(runtime) && says("connector", "--hands-over") != "yes" {
+	if !link.Handed(runtime) {
+		return nil
+	}
+	hands := says("connector", "--hands-over")
+	if err := late("connector --hands-over"); err != nil && hands != "yes" {
+		return err
+	}
+	if hands != "yes" {
 		return fmt.Errorf("%s cannot hand messages to this launcher%s", program, without(runtime))
 	}
 	return nil

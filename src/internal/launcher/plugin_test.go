@@ -6,6 +6,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // Without the light client there is no start: the plugin has to know it.
@@ -48,7 +49,6 @@ func TestASessionNeedsAnAgentBusThatServesIt(t *testing.T) {
 		{"an older one that says it does", "codex", "1.2.2", "echo yes", "is not of version 1.2.3 or later; AB_LAUNCHER=old ab-codex starts without it"},
 		{"one that knows nothing of it", "codex", "1.2.3", "echo yes; exit 1", "cannot hand messages to this launcher; AB_LAUNCHER=old ab-codex starts without it"},
 		{"one that starts as a connector", "opencode", "1.2.3", "exit 0", "cannot hand messages to this launcher; AB_LAUNCHER=old ab-opencode starts without it"},
-		{"one that hangs", "agy", "1.2.3", "exec sleep 50", "cannot hand messages to this launcher; AB_LAUNCHER=old ab-agy starts without it"},
 	} {
 		dir := t.TempDir()
 		if c.version != "" {
@@ -70,4 +70,27 @@ func writeProgram(path, script string) error {
 	syscall.ForkLock.RLock()
 	defer syscall.ForkLock.RUnlock()
 	return os.WriteFile(path, []byte(script), 0o700)
+}
+
+func TestASlowAgentBus(t *testing.T) {
+	if programWait < 15*time.Second {
+		t.Error("it has only", programWait)
+	}
+	defer func(was time.Duration) { programWait = was }(programWait)
+	for _, c := range []struct {
+		script, want string
+		wait         time.Duration
+	}{
+		{"exec sleep 50", "agent-bus did not answer --version in 0.2s; AB_LAUNCHER=old ab-codex starts without it", 200 * time.Millisecond},
+		{"[ $1 = --version ] && { echo 1.2.3; exit; }; exec sleep 50", "agent-bus did not answer connector --hands-over in 2s; AB_LAUNCHER=old ab-codex starts without it", 2 * time.Second},
+	} {
+		dir := t.TempDir()
+		if err := writeProgram(filepath.Join(dir, "agent-bus"), "#!/bin/sh\n"+c.script+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		programWait = c.wait
+		if err := busProgram(t.Context(), []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3"); err == nil || !strings.HasSuffix(err.Error(), c.want) {
+			t.Errorf("got %v, want %s", err, c.want)
+		}
+	}
 }
