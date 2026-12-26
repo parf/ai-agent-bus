@@ -35,7 +35,7 @@ var ErrElsewhere = errors.New("the session has gone on to another conversation")
 const (
 	titleEvery = 2 * time.Second
 	titleWait  = 2 * time.Second  // for one question
-	titleAsked = 30 * time.Second // for one that a person waits for, in a rename
+	titleAsked = 10 * time.Second // for one that a person waits for, in a rename: a take-over waits meanwhile
 	titleRetry = 200 * time.Millisecond
 )
 

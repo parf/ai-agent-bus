@@ -12,7 +12,7 @@ import (
 
 // renameWait is for a whole rename, but for its clean-up. The session's bus tools wait
 // a minute for the answer.
-const renameWait = 40 * time.Second
+const renameWait = 55 * time.Second
 
 // Rename gives the running session the name that is made from title, or without one
 // from what the conversation is called now. It is all of it or nothing: the new name's

@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,20 +78,31 @@ func TestASlowAgentBus(t *testing.T) {
 		t.Error("it has only", programWait)
 	}
 	defer func(was time.Duration) { programWait = was }(programWait)
-	for _, c := range []struct {
-		script, want string
-		wait         time.Duration
-	}{
-		{"exec sleep 50", "agent-bus did not answer --version in 0.2s; AB_LAUNCHER=old ab-codex starts without it", 200 * time.Millisecond},
-		{"[ $1 = --version ] && { echo 1.2.3; exit; }; exec sleep 50", "agent-bus did not answer connector --hands-over in 2s; AB_LAUNCHER=old ab-codex starts without it", 2 * time.Second},
-	} {
-		dir := t.TempDir()
-		if err := writeProgram(filepath.Join(dir, "agent-bus"), "#!/bin/sh\n"+c.script+"\n"); err != nil {
+	dir := t.TempDir()
+	try := func(ctx context.Context, script, want string) {
+		t.Helper()
+		if err := writeProgram(filepath.Join(dir, "agent-bus"), "#!/bin/sh\n"+script+"\n"); err != nil {
 			t.Fatal(err)
 		}
-		programWait = c.wait
-		if err := busProgram(t.Context(), []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3"); err == nil || !strings.HasSuffix(err.Error(), c.want) {
-			t.Errorf("got %v, want %s", err, c.want)
+		if err := busProgram(ctx, []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3"); err == nil || !strings.HasSuffix(err.Error(), want+"; AB_LAUNCHER=old ab-codex starts without it") {
+			t.Errorf("got %v, want %s", err, want)
 		}
 	}
+	programWait = 200 * time.Millisecond
+	try(t.Context(), "exec sleep 50", "agent-bus did not answer --version in 0.2s")
+
+	// However slow the host is, the second question is asked before the time is over.
+	programWait = time.Minute
+	ctx, over := context.WithCancel(t.Context())
+	defer over()
+	asked := filepath.Join(dir, "asked")
+	go func() {
+		for ctx.Err() == nil {
+			if _, err := os.Stat(asked); err == nil {
+				over()
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	try(ctx, "[ $1 = --version ] && { echo 1.2.3; exit; }; >'"+asked+"'; exec sleep 50", "agent-bus did not answer connector --hands-over in "+spoken(programWait))
 }

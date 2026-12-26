@@ -238,10 +238,10 @@ func TestARenameWaitsForTheTitle(t *testing.T) {
 		takes, busy, end, took time.Duration
 		want                   string
 	}{
-		{takes: 25 * time.Second, took: 25 * time.Second},
-		{busy: 25 * time.Second, took: 25 * time.Second},
-		{takes: time.Hour, took: 30 * time.Second, want: "did not say in 30 seconds"},
-		{busy: time.Hour, took: 30 * time.Second, want: "did not say in 30 seconds"},
+		{takes: 8 * time.Second, took: 8 * time.Second},
+		{busy: 8 * time.Second, took: 8 * time.Second},
+		{takes: time.Hour, took: 10 * time.Second, want: "did not say in 10 seconds"},
+		{busy: time.Hour, took: 10 * time.Second, want: "did not say in 10 seconds"},
 		{takes: time.Hour, end: 3 * time.Second, took: 3 * time.Second, want: "the launcher is stopping"},
 	} {
 		synctest.Test(t, func(t *testing.T) {
