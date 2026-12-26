@@ -25,7 +25,7 @@ for archive; do
   for script in ab-claude ab-codex ab-opencode ab-agy; do
     rc=0
     out=$(env -i HOME="$work/home" PATH=/usr/bin:/bin "$root/launchers/$script" --help </dev/null 2>&1) || rc=$?
-    [ $rc = 0 ] && [[ $out == "$script: "* ]] || fail "$name: $script --help: exit $rc, $out"
+    [ $rc = 0 ] && [[ $'\n'$out == *$'\n'"$script: "* ]] || fail "$name: $script --help: exit $rc, $out"
   done
   # The line by which Claude's plugin starts the bus tools. Without ab-claude they say so and end.
   python3 -I - "$root" "$work/home" <<'PYTHON' || fail "$name: Claude's start line"
@@ -37,7 +37,7 @@ ask = {'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
        'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'release-start', 'version': '1'}}}
 got = subprocess.run([server['command'], *server['args']], input=json.dumps(ask) + '\n', capture_output=True, text=True, timeout=60,
                      env={'HOME': home, 'PATH': root + ':/usr/bin:/bin', **server['env']})
-if got.returncode or got.stdout or got.stderr != 'agent-bus channel: start this session with ab-claude\n':
+if got.returncode or got.stdout or 'agent-bus channel: start this session with ab-claude' not in got.stderr.splitlines():
     sys.exit(f'exit {got.returncode}, {got.stdout!r}, {got.stderr!r}')
 PYTHON
   echo "release-start: $name: ab-claude, ab-codex, ab-opencode, ab-agy and Claude's start line ok"

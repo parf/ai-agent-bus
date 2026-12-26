@@ -30,8 +30,11 @@ mkdir -p "$here/../tmp"
 work=$(mktemp -d "$here/../tmp/verify.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fail=0
-# A Mac may have only shasum.
-command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }
+# Every macOS has this shasum; a sha256sum found on one need not read -c as GNU's does.
+[ "$(uname -s)" != Darwin ] || sha256sum() { shasum -a 256 "$@"; }
+# A build stamp somewhere in a program. It is searched as plain text, which any grep reads, and to the
+# end: a grep that stops early breaks the pipe.
+stamped() { [ -n "$(LC_ALL=C tr -c '[:print:]' '\n' <"$1" | LC_ALL=C grep -E '[A-Za-z0-9._-]+@[A-Za-z0-9._-]+ [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}')" ]; }
 bad() { echo "release-verify: $name: $*" >&2; fail=1; }
 if [ "$#" = 1 ] && [ -d "$1" ]; then
   [ $# = 1 ] && [ -d "$1" ] || { echo "$usage" >&2; exit 2; }
@@ -109,7 +112,7 @@ for archive in "$@"; do
       # Another OS or CPU: it cannot run here, so read the stamp and version out
       # of it. A stamp is "user@host date time"; "development (unstamped)" also
       # sits in every binary as help text, so its absence proves nothing.
-      grep -aqE '[A-Za-z0-9._-]+@[A-Za-z0-9._-]+ [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$f" || bad "$p carries no build stamp"
+      stamped "$f" || bad "$p carries no build stamp"
       grep -aqF "$want" "$f" || bad "$p does not carry version $want"
     fi
   done
@@ -137,7 +140,7 @@ for archive in "$@"; do
     else
       grep -aqF "$want" "$ts" 2>/dev/null || bad "agent-bus-ts does not carry version $want"
     fi
-    grep -aqE '[A-Za-z0-9._-]+@[A-Za-z0-9._-]+ [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}' "$ts" || bad "agent-bus-ts carries no build stamp"
+    stamped "$ts" || bad "agent-bus-ts carries no build stamp"
   fi
   # The SSH forced command is a script that runs agent-bus: present and runnable.
   if [ $edition = full ]; then

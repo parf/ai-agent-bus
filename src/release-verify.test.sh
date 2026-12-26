@@ -170,6 +170,13 @@ mkdarwin() { # dir edition stamp-text
 native_arch=$arch arch=aarch64
 d="$work/darwin"; mkdir "$d"; mkdarwin "$d" agent-bus-client 'u@h 2026-01-01 00:00:00'
 out=$("$here/release-verify.sh" "$d/agent-bus-client-$v-darwin-$arch.tar.gz") && grep -q "darwin-$arch ok (version 1.2.3, client, read)" <<<"$out" || { echo "good darwin client refused: $out"; exit 1; }
+# On a Mac its own shasum is asked, never a sha256sum that happens to be there.
+mkdir "$work/macbin"
+printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; *) echo x86_64 ;; esac\n' >"$work/macbin/uname"
+printf '#!/bin/sh\nexit 1\n' >"$work/macbin/sha256sum"
+printf '#!/bin/sh\n[ "$1 $2" = "-a 256" ] || exit 2\nshift 2\nexec %s "$@"\n' "$(command -v sha256sum)" >"$work/macbin/shasum"
+chmod +x "$work/macbin/"*
+out=$(PATH="$work/macbin:$PATH" "$here/release-verify.sh" "$d/agent-bus-client-$v-darwin-$arch.tar.gz") || { echo "good darwin client refused on a Mac: $out"; exit 1; }
 d="$work/darwin-unstamped"; mkdir "$d"; mkdarwin "$d" agent-bus-client 'development (unstamped)'
 out=$("$here/release-verify.sh" "$d/agent-bus-client-$v-darwin-$arch.tar.gz" 2>&1) && { echo "unstamped darwin accepted"; exit 1; }
 grep -qF 'carries no build stamp' <<<"$out" || { echo "unstamped darwin: wrong failure: $out"; exit 1; }
