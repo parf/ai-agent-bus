@@ -444,9 +444,21 @@ Ask AI always uses `old`.
 
 `new` always uses the [light client](#light-client), so that client's limits hold for every session. It refuses to start, and names `AB_LAUNCHER=old`, when:
 
-- the way to a bus on another host goes through an HTTP proxy
-- an `https` bus needs `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`, and no `AGENT_BUS_TLS_FINGERPRINT` is set
 - Codex is older than 0.154.0
+
+`new` takes an HTTP proxy and own certificates from the environment, for the bus, cards and Services, each session its own:
+
+| Variable | Rule |
+|---|---|
+| `HTTP_PROXY`, `HTTPS_PROXY` | the proxy for `http` and for `https` addresses; the lower-case name goes first |
+| `ALL_PROXY` | for an address whose own variable is not set |
+| `NO_PROXY` | what goes direct, by commas: a host with everything under it, an address, a network such as `10.0.0.0/8`, each with a port or without, or `*` |
+| `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` | a file of certificates to trust beside the system's |
+
+- This machine's own addresses never go through a proxy, whatever is set.
+- A SOCKS proxy, a proxy address that cannot be read and a certificate file that cannot be read stop the start. The message names the variable and never shows its value.
+- They count from the session's start. To change one, start the session again.
+- With `AGENT_BUS_TLS_FINGERPRINT` set, the proxy itself must be an `http://` one.
 
 ## Claude channel plugin
 
@@ -563,8 +575,8 @@ For `AGENT_BUS_LIGHT`:
 | Planned stop | It gives work in hand at most 30 seconds, then cuts it off |
 | Rename | It waits up to 15 seconds for a message that is being delivered; if that takes longer, nothing is renamed and the message still arrives. A call still running goes on under the old name and is answered. An `ab_lock` that still waits is ended and says so. A call still running 5 seconds later is cut, and its outcome is reported as unknown, if the rename fails, leaves the address as it is, or the session cannot connect under the new name by then |
 | Redirecting Service | A redirect to another scheme, host or port is refused, `http` to `https` included. Put the final address in the Service's record |
-| Private certificate authority | An `https` card or Service signed by one needs that authority in the system's certificate store. The light client reads no `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`; the usual client needs one of them, because it does not read the system's store |
-| HTTP proxy | The light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment, except for [this machine's own addresses](#smart-launchers) |
+| Private certificate authority | Under the `old` launcher only: an `https` card or Service signed by one needs that authority in the system's certificate store. The light client reads no `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`; the usual client needs one of them, because it does not read the system's store |
+| HTTP proxy | Under the `old` launcher only: the light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment, except for [this machine's own addresses](#smart-launchers) |
 | Inbox that may not be read | A refused read is tried again every 30 minutes. The usual client tries again only while its user is suspended |
 
 ## Runtime isolation and recovery

@@ -560,6 +560,9 @@ func (c *Claim) SessionEnv(n Named, env []string, file, face string) map[string]
 			}
 		}
 	}
+	if route := routeOf(env, c.Cwd).Text(); route != "" {
+		out[routeKey] = route
+	}
 	if c.Options.TakeOver {
 		out["AGENT_BUS_TAKEOVER"] = "1"
 	}

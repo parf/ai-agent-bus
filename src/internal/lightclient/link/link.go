@@ -114,6 +114,7 @@ type Attach struct {
 	Token       Secret
 	Addr        string // the session's own bus, never empty
 	Fingerprint string // the TLS pin of that bus
+	Route       Secret // an egress.Route's text: the session's proxies and certificates; empty from an older launcher
 	Dir         string // the session's working directory
 	BigfileDir  string
 	Runtime     string // claude
@@ -139,6 +140,7 @@ type attachWire struct {
 	Token           string `json:"token"`
 	Addr            string `json:"addr,omitempty"`
 	Fingerprint     string `json:"fingerprint,omitempty"`
+	Route           string `json:"route,omitempty"`
 	Dir             string `json:"dir,omitempty"`
 	BigfileDir      string `json:"bigfile_dir,omitempty"`
 	Runtime         string `json:"runtime,omitempty"`

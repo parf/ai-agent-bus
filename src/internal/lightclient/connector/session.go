@@ -61,7 +61,7 @@ func readSession(file, runtimeID string) (link.Attach, error) {
 	}
 	a := link.Attach{
 		Level: link.Level, Name: env["AGENT_BUS_NAME"], Token: link.NewSecret(env["AGENT_BUS_TOKEN"]),
-		Addr: env["AGENT_BUS_ADDR"], Fingerprint: env["AGENT_BUS_TLS_FINGERPRINT"],
+		Addr: env["AGENT_BUS_ADDR"], Fingerprint: env["AGENT_BUS_TLS_FINGERPRINT"], Route: link.NewSecret(env["AGENT_BUS_ROUTE"]),
 		Dir: env["AGENT_BUS_CWD"], BigfileDir: env["AGENT_BUS_BIGFILE_DIR"],
 		Runtime: env["AGENT_BUS_RUNTIME"], SessionID: env["AGENT_BUS_SESSION_ID"], RuntimeID: runtimeID,
 		Description: env["AGENT_BUS_DESCR"], TabLabel: env["AGENT_BUS_TAB_LABEL"],

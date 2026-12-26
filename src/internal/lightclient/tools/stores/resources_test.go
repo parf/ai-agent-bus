@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/egress"
 )
 
 // cards is a session whose daemon lists one card with that source and one Service.
@@ -121,7 +123,9 @@ func TestAServicesSecretStaysWithItsOwnServer(t *testing.T) {
 		return new(net.Dialer).DialContext(ctx, network, "127.0.0.1:"+port)
 	}
 	own := web
-	web = func() (*http.Client, func()) { return &http.Client{Transport: transport}, func() {} }
+	web = func(egress.Route) (*http.Client, func(), error) {
+		return &http.Client{Transport: transport}, func() {}, nil
+	}
 	defer func() { web = own }()
 	port := func(s *httptest.Server) string { return s.URL[strings.LastIndex(s.URL, ":"):] }
 	for _, c := range []struct {

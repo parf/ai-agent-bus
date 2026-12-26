@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/lightclient/link"
 	"github.com/parf/ai-agent-bus/internal/version"
 )
@@ -874,6 +875,11 @@ func (s *Session) clean(text string) string {
 	for _, secret := range []link.Secret{s.attach.Token, s.attach.Control, s.attach.ResetProof, link.NewSecret(s.attach.Attachment)} {
 		if v := secret.Reveal(); v != "" {
 			text = strings.ReplaceAll(text, v, secret.String())
+		}
+	}
+	if route, err := egress.Parse(s.attach.Route.Reveal()); err == nil {
+		for _, v := range route.Secrets() {
+			text = strings.ReplaceAll(text, v, s.attach.Route.String())
 		}
 	}
 	return text

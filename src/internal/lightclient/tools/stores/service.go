@@ -54,7 +54,10 @@ func (r Resources) fromService(ctx context.Context, name, uri string) (answer, e
 	}
 	ctx, cancel := context.WithTimeout(ctx, serviceWait)
 	defer cancel()
-	client, done := web()
+	client, done, err := web(r.route)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
 	client.CheckRedirect = withinOrigin
 	up := &upstream{http: client, addr: services[i].Addr}

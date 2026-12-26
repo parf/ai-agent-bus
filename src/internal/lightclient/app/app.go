@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 
+	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/lightclient/backend"
 	"github.com/parf/ai-agent-bus/internal/lightclient/delivery"
 	"github.com/parf/ai-agent-bus/internal/lightclient/link"
@@ -41,10 +42,11 @@ func chosen(place link.Place) (link.Place, error) {
 // session or kept for the next one.
 func face(s *backend.Session) backend.Face {
 	a, d := s.Attach(), delivery.New(s)
+	route, _ := egress.Parse(a.Route.Reveal()) // it was read before, for the session's bus
 	server, err := mcp.New(mcp.Options{
 		Name: d.Name(), TabLabel: a.TabLabel, Handed: link.Handed(a.Runtime),
 		Tools:     append(session.Tools(s, d), stores.Tools(d.Bus(), d.Name(), a.BigfileDir, s.Leaving())...),
-		Resources: stores.NewResources(d.Bus()),
+		Resources: stores.NewResources(d.Bus(), route),
 		Refuse:    d.Refusal, Log: s.Logf,
 	})
 	if err != nil {

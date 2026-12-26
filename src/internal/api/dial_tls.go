@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,11 +27,11 @@ func IsTCP(addr string) bool {
 }
 
 // tlsClient reaches an https:// daemon by tlsdir.ClientConfig: with a pin,
-// exactly that certificate; without one, the system's roots. A refusal is an
+// exactly that certificate; without one, the route's roots. A refusal is an
 // error, never a quiet retry over plain HTTP.
-func tlsClient(pin string, h2 bool) *http.Transport {
-	cfg := tlsdir.ClientConfig(pin, nil, PinEnv)
-	t := &http.Transport{TLSClientConfig: cfg, ForceAttemptHTTP2: h2, IdleConnTimeout: 90 * time.Second}
+func tlsClient(pin string, roots *x509.CertPool, proxy Proxy, h2 bool) *http.Transport {
+	cfg := tlsdir.ClientConfig(pin, roots, PinEnv)
+	t := &http.Transport{Proxy: proxy, TLSClientConfig: cfg, ForceAttemptHTTP2: h2, IdleConnTimeout: 90 * time.Second}
 	if !h2 {
 		// A non-nil, empty table is what keeps the transport from offering
 		// h2 at all, whatever else it is configured with.
@@ -64,17 +65,22 @@ func (s splitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return s.rest.RoundTrip(r)
 }
 
-func dialTLS(addr string) (*http.Client, string) { return DialPinned(addr, os.Getenv(PinEnv)) }
+// Proxy is an http.Transport's: the proxy for a request, or nil for none.
+type Proxy = func(*http.Request) (*url.URL, error)
+
+func dialTLS(addr string) (*http.Client, string) {
+	return DialPinned(addr, os.Getenv(PinEnv), nil, nil)
+}
 
 // DialPinned is Dial with the pin given by the caller: it reads none from the
 // environment, so one process can hold clients with different pins. An https://
-// address without a pin is checked by the system's roots; for any other address
-// a pin says nothing.
-func DialPinned(addr, pin string) (*http.Client, string) {
+// address without a pin is checked by roots, nil for the system's, and is reached
+// through proxy, nil for none; for any other address they say nothing.
+func DialPinned(addr, pin string, roots *x509.CertPool, proxy Proxy) (*http.Client, string) {
 	if !strings.HasPrefix(addr, "https://") {
 		return Dial(addr)
 	}
-	return &http.Client{Timeout: 2 * time.Minute, Transport: splitTransport{poll: tlsClient(pin, false), rest: tlsClient(pin, true)}}, strings.TrimSuffix(addr, "/")
+	return &http.Client{Timeout: 2 * time.Minute, Transport: splitTransport{poll: tlsClient(pin, roots, proxy, false), rest: tlsClient(pin, roots, proxy, true)}}, strings.TrimSuffix(addr, "/")
 }
 
 // DialConn opens one connection to the daemon at a TCP address the way
@@ -95,7 +101,7 @@ func DialConn(ctx context.Context, addr string) (net.Conn, error) {
 	if u.Scheme == "http" {
 		return d.DialContext(ctx, "tcp", host)
 	}
-	cfg := tlsClient(os.Getenv(PinEnv), false).TLSClientConfig.Clone()
+	cfg := tlsClient(os.Getenv(PinEnv), nil, nil, false).TLSClientConfig.Clone()
 	cfg.ServerName, cfg.NextProtos = u.Hostname(), []string{"http/1.1"}
 	return (&tls.Dialer{NetDialer: d, Config: cfg}).DialContext(ctx, "tcp", host)
 }

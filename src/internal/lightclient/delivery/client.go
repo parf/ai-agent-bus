@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
+	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/lightclient/backend"
 	"github.com/parf/ai-agent-bus/internal/lightclient/link"
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -56,7 +57,11 @@ func (c *Client) Confirm(ctx context.Context, id string) error {
 // Open makes a session's client from what the session presented, and looks for
 // nothing anywhere else.
 func Open(a link.Attach) (backend.Client, error) {
-	bus, err := busclient.New(busclient.Options{Addr: a.Addr, Token: a.Token.Reveal(), Pin: a.Fingerprint})
+	route, err := egress.Parse(a.Route.Reveal())
+	if err != nil {
+		return nil, err
+	}
+	bus, err := busclient.New(busclient.Options{Addr: a.Addr, Token: a.Token.Reveal(), Pin: a.Fingerprint, Route: route})
 	if err != nil {
 		return nil, err
 	}

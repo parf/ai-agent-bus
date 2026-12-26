@@ -3,6 +3,7 @@ package stores
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
+	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/lightclient/mcp"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
@@ -33,9 +35,13 @@ const (
 )
 
 // Resources is one session's: the cards its own client may see.
-type Resources struct{ bus *busclient.Client }
+type Resources struct {
+	bus   *busclient.Client
+	route egress.Route
+}
 
-func NewResources(bus *busclient.Client) Resources { return Resources{bus} }
+// NewResources reads cards over bus. A plain card and a Service are reached by route.
+func NewResources(bus *busclient.Client, route egress.Route) Resources { return Resources{bus, route} }
 
 var _ mcp.Resources = Resources{}
 
@@ -149,7 +155,7 @@ func (r Resources) Read(ctx context.Context, uri string) (any, error) {
 	var got answer
 	switch {
 	case from == "":
-		got, err = fetch(ctx, uri, card.Resource.MimeType)
+		got, err = r.fetch(ctx, uri, card.Resource.MimeType)
 	case strings.HasPrefix(from, "#"):
 		got, err = r.fromAgent(ctx, from, uri, card.Resource.MimeType)
 	default:
@@ -220,13 +226,17 @@ func (r Resources) fromAgent(ctx context.Context, agent, uri, mime string) (answ
 	return nil, refused(uri, "%s did not answer within %.0fs", agent, readWait.Seconds())
 }
 
-// web is a client for one read. Nothing of it outlives the read, and no proxy is
-// taken from the environment. It follows any redirect: whoever sends a secret
+// web is a client for one read. Nothing of it outlives the read, and the way it goes is
+// the session's alone, never this process's environment. It follows any redirect: whoever sends a secret
 // with it sets withinOrigin first.
-var web = func() (*http.Client, func()) {
+var web = func(route egress.Route) (*http.Client, func(), error) {
+	roots, err := route.Roots()
+	if err != nil {
+		return nil, nil, err
+	}
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.Proxy = nil
-	return &http.Client{Transport: t}, t.CloseIdleConnections
+	t.Proxy, t.TLSClientConfig = route.Proxy, &tls.Config{RootCAs: roots}
+	return &http.Client{Transport: t}, t.CloseIdleConnections, nil
 }
 
 var errTooLarge = fmt.Errorf("larger than %d MiB", fetchMost>>20)
@@ -243,11 +253,14 @@ func body(r io.Reader, most int) ([]byte, error) {
 var textual = regexp.MustCompile(`^text/|json|xml|javascript|yaml`)
 
 // fetch reads a plain https:// card, the only kind the daemon lets name no source.
-func fetch(ctx context.Context, uri, mime string) (answer, error) {
+func (r Resources) fetch(ctx context.Context, uri, mime string) (answer, error) {
 	if u, err := url.Parse(uri); err != nil || u.Scheme != "https" && u.Scheme != "http" {
 		return nil, refused(uri, "Resource not found")
 	}
-	client, done := web()
+	client, done, err := web(r.route)
+	if err != nil {
+		return nil, err
+	}
 	defer done()
 	req, err := http.NewRequestWithContext(ctx, "GET", uri, nil)
 	if err != nil {

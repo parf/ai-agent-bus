@@ -224,18 +224,18 @@ func TestAReaderRefusesWhatTheProtocolDoesNotAllow(t *testing.T) {
 }
 
 func TestAnAttachKeepsItsTokenOutOfEveryPrint(t *testing.T) {
-	const token, control, proof = "tok-3f9a", "ctl-77b1", "prf-15c2"
+	const token, control, proof, route = "tok-3f9a", "ctl-77b1", "prf-15c2", "rte-5d20"
 	var b bytes.Buffer
-	want := Attach{Level: Level, Name: "#a@h", Token: NewSecret(token), Addr: "/run/bus", Fingerprint: "ab", Dir: "/w", BigfileDir: "/b",
+	want := Attach{Level: Level, Name: "#a@h", Token: NewSecret(token), Addr: "/run/bus", Fingerprint: "ab", Route: NewSecret(route), Dir: "/w", BigfileDir: "/b",
 		Runtime: "claude", Attachment: "at", SessionID: "s", RuntimeID: "r", Description: "d", TabLabel: "l", ControlAddr: "c", Control: NewSecret(control), ResetProof: NewSecret(proof), TakeOver: true, SwitchesAccount: true}
 	if err := New(&b, Connector).Attach(want); err != nil {
 		t.Fatal(err)
 	}
 	got, err := DecodeAttach(next(t, New(&b, Backend)))
-	if err != nil || got.Token.Reveal() != token || got.Control.Reveal() != control || got.ResetProof.Reveal() != proof {
+	if err != nil || got.Token.Reveal() != token || got.Control.Reveal() != control || got.ResetProof.Reveal() != proof || got.Route.Reveal() != route {
 		t.Fatalf("attach came as %+v: %v", got, err)
 	}
-	got.Token, got.Control, got.ResetProof = want.Token, want.Control, want.ResetProof
+	got.Token, got.Control, got.ResetProof, got.Route = want.Token, want.Control, want.ResetProof, want.Route
 	if got != want {
 		t.Fatalf("attach came as %+v", got)
 	}

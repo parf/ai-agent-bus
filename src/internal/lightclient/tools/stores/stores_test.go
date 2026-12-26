@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
+	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/lightclient/mcp"
 )
 
@@ -44,7 +45,7 @@ func newSession(t *testing.T, token, dir string, handle http.HandlerFunc) *mcp.S
 	bus, err := busclient.New(busclient.Options{Addr: d.URL, Token: token})
 	check(t, err)
 	t.Cleanup(bus.Close)
-	s, err := mcp.New(mcp.Options{Name: "#a@h", Tools: Tools(bus, "#a@h", dir, nil), Resources: NewResources(bus)})
+	s, err := mcp.New(mcp.Options{Name: "#a@h", Tools: Tools(bus, "#a@h", dir, nil), Resources: NewResources(bus, egress.Route{})})
 	check(t, err)
 	return s
 }

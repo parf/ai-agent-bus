@@ -193,7 +193,7 @@ func DecodeAttach(p Piece) (Attach, error) {
 	if json.Unmarshal(p.Data, &w) != nil {
 		return Attach{}, fmt.Errorf("%w: malformed attach", ErrProtocol)
 	}
-	return Attach{w.Level, w.Name, NewSecret(w.Token), w.Addr, w.Fingerprint, w.Dir, w.BigfileDir, w.Runtime,
+	return Attach{w.Level, w.Name, NewSecret(w.Token), w.Addr, w.Fingerprint, NewSecret(w.Route), w.Dir, w.BigfileDir, w.Runtime,
 		w.Attachment, w.SessionID, w.RuntimeID, w.Description, w.TabLabel, w.ControlAddr, NewSecret(w.Control), NewSecret(w.ResetProof), w.TakeOver, w.SwitchesAccount}, nil
 }
 
@@ -242,7 +242,7 @@ func (c *Conn) control(t Type, v any) error {
 }
 
 func (c *Conn) Attach(a Attach) error {
-	return c.control(TypeAttach, attachWire{a.Level, a.Name, a.Token.Reveal(), a.Addr, a.Fingerprint, a.Dir, a.BigfileDir,
+	return c.control(TypeAttach, attachWire{a.Level, a.Name, a.Token.Reveal(), a.Addr, a.Fingerprint, a.Route.Reveal(), a.Dir, a.BigfileDir,
 		a.Runtime, a.Attachment, a.SessionID, a.RuntimeID, a.Description, a.TabLabel, a.ControlAddr, a.Control.Reveal(), a.ResetProof.Reveal(), a.TakeOver, a.SwitchesAccount})
 }
 func (c *Conn) Attached(a Attached) error { return c.control(TypeAttached, a) }

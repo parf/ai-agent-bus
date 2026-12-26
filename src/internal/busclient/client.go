@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/egress"
 )
 
 // Protocol is the wire protocol this client speaks.
@@ -32,8 +33,10 @@ type Options struct {
 	Addr  string
 	Token string
 	// Pin is the certificate an https:// daemon must present,
-	// sha256:<hex>. Empty means the system's roots.
+	// sha256:<hex>. Empty means the route's roots.
 	Pin string
+	// Route is the way to an http:// or https:// daemon.
+	Route egress.Route
 	// Tokenless allows an empty Token: on an account's own socket the daemon
 	// knows the caller by its account.
 	Tokenless bool
@@ -67,10 +70,14 @@ func New(o Options) (*Client, error) {
 		return nil, ErrIdentity
 	}
 	if c.http == nil {
-		c.http, c.base = api.DialPinned(o.Addr, o.Pin)
+		roots, err := o.Route.Roots()
+		if err != nil && strings.HasPrefix(o.Addr, "https://") && o.Pin == "" {
+			return nil, err
+		}
+		c.http, c.base = api.DialPinned(o.Addr, o.Pin, roots, o.Route.Proxy)
 		if c.http.Transport == nil { // http://: the default one would take a proxy from the environment
 			own := http.DefaultTransport.(*http.Transport).Clone()
-			own.Proxy = nil
+			own.Proxy = o.Route.Proxy
 			c.http.Transport = own
 		}
 		// A redirect would carry the token to wherever it points.

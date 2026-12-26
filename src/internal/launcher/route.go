@@ -3,45 +3,41 @@ package launcher
 import (
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/parf/ai-agent-bus/internal/egress"
 )
 
-// reachable refuses a bus that today's launcher reaches and the light client does
-// not: it uses no proxy, and knows no certificates but the system's and a pinned one.
-// proxy is http.ProxyFromEnvironment. The error names the variable, never its value,
-// which can hold a password.
-func reachable(addr string, getenv func(string) string, proxy func(*http.Request) (*url.URL, error)) error {
+// routeKey is where a session's file has the way out that its launcher's environment
+// asked for. It is there only if one was.
+const routeKey = "AGENT_BUS_ROUTE"
+
+// routeOf is the route in an environment. A file's path in it is one from dir.
+func routeOf(env []string, dir string) egress.Route {
+	return egress.From(func(name string) string {
+		for _, set := range slices.Backward(env) { // of two, a program gets the last
+			if value, ok := strings.CutPrefix(set, name+"="); ok {
+				return value
+			}
+		}
+		return ""
+	}, dir)
+}
+
+// reachable refuses a bus whose proxy cannot be used, before anything is made or
+// opened. The error names the variable, never its value, which can hold a password.
+func reachable(addr string, route egress.Route) error {
 	u, err := url.Parse(addr)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
 		return nil // a socket, or what the connection itself refuses
 	}
-	if ip := net.ParseIP(u.Hostname()); u.Hostname() == "localhost" || ip != nil && ip.IsLoopback() {
-		return nil
+	if _, err := route.Proxy(&http.Request{URL: u}); err != nil {
+		return fmt.Errorf("%w: %w", errRoute, err)
 	}
-	set := func(names ...string) string {
-		for _, name := range names {
-			if getenv(name) != "" {
-				return name
-			}
-		}
-		return ""
-	}
-	why := ""
-	if through, err := proxy(&http.Request{URL: u}); err != nil || through != nil { // an error is a proxy too, one that cannot be read
-		names := []string{"HTTP_PROXY", "http_proxy"}
-		if u.Scheme == "https" {
-			names = []string{"HTTPS_PROXY", "https_proxy"}
-		}
-		why = set(names...) + " sends the way to the bus through a proxy, which this launcher does not use"
-	} else if name := set("SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"); name != "" && u.Scheme == "https" && getenv("AGENT_BUS_TLS_FINGERPRINT") == "" {
-		why = name + " names certificates of your own, which this launcher does not use for the bus"
-	}
-	if why == "" {
-		return nil
-	}
-	return fmt.Errorf("%w: %s; start with AB_LAUNCHER=old", errRoute, why)
+	return nil
 }
 
 var errRoute = errors.New("the bus cannot be reached as your environment asks")
