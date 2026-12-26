@@ -621,13 +621,9 @@ sec "the Go checks"
 # invisible to this script while they lived outside. CLAUDE.md asks for all
 # three to be green.
 checks=("vet:go vet ./..." "test:go test ./...")
-# The race run's own deadline is under the shard's 240 s, so a test that
-# hangs is named by go test (its package and the test still running) rather
-# than the shard being killed with nothing said.
 normal && checks=(
   "vet:go vet ./..."
   "Darwin vet and build:bash ./smoke-darwin-go.sh"
-  "race:go test -race -timeout 200s ./..."
 )
 for c in "${checks[@]}"; do
   out=$(eval "${c#*:}" 2>&1); rc=$?
@@ -635,7 +631,28 @@ for c in "${checks[@]}"; do
   # What failed, wherever it sits: see smoke-gofail.sh.
   [ $rc -eq 0 ] || echo "$out" | go_failure_text
 done
+if normal; then go_race; fi
+}
 
+# The race run's packages in two groups side by side: one after the other they need longer than a shard may take. The
+# light client and the launcher are one group, everything else is the other, so a new package is in that one. Each group
+# has the -p of GOFLAGS for itself. Their deadline is under the shard's 240 s, so a test that hangs is named by go test
+# (its package and the test still running) rather than the shard being killed with nothing said.
+go_race() {
+  local all client rest i rc pids=() named=("the light client and the launcher" "every other package")
+  all=$(go list ./...) || all=
+  client=$(grep -E '/internal/(lightclient|launcher)(/|$)' <<<"$all")
+  rest=$(grep -vE '/internal/(lightclient|launcher)(/|$)' <<<"$all")
+  if [ -z "$client" ] || [ -z "$rest" ] || [ "$(sort <<<"$client"$'\n'"$rest")" != "$(sort <<<"$all")" ]; then
+    ok_exit "go race: every package is in one group" 1; return
+  fi
+  go test -race -timeout 200s $client >"$D/race.0" 2>&1 & pids+=($!)
+  go test -race -timeout 200s $rest >"$D/race.1" 2>&1 & pids+=($!)
+  for i in 0 1; do
+    wait "${pids[$i]}"; rc=$?
+    ok_exit "go race, ${named[$i]}" $rc
+    [ $rc -eq 0 ] || go_failure_text <"$D/race.$i"
+  done
 }
 
 # A landing runs every test of the Go packages it changes, beside the fast lists and without their 15 seconds. The slow
