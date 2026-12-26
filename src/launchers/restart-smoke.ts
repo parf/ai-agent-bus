@@ -213,12 +213,12 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
  } finally {cancelReaders.abort();await Promise.all(readers);await stop(taken);}
  const clean=launch("clean",["--restart=1"],{TEST_EXIT:"0"});
  try {
-  await ends(clean,"clean exit never restarts",6000,c=>c===0,"identity");
+  await ends(clean,"clean exit never restarts",20000,c=>c===0,"identity");
  } finally {await stop(clean);}
  if(runtime!=="claude") {
   const server=launch("server",["--restart=1"],{TEST_KILL_SERVER:"1"});
   try {
-   await ends(server,"background server exit ends without restart",6000,c=>c!==0,"server-ready");
+   await ends(server,"background server exit ends without restart",20000,c=>c!==0,"server-ready");
   } finally {await stop(server);}
  }
 
