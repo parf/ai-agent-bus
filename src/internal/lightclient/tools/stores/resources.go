@@ -229,14 +229,17 @@ func (r Resources) fromAgent(ctx context.Context, agent, uri, mime string) (answ
 // web is a client for one read. Nothing of it outlives the read, and the way it goes is
 // the session's alone, never this process's environment. It follows any redirect: whoever sends a secret
 // with it sets withinOrigin first.
-var web = func(route egress.Route) (*http.Client, func(), error) {
-	roots, err := route.Roots()
-	if err != nil {
-		return nil, nil, err
-	}
+var web = func(route egress.Route) (*http.Client, func()) {
+	roots, unread := route.Roots()
 	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.Proxy, t.TLSClientConfig = route.Proxy, &tls.Config{RootCAs: roots}
-	return &http.Client{Transport: t}, t.CloseIdleConnections, nil
+	t.TLSClientConfig = &tls.Config{RootCAs: roots}
+	t.Proxy = func(q *http.Request) (*url.URL, error) { // asked before each connection, a redirect's too
+		if unread != nil && q.URL.Scheme == "https" {
+			return nil, unread
+		}
+		return route.Proxy(q)
+	}
+	return &http.Client{Transport: t}, t.CloseIdleConnections
 }
 
 var errTooLarge = fmt.Errorf("larger than %d MiB", fetchMost>>20)
@@ -257,10 +260,7 @@ func (r Resources) fetch(ctx context.Context, uri, mime string) (answer, error) 
 	if u, err := url.Parse(uri); err != nil || u.Scheme != "https" && u.Scheme != "http" {
 		return nil, refused(uri, "Resource not found")
 	}
-	client, done, err := web(r.route)
-	if err != nil {
-		return nil, err
-	}
+	client, done := web(r.route)
 	defer done()
 	req, err := http.NewRequestWithContext(ctx, "GET", uri, nil)
 	if err != nil {

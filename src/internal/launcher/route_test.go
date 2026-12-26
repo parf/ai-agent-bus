@@ -85,6 +85,7 @@ func TestTheLauncherGoesAsItsEnvironmentAsks(t *testing.T) {
 		{"no such file", secure.URL, map[string]string{"NODE_EXTRA_CA_CERTS": "/none.pem"}, false, "NODE_EXTRA_CA_CERTS"},
 		{"SOCKS", "http://bus.example", map[string]string{"ALL_PROXY": "socks5://me:hunter2@x:1"}, false, "ALL_PROXY names a SOCKS proxy"},
 		{"no address", "http://bus.example", map[string]string{"http_proxy": hiddenProxy + " x["}, false, "http_proxy is not the address"},
+		{"an https proxy and a fingerprint", "https://bus.example", map[string]string{"https_proxy": "https://me:hunter2@x:1", "AGENT_BUS_TLS_FINGERPRINT": "sha256:" + strings.Repeat("ab", 32)}, false, "https_proxy names an https:// proxy"},
 		{"SOCKS, and a bus on this machine", plain.URL, map[string]string{"ALL_PROXY": "socks5://me:hunter2@x:1"}, false, ""},
 	} {
 		t.Run(c.what, func(t *testing.T) {
@@ -119,12 +120,17 @@ func TestTheLauncherGoesAsItsEnvironmentAsks(t *testing.T) {
 // The route goes into the session's file, with the token, and only if there is one.
 func TestTheSessionsFileHasTheRouteOnlyIfThereIsOne(t *testing.T) {
 	c := &Claim{Runtime: "claude", Cwd: "/work"}
+	given := func(env []string) string {
+		c.Route = routeOf(env, "/work")
+		return c.SessionEnv(Named{}, env, "", "")[routeKey]
+	}
 	for _, env := range [][]string{nil, {"PATH=/bin", "NO_PROXY=corp"}, {"HTTP_PROXY=", "SSL_CERT_FILE="}} {
+		c.Route = routeOf(env, "/work")
 		if got, there := c.SessionEnv(Named{}, env, "", "")[routeKey]; there {
 			t.Errorf("%v: %q", env, got)
 		}
 	}
-	got := c.SessionEnv(Named{}, []string{"HTTPS_PROXY=http://old:1", "HTTPS_PROXY=" + hiddenProxy + "p:1", "SSL_CERT_FILE=own.pem"}, "", "")[routeKey]
+	got := given([]string{"HTTPS_PROXY=http://old:1", "HTTPS_PROXY=" + hiddenProxy + "p:1", "SSL_CERT_FILE=own.pem"})
 	route, err := egress.Parse(got)
 	if err != nil {
 		t.Fatal(err)
@@ -132,5 +138,31 @@ func TestTheSessionsFileHasTheRouteOnlyIfThereIsOne(t *testing.T) {
 	q, _ := http.NewRequest("GET", "https://bus.example", nil)
 	if to, err := route.Proxy(q); err != nil || to.String() != hiddenProxy+"p:1" || !strings.Contains(got, `"/work/own.pem"`) {
 		t.Errorf("%v %v", to, err)
+	}
+}
+
+// A runtime's own option may give the session another folder: the file stays the one that
+// the start found.
+func TestARelativeCertificateFileIsOneFromTheStart(t *testing.T) {
+	noRoute(t)
+	here, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(here, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(link)
+	t.Setenv("SSL_CERT_FILE", "own.pem")
+	c, err := NewClaim("codex", "http://127.0.0.1:1", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Locks.Close()
+	defer c.Owner.Close()
+	c.Cwd = "/elsewhere"
+	if got := c.SessionEnv(Named{}, os.Environ(), "", "")[routeKey]; !strings.Contains(got, `"`+filepath.Join(here, "own.pem")+`"`) {
+		t.Error(got)
 	}
 }

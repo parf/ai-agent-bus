@@ -389,6 +389,14 @@ func TestClaudesEnvironmentHasNoSecret(t *testing.T) {
 			name, value, _ := strings.Cut(set, "=")
 			got[name] = value
 		}
+		h.env["AGENT_BUS_A_NEW_FIELD"], h.env[routeKey] = "x", "y"
+		for _, set := range h.settings() {
+			if strings.HasPrefix(set, "AGENT_BUS_A_NEW_FIELD=") || strings.HasPrefix(set, routeKey+"=") {
+				t.Error("it names", set)
+			}
+		}
+		delete(h.env, "AGENT_BUS_A_NEW_FIELD")
+		delete(h.env, routeKey)
 		if !maps.Equal(got, want) || got["AGENT_BUS_ADDR"] == "" || got["AGENT_BUS_SESSION_FILE"] != h.File() {
 			t.Errorf("got %q", keys(got))
 		}

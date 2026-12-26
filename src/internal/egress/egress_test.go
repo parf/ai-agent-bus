@@ -68,6 +68,10 @@ func TestTheProxyIsTheOneTheVariablesName(t *testing.T) {
 		{"HTTP_PROXY=" + p + " NO_PROXY=a.example:80", "http://a.example:81/", p},
 		{"HTTP_PROXY=" + p + " NO_PROXY=[fd00::1]:80", "http://[fd00::1]/", "direct"},
 		{"NO_PROXY=x", "http://a.example/", "direct"},
+		{"http_proxy= HTTP_PROXY=" + p, "http://a.example/", p}, // empty is not set
+		{"HTTP_PROXY= ALL_PROXY=" + p, "http://a.example/", p},
+		{"HTTP_PROXY=" + p + " no_proxy= NO_PROXY=*", "http://a.example/", "direct"},
+		{"HTTP_PROXY=" + p + " NO_PROXY=10.0.0.0/8:80", "http://10.1.1.1/", p},
 	} {
 		if got := way(t, from(strings.Fields(c.vars)...), c.to); got != c.want {
 			t.Errorf("%s: %s goes %s, want %s", c.vars, c.to, got, c.want)
@@ -78,16 +82,46 @@ func TestTheProxyIsTheOneTheVariablesName(t *testing.T) {
 func TestThisMachineIsNeverReachedThroughAProxy(t *testing.T) {
 	const p = "http://p:1"
 	r := from("ALL_PROXY="+p, "all_proxy="+p, "HTTP_PROXY="+p, "http_proxy="+p, "HTTPS_PROXY="+p, "https_proxy="+p, "NO_PROXY=", "no_proxy=")
-	for _, host := range []string{"127.0.0.1", "127.0.0.1:80", "127.9.8.7", "127.1", "localhost", "LocalHost:7777", "localhost.", "bus.localhost", "[::1]", "[::1]:443", "[::ffff:127.0.0.1]", "[0:0:0:0:0:0:0:1]"} {
+	for _, host := range []string{"127.0.0.1", "127.0.0.1:80", "127.9.8.7", "127.1", "localhost", "LocalHost:7777", "localhost.", "bus.localhost", "[::1]", "[::1]:443", "[::ffff:127.0.0.1]", "[0:0:0:0:0:0:0:1]", "localhost..",
+		"0.0.0.0", "0.0.0.0:80", "[::]", "[::]:443", "[::ffff:0.0.0.0]", "0", "0.1", "0x7f.1", "0X7F000001", "2130706433", "0177.0.0.1", "127.0.0.01"} {
 		for _, scheme := range []string{"http", "https"} {
 			if got := way(t, r, scheme+"://"+host+"/x"); got != "direct" {
 				t.Errorf("%s://%s goes %s", scheme, host, got)
 			}
 		}
 	}
-	for _, host := range []string{"127.example", "localhost.example", "notlocalhost", "128.0.0.1", "[::2]"} {
+	for _, host := range []string{"127.example", "localhost.example", "notlocalhost", "128.0.0.1", "[::2]", "0x.example", "1.example", "deadbeef", "0xyz"} {
 		if got := way(t, r, "http://"+host+"/"); got != p {
 			t.Errorf("%s goes %s", host, got)
+		}
+	}
+}
+
+// net/http makes plain letters of these, and localhost can be among them.
+func TestAHostThatIsNotAsciiIsNotSentToAProxy(t *testing.T) {
+	r := from("ALL_PROXY=http://p:1")
+	for _, host := range []string{"\uff4cocalhost", "\uff11\uff12\uff17.0.0.1", "127\u30020.0.1", "b\u00fccher.example"} {
+		if got := way(t, r, "http://"+host+"/"); !strings.HasPrefix(got, "error: ") || !strings.Contains(got, "xn--") {
+			t.Errorf("%q goes %s", host, got)
+		}
+	}
+	if got := way(t, from("ALL_PROXY=http://p:1", "NO_PROXY=*"), "http://b\u00fccher.example/"); got != "direct" {
+		t.Error(got)
+	}
+}
+
+func TestWhatIsSecretInARoute(t *testing.T) {
+	for _, c := range []struct{ proxy, text, want string }{
+		{"http://somebody:hunt%40er22@p:1", "somebody hunt@er22 hunt%40er22 c29tZWJvZHk6aHVudEBlcjIy http://somebody:hunt%40er22@p:1", "- - - - -"},
+		{"http://me:a@p:1", "a name at home, http://me:a@p:1", "a name at home, -"}, // too short to be looked for by itself
+		{"http://p.example:3128", "http://p.example:3128", "http://p.example:3128"}, // no login, no secret
+		{"http://me:hunter2 x@[", "http://me:hunter2 x@[", "-"},
+	} {
+		for _, s := range from("HTTP_PROXY=" + c.proxy).Secrets() {
+			c.text = strings.ReplaceAll(c.text, s, "-")
+		}
+		if c.text != c.want {
+			t.Errorf("%s: %s", c.proxy, c.text)
 		}
 	}
 }
@@ -120,13 +154,6 @@ func TestARouteShowsNothingOfItself(t *testing.T) {
 	all := fmt.Sprintf("%v %+v %#v %s %q", r, r, r, r, struct{ r Route }{r})
 	if strings.Contains(all, "me:") || strings.Contains(all, "er2") {
 		t.Error(all)
-	}
-	text := "x http://me:hunt%40er2@p:1 y me:hunt%40er2 z hunt@er2 hunt%40er2"
-	for _, s := range r.Secrets() {
-		text = strings.ReplaceAll(text, s, "-")
-	}
-	if text != "x - y - z - -" {
-		t.Errorf("left: %s", text)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
+	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 	"github.com/parf/ai-agent-bus/internal/version"
 )
@@ -36,9 +37,10 @@ type Claim struct {
 
 	Runtime  string
 	Cwd      string
-	Addr     string // of the daemon, as FindBus gives it: AGENT_BUS_ADDR may not be set
-	Realm    string // AGENT_BUS_REALM
-	Explicit string // AGENT_BUS_NAME, in small letters; "" lets the launcher choose
+	Addr     string       // of the daemon, as FindBus gives it: AGENT_BUS_ADDR may not be set
+	Realm    string       // AGENT_BUS_REALM
+	Route    egress.Route // the way out that the environment asks for, with paths from the folder of the start
+	Explicit string       // AGENT_BUS_NAME, in small letters; "" lets the launcher choose
 	AskAI    bool
 	Account  int   // the person's account that a flag chose, for the tab's glyph; 0: the runtime's home says it
 	Untitled bool  // the launcher makes up no title: the runtime gives every conversation one itself
@@ -560,7 +562,7 @@ func (c *Claim) SessionEnv(n Named, env []string, file, face string) map[string]
 			}
 		}
 	}
-	if route := routeOf(env, c.Cwd).Text(); route != "" {
+	if route := c.Route.Text(); route != "" {
 		out[routeKey] = route
 	}
 	if c.Options.TakeOver {

@@ -289,3 +289,40 @@ func TestAFailedReadThroughAProxyDoesNotShowItsPassword(t *testing.T) {
 	}
 	w.clean("ps", string(shown)) // the answers and the log are looked through at the end
 }
+
+// A certificate file that cannot be read is told of for https, and nothing else.
+func TestAnUnreadableCertificateFileIsOnlyForHttps(t *testing.T) {
+	w := newWorld(t)
+	o := w.outside()
+	svc := httptest.NewServer(http.HandlerFunc(service))
+	t.Cleanup(svc.Close)
+	for _, r := range []protocol.Record{
+		{Kind: protocol.KindService, Name: "svc@h", Proto: "mcp", Addr: svc.URL},
+		{Kind: protocol.KindResource, Name: "doc@h", Resource: &protocol.Resource{URI: "http://service.example/doc", Source: "svc@h"}},
+		{Kind: protocol.KindResource, Name: "secure@h", Resource: &protocol.Resource{URI: o.secure.URL + "/two"}},
+	} {
+		r.Owner, r.Allow, r.Maintainers = "alice@h", []string{"*"}, []string{"#one@h"}
+		_, err := w.owner.Register(t.Context(), r, true)
+		check(t, err)
+	}
+	c := w.session("#one@h", goes(w.addr, map[string]string{"SSL_CERT_FILE": "/none.pem"}))
+	c.greets()
+	if got := c.answer(c.request("resources/read", map[string]string{"uri": "http://service.example/doc"})); !strings.Contains(got.raw, "from the Service") {
+		t.Errorf("over http: %s", got.raw)
+	}
+	if got := c.answer(c.request("resources/read", map[string]string{"uri": o.secure.URL + "/two"})); !strings.Contains(got.raw, "SSL_CERT_FILE") {
+		t.Errorf("over https: %s", got.raw)
+	}
+}
+
+// What a proxy's address says may be in any message.
+func TestAMessageWithWordsOfTheProxyKeepsItsState(t *testing.T) {
+	w := newWorld(t)
+	c := w.session("#one@h", goes(w.addr, map[string]string{"HTTP_PROXY": "http://somebody:elsewhere@p.example:1"}))
+	c.greets()
+	w.send("#one@h", "somebody works elsewhere by http://somebody:elsewhere@p.example:1")
+	c.sees("somebody works elsewhere")
+	if log, _ := os.ReadFile(w.place.Log()); strings.Contains(string(log), "without its state") {
+		t.Errorf("%s", log)
+	}
+}

@@ -798,7 +798,7 @@ func (s *Session) allowed(changes []link.Change) error {
 		if strings.HasPrefix(c.Key, "link/") {
 			return fmt.Errorf("%w: %s is reserved", link.ErrState, c.Key)
 		}
-		if text := string(c.Value); s.clean(c.Key) != c.Key || s.clean(text) != text {
+		if text := string(c.Value); s.bare(c.Key) != c.Key || s.bare(text) != text {
 			return fmt.Errorf("%w: a credential is never part of it", link.ErrState)
 		}
 	}
@@ -872,14 +872,21 @@ func (s *Session) logf(format string, args ...any) {
 // clean takes the session's credentials, and the id that a message in hand
 // goes by, out of a text.
 func (s *Session) clean(text string) string {
-	for _, secret := range []link.Secret{s.attach.Token, s.attach.Control, s.attach.ResetProof, link.NewSecret(s.attach.Attachment)} {
-		if v := secret.Reveal(); v != "" {
-			text = strings.ReplaceAll(text, v, secret.String())
-		}
-	}
+	text = s.bare(text)
 	if route, err := egress.Parse(s.attach.Route.Reveal()); err == nil {
 		for _, v := range route.Secrets() {
 			text = strings.ReplaceAll(text, v, s.attach.Route.String())
+		}
+	}
+	return text
+}
+
+// bare takes out only what the session proves itself with. A proxy's login can be words
+// that a message has too.
+func (s *Session) bare(text string) string {
+	for _, secret := range []link.Secret{s.attach.Token, s.attach.Control, s.attach.ResetProof, link.NewSecret(s.attach.Attachment)} {
+		if v := secret.Reveal(); v != "" {
+			text = strings.ReplaceAll(text, v, secret.String())
 		}
 	}
 	return text

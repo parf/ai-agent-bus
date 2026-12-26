@@ -123,8 +123,8 @@ func TestAServicesSecretStaysWithItsOwnServer(t *testing.T) {
 		return new(net.Dialer).DialContext(ctx, network, "127.0.0.1:"+port)
 	}
 	own := web
-	web = func(egress.Route) (*http.Client, func(), error) {
-		return &http.Client{Transport: transport}, func() {}, nil
+	web = func(egress.Route) (*http.Client, func()) {
+		return &http.Client{Transport: transport}, func() {}
 	}
 	defer func() { web = own }()
 	port := func(s *httptest.Server) string { return s.URL[strings.LastIndex(s.URL, ":"):] }

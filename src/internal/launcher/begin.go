@@ -18,12 +18,16 @@ func NewClaim(runtime, addr, home string) (*Claim, error) {
 	if err != nil {
 		return nil, err
 	}
-	route := routeOf(os.Environ(), here)
-	if err := reachable(addr, route); err != nil {
+	folder, err := filepath.EvalSymlinks(here)
+	if err != nil {
+		return nil, err
+	}
+	route, pin := routeOf(os.Environ(), folder), os.Getenv("AGENT_BUS_TLS_FINGERPRINT")
+	if err := reachable(addr, route, pin); err != nil {
 		return nil, err
 	}
 	dial := func(addr, token string) (*busclient.Client, error) {
-		return busclient.New(busclient.Options{Addr: addr, Token: token, Tokenless: token == "", Pin: os.Getenv("AGENT_BUS_TLS_FINGERPRINT"), Route: route})
+		return busclient.New(busclient.Options{Addr: addr, Token: token, Tokenless: token == "", Pin: pin, Route: route})
 	}
 	state := filepath.Join(cmp.Or(os.Getenv("XDG_STATE_HOME"), filepath.Join(home, ".local/state")), "agent-bus/sessions")
 	bindings, err := OpenBindings(state, runtime)
@@ -39,7 +43,7 @@ func NewClaim(runtime, addr, home string) (*Claim, error) {
 		return nil, errors.Join(err, locks.Close())
 	}
 	return &Claim{Owner: owner, Dial: dial, Locks: locks, Bindings: bindings, Runs: filepath.Join(state, "runs"),
-		Runtime: runtime, Cwd: here, Addr: addr, Realm: os.Getenv("AGENT_BUS_REALM")}, nil
+		Runtime: runtime, Cwd: here, Addr: addr, Route: route, Realm: os.Getenv("AGENT_BUS_REALM")}, nil
 }
 
 // Begin reads what every launcher takes: its options out of args, which are the

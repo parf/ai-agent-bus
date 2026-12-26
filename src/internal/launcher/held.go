@@ -136,14 +136,23 @@ func (h *Held) known() string {
 // File is the session's own file.
 func (h *Held) File() string { return filepath.Join(h.Dir, "bus-env.json") }
 
+// told are the entries of a session's file that its runtime's environment has too, for
+// every program in it to read. Whatever is not named here stays in the file, as its
+// secrets do.
+var told = []string{
+	"AGENT_BUS_ADDR", "AGENT_BUS_BIGFILE_DIR", "AGENT_BUS_CONTROL_ADDR", "AGENT_BUS_CWD", "AGENT_BUS_DESCR", lightRelease, "AGENT_BUS_LOST",
+	"AGENT_BUS_MCP_ENTRY", "AGENT_BUS_NAME", "AGENT_BUS_PUSH", "AGENT_BUS_RESET_ACCOUNT", "AGENT_BUS_RUNTIME", "AGENT_BUS_SESSION_FILE",
+	"AGENT_BUS_SESSION_ID", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_TAKEOVER", "AGENT_BUS_TLS_FINGERPRINT",
+}
+
 // settings is what Claude's own environment says of the session. agent-bus in its
-// shell wants the address there as well as in the file, whose secrets stay there.
+// shell wants the address there as well as in the file.
 func (h *Held) settings() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []string
 	for name, value := range h.env {
-		if !slices.Contains([]string{"AGENT_BUS_TOKEN", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_RESET_PROOF"}, name) {
+		if slices.Contains(told, name) {
 			out = append(out, name+"="+value)
 		}
 	}

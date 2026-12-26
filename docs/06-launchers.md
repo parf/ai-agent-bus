@@ -452,13 +452,14 @@ Ask AI always uses `old`.
 |---|---|
 | `HTTP_PROXY`, `HTTPS_PROXY` | the proxy for `http` and for `https` addresses; the lower-case name goes first |
 | `ALL_PROXY` | for an address whose own variable is not set |
-| `NO_PROXY` | what goes direct, by commas: a host with everything under it, an address, a network such as `10.0.0.0/8`, each with a port or without, or `*` |
+| `NO_PROXY` | what goes direct, by commas: a host with everything under it, an address, a network such as `10.0.0.0/8`, or `*`. A host or an address can have a port, a network cannot |
 | `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS` | a file of certificates to trust beside the system's |
 
 - This machine's own addresses never go through a proxy, whatever is set.
-- A SOCKS proxy, a proxy address that cannot be read and a certificate file that cannot be read stop the start. The message names the variable and never shows its value.
+- A SOCKS proxy or a proxy address that cannot be read stops the start when the way to the bus needs that proxy. So does a certificate file that cannot be read, for an `https` bus without a fingerprint. A card or Service that needs one of them fails when it is read, the others go on. The message names the variable and never shows a proxy's address.
 - They count from the session's start. To change one, start the session again.
-- With `AGENT_BUS_TLS_FINGERPRINT` set, the proxy itself must be an `http://` one.
+- With `AGENT_BUS_TLS_FINGERPRINT` set, the proxy for an `https` bus must be an `http://` one. Another stops the start.
+- `agent-bus` typed in the session's shell uses no proxy for an `https` bus and does not read `NODE_EXTRA_CA_CERTS`. The session's own bus tools do both.
 
 ## Claude channel plugin
 

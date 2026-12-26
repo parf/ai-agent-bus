@@ -29,12 +29,17 @@ func routeOf(env []string, dir string) egress.Route {
 
 // reachable refuses a bus whose proxy cannot be used, before anything is made or
 // opened. The error names the variable, never its value, which can hold a password.
-func reachable(addr string, route egress.Route) error {
+func reachable(addr string, route egress.Route, pin string) error {
 	u, err := url.Parse(addr)
 	if err != nil || u.Scheme != "http" && u.Scheme != "https" {
 		return nil // a socket, or what the connection itself refuses
 	}
-	if _, err := route.Proxy(&http.Request{URL: u}); err != nil {
+	through, err := route.Proxy(&http.Request{URL: u})
+	if err == nil && through != nil && through.Scheme == "https" && u.Scheme == "https" && pin != "" {
+		// The fingerprint would be asked of the proxy's own certificate, and the bus blamed.
+		err = fmt.Errorf("%s names an https:// proxy, which does not go together with AGENT_BUS_TLS_FINGERPRINT; an http:// one does", route.Variable(u.Scheme))
+	}
+	if err != nil {
 		return fmt.Errorf("%w: %w", errRoute, err)
 	}
 	return nil

@@ -5,7 +5,9 @@
 package egress
 
 import (
+	"cmp"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,21 +96,27 @@ func Parse(text string) (Route, error) {
 
 func (r Route) Format(f fmt.State, _ rune) { _, _ = f.Write([]byte("[route]")) }
 
-// Secrets are the texts of it that no log or error may show, the longest first.
+// secretLeast is the length from which a text is looked for by itself. A shorter one is
+// found in ordinary words, and hiding it would garble them.
+const secretLeast = 8
+
+// Secrets are the texts of a proxy's login that no log or error may show, the longest
+// first. Without a login there are none.
 func (r Route) Secrets() (out []string) {
 	for _, s := range []*set{r.wire().HTTP, r.wire().HTTPS} {
-		if s == nil {
+		if s == nil || !strings.Contains(s.Value, "@") {
 			continue
 		}
 		out = append(out, s.Value)
 		if u, err := s.proxy(); err == nil && u.User != nil {
+			name, both := u.User.Username(), u.User.String()
 			password, _ := u.User.Password()
-			_, escaped, _ := strings.Cut(u.User.String(), ":")
-			out = append(out, u.String(), u.User.String(), escaped, password)
+			escapedName, escaped, _ := strings.Cut(both, ":")
+			out = append(out, u.String(), both, base64.StdEncoding.EncodeToString([]byte(name+":"+password)), escaped, password, escapedName, name)
 		}
 	}
-	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
-	return slices.DeleteFunc(slices.Compact(out), func(s string) bool { return s == "" })
+	slices.SortFunc(out, func(a, b string) int { return cmp.Or(len(b)-len(a), strings.Compare(a, b)) })
+	return slices.DeleteFunc(slices.Compact(out), func(s string) bool { return len(s) < secretLeast })
 }
 
 // proxy is the address in s. An error names the variable, never its value.
@@ -129,33 +137,57 @@ func (s *set) proxy() (*url.URL, error) {
 	return u, nil
 }
 
-// own says whether host is this machine's own address.
+// own says whether host is this machine's own address, or could be one to a resolver:
+// some read 0, 0x7f.1 and 2130706433 as addresses.
 func own(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	host = strings.ToLower(strings.TrimRight(host, "."))
 	host, _, _ = strings.Cut(host, "%") // an IPv6 zone
 	if ip := net.ParseIP(host); ip != nil {
-		return ip.IsLoopback()
+		return ip.IsLoopback() || ip.IsUnspecified()
 	}
-	short := strings.HasPrefix(host, "127.") && strings.Trim(host, "0123456789.") == "" // 127.1
-	return short || host == "localhost" || strings.HasSuffix(host, ".localhost")
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return true
+	}
+	return !slices.ContainsFunc(strings.Split(host, "."), func(part string) bool {
+		digits := "0123456789"
+		if hex, ok := strings.CutPrefix(part, "0x"); ok {
+			part, digits = hex, digits+"abcdef"
+		}
+		return strings.Trim(part, digits) != ""
+	})
 }
 
 // Proxy is an http.Transport's. This machine's own addresses are always direct,
 // whatever the variables say.
 func (r Route) Proxy(q *http.Request) (*url.URL, error) {
-	s := r.wire().HTTP
-	if q.URL.Scheme == "https" {
-		s = r.wire().HTTPS
-	}
+	s := r.of(q.URL.Scheme)
 	if s == nil || own(q.URL.Hostname()) || r.excepted(q.URL) {
 		return nil, nil
+	}
+	if strings.ContainsFunc(q.URL.Hostname(), func(c rune) bool { return c > 127 }) { // net/http can make localhost of it
+		return nil, errors.New("a host with other letters than ASCII goes through a proxy only in its xn-- form")
 	}
 	return s.proxy()
 }
 
+// Variable is the one that names the proxy for a scheme, "" for none.
+func (r Route) Variable(scheme string) string {
+	if s := r.of(scheme); s != nil {
+		return s.Name
+	}
+	return ""
+}
+
+func (r Route) of(scheme string) *set {
+	if scheme == "https" {
+		return r.wire().HTTPS
+	}
+	return r.wire().HTTP
+}
+
 // excepted says whether NO_PROXY names where u goes: a host with all under it, an
-// address, a network such as 10.0.0.0/8, or * for everything. A port makes it that
-// port's alone.
+// address, a network such as 10.0.0.0/8, or * for everything. A port behind a host or
+// an address makes it that port's alone.
 func (r Route) excepted(u *url.URL) bool {
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	port := u.Port()
