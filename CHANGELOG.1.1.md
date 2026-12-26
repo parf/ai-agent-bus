@@ -3,6 +3,15 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.41 — 2026-12-26
+
+- A message that a quit cuts off in ab-agy goes to the next session of its name, and the line on the screen says so.
+- The new launchers reach the bus, a card and a Service through the person's proxy and by their own certificates.
+- A call still open at a rename is answered, or ended with a reason.
+- A lock wait or ttl over the limit is refused with the limit named.
+- ab-codex brings bus tools that were killed back.
+- ab-opencode starts the launcher inside agent-bus on Linux.
+
 ## 1.1.40 — 2026-12-26
 
 #nc-talk read says when the last 500 entries of a conversation hold no message from a person.
