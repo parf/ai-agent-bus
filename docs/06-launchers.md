@@ -457,9 +457,10 @@ Ask AI always uses `old`.
 
 - This machine's own addresses never go through a proxy, whatever is set.
 - A SOCKS proxy or a proxy address that cannot be read stops the start when the way to the bus needs that proxy. So does a certificate file that cannot be read, for an `https` bus without a fingerprint. A card or Service that needs one of them fails when it is read, the others go on. The message names the variable and never shows a proxy's address.
+- A host with letters outside ASCII goes through a proxy only in its `xn--` form. In its own letters it is refused, with a hint to write that form.
 - They count from the session's start. To change one, start the session again.
 - With `AGENT_BUS_TLS_FINGERPRINT` set, the proxy for an `https` bus must be an `http://` one. Another stops the start.
-- `agent-bus` typed in the session's shell uses no proxy for an `https` bus and does not read `NODE_EXTRA_CA_CERTS`. The session's own bus tools do both.
+- `agent-bus` typed in the session's shell uses no proxy for an `https` bus, does not take `ALL_PROXY` for an `http` one, and does not read `NODE_EXTRA_CA_CERTS`. The session's own bus tools do all three.
 
 ## Claude channel plugin
 
