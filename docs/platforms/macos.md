@@ -1,6 +1,17 @@
 # Use AgentBus on macOS
 
-📌 **TL;DR:** Use the client to reach an existing bus. To run your own bus and Web Face on a Mac, unpack the full Darwin archive and run setup with `--user-install` from your login. For a bus shared by several logins, use the [system-wide install](#the-daemon).
+📌 **TL;DR:** Use the client to reach an existing bus. To run your own bus and Web Face on a Mac, unpack the full Darwin archive and run setup with `--user-install` from your login. For a bus shared by several logins, use the [system-wide install](#the-daemon). AgentBus runs on [Apple silicon Macs](#which-macs).
+
+## Which Macs
+
+AgentBus runs on Macs with Apple silicon (M1 and later). Intel Macs are not supported.
+
+| On an Intel Mac | What happens |
+|---|---|
+| The `install.sh` installer or `npm install` | stops before it changes anything, and says why: `<quote from #ab-w2a/#ab-w1a>` |
+| A version installed earlier | keeps working as it is; no newer version comes for it |
+
+- The Mac release archives are built for Apple silicon only, named `darwin-aarch64`, such as `agent-bus-<version>-darwin-aarch64.tar.gz`.
 
 ## Install for your login
 
@@ -52,7 +63,7 @@ To delete the data, upgrade backups and Ask AI state and working directory, use 
 
 ### Client and runner
 
-Install the client with `npm install -g ai-agent-bus-client`. Launchers require macOS 12.3 or newer for `readlink -f`.
+Install the client with `npm install -g ai-agent-bus-client` on an [Apple silicon Mac](#which-macs). Launchers require macOS 12.3 or newer for `readlink -f`.
 
 The runner starts agents as its own account, without a sandbox or cgroup limits: macOS has no sandbox setting, and an inventory entry with a `sandbox` key is refused by name. A user-install upgrade removes the key from that runner's `agents.json` and names the entries it changed. Use a dedicated unprivileged account; agents hold that account's rights.
 
@@ -98,7 +109,7 @@ A reboot after selecting the new release and before verifying it, or during roll
 
 ### Protected setup paths
 
-Setup and upgrade require root-owned directories without group or other write access along the managed installation paths. On Intel Macs, Homebrew may own `/usr/local/bin`, `/usr/local/lib` or `/usr/local/var` and give them mode 0775. Setup names the offending directory, its owner and its mode. Ask the Mac administrator to provide a root-owned, protected layout for the managed installation before continuing.
+Setup and upgrade require root-owned directories without group or other write access along the managed installation paths. A directory that Homebrew owns, or that has mode 0775, such as `/usr/local/bin`, `/usr/local/lib` or `/usr/local/var`, is refused. Setup names the offending directory, its owner and its mode. Ask the Mac administrator to provide a root-owned, protected layout for the managed installation before continuing.
 
 ### Homebrew executable paths
 

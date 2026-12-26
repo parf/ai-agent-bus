@@ -104,7 +104,7 @@ Each refusal comes before the daemon stops, and names the next step.
 | Any other flag with `--upgrade` or `--recover`; both together; not root | as on Linux |
 | A missing Mac prerequisite setup cannot install | fix the prerequisite named by setup |
 | A writable or redirected setup path, including ACL grants that permit changes by non-root accounts, or an executable whose owner or mode is unsafe | fix the named path before upgrading. Setup runs the version probe as the daemon account |
-| An Intel Homebrew directory along the managed install paths is brew-owned or group-writable, such as `/usr/local/bin`, `/usr/local/lib` or `/usr/local/var` at mode 0775 | install and upgrade both name the directory, its owner and its mode. The Mac administrator must provide root-owned, protected directories for the managed installation |
+| A directory along the managed install paths is Homebrew-owned or group-writable, such as `/usr/local/bin`, `/usr/local/lib` or `/usr/local/var` at mode 0775 | install and upgrade both name the directory, its owner and its mode. The Mac administrator must provide root-owned, protected directories for the managed installation |
 | During recovery, the job no longer matches the journal digest, or the recorded snapshot is unavailable after selection | preserve the current installation and investigate the recovery marker |
 
 The same version from a different build is another release, and is accepted.

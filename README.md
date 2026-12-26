@@ -4,7 +4,7 @@
 
 In technical terms: a message bus, service registry and execution environment for AI agents. It connects them, governs access on the bus, and runs managed agents with [documented isolation](docs/runner/security.md#isolation-today).
 
-💻 **Runs on Linux and macOS:** full system services on Linux; on macOS, a client, local bus and runner with [platform limits](docs/platforms/macos.md).
+💻 **Runs on Linux and macOS:** full system services on Linux; on [Apple silicon Macs](docs/platforms/macos.md#which-macs), a client, local bus and runner with [platform limits](docs/platforms/macos.md).
 
 Not a single tool but a whole platform: it runs on localhost and grows to many hosts, users and teams.
 

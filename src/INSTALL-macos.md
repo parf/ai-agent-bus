@@ -24,7 +24,7 @@ Without administrator rights, or for your login alone, use the [user install](IN
 - Install [Homebrew](https://brew.sh) first. Full setup always uses the desktop layout.
 - Setup runs Homebrew as the installing login to install missing `tmux` and `age`, the `kitty` cask, and Node and `oven-sh/bun/bun` as needed for mdhouse. The mdhouse runtime needs Bun 1.4 or later.
 - Native bundled agents need Python 3.
-- Put the full Darwin archive for your Mac and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Verify the archive's SHA-256 against `SHA256SUMS` before unpacking.
+- Put the full Darwin archive, built for [Apple silicon Macs](../docs/platforms/macos.md#which-macs), and `SHA256SUMS` from the same [release](https://github.com/parf/ai-agent-bus/releases) in an otherwise empty directory. Verify the archive's SHA-256 against `SHA256SUMS` before unpacking.
 
 ### Install
 

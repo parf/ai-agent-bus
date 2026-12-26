@@ -22,7 +22,7 @@ For a bus shared by several logins of the Mac, use the [system-wide Mac install]
 
 ### Install
 
-1. Download the full Darwin archive for your Mac and its checksum from the same [release](https://github.com/parf/ai-agent-bus/releases). Use `curl` for the download. Verify the SHA-256 before unpacking.
+1. Download the full Darwin archive, built for [Apple silicon Macs](../docs/platforms/macos.md#which-macs), and its checksum from the same [release](https://github.com/parf/ai-agent-bus/releases). Use `curl` for the download. Verify the SHA-256 before unpacking.
 2. If Gatekeeper blocks setup after a browser download, clear the quarantine attribute. Run this from inside the verified, unpacked release directory.
 
    ```sh
