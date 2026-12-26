@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -539,7 +540,7 @@ func TestInstallShRefusesAnArchiveOfTheWrongShape(t *testing.T) {
 // install.sh may use, a uname that says Darwin on Apple Silicon, shasum, an mv
 // that refuses -T as macOS's does, and a find that records being called: the
 // client edition must install, update and roll back with only those.
-func macPath(t *testing.T) (path, findCalled string) {
+func macPath(t *testing.T, cpu, arm64 string) (path, findCalled string) {
 	t.Helper()
 	bin := t.TempDir()
 	for _, tool := range []string{"mktemp", "tar", "ssh-keygen", "sort", "curl", "grep", "sed", "cut", "head", "tr", "wc",
@@ -559,7 +560,9 @@ func macPath(t *testing.T) (path, findCalled string) {
 	}
 	findCalled = filepath.Join(t.TempDir(), "find-called")
 	shims := map[string]string{
-		"uname":  "#!/bin/sh\ncase \"$1\" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac\n",
+		"uname": "#!/bin/sh\ncase \"$1\" in -s) echo Darwin ;; -m) echo " + cpu + " ;; *) echo Darwin ;; esac\n",
+		// An Intel Mac's sysctl does not know this name.
+		"sysctl": "#!/bin/sh\n[ \"$*\" = \"-n hw.optional.arm64\" ] && [ -n \"" + arm64 + "\" ] || { echo \"sysctl: unknown oid\" >&2; exit 1; }\necho " + arm64 + "\n",
 		"shasum": "#!/bin/sh\n[ \"$1\" = -a ] && [ \"$2\" = 256 ] || exit 2\nshift 2\nexec " + real("sha256sum") + " \"$@\"\n",
 		"mv":     "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -T ] && { echo \"mv: illegal option -- T\" >&2; exit 64; }; done\nexec " + real("mv") + " \"$@\"\n",
 		"find":   "#!/bin/sh\necho called > " + findCalled + "\nexit 1\n",
@@ -573,7 +576,13 @@ func macPath(t *testing.T) (path, findCalled string) {
 }
 
 func (f *installFixture) runMac(args ...string) (string, error) {
-	path, called := macPath(f.t)
+	return f.runMacCPU("arm64", "1", args...)
+}
+
+// runMacCPU runs it where uname -m says cpu and sysctl hw.optional.arm64 says
+// arm64, or fails when that is empty.
+func (f *installFixture) runMacCPU(cpu, arm64 string, args ...string) (string, error) {
+	path, called := macPath(f.t, cpu, arm64)
 	f.findCalled = called
 	cmd := exec.Command(filepath.Join(path, "sh"), append([]string{f.script}, args...)...)
 	cmd.Env = []string{"HOME=" + f.home, "PATH=" + path}
@@ -604,6 +613,63 @@ func TestInstallShClientInstallsUpdatesAndRollsBackOnMacOS(t *testing.T) {
 	}
 	if _, err := os.Stat(f.findCalled); err == nil {
 		t.Fatal("install.sh called find, whose -printf macOS lacks")
+	}
+}
+
+// Under Rosetta uname says x86_64 on Apple silicon too: such a shell gets the
+// same program, and only a Mac with an Intel processor is refused.
+func TestInstallShUnderRosettaInstallsTheAppleSiliconProgram(t *testing.T) {
+	f := newInstallFixture(t)
+	f.os, f.arch = "darwin", "aarch64"
+	f.publish("1.0.0", true)
+	if out, err := f.runMacCPU("x86_64", "1", "--client", "--version", "1.0.0"); err != nil || f.current() != "1.0.0" {
+		t.Fatalf("under Rosetta: %v %s current=%s", err, out, f.current())
+	}
+}
+
+func TestInstallShRefusesAnIntelMacBeforeAnyDownload(t *testing.T) {
+	f := newInstallFixture(t)
+	f.os, f.arch = "darwin", "aarch64"
+	var asked atomic.Int32
+	files := f.server.Config.Handler
+	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		files.ServeHTTP(w, r)
+	})
+	for _, v := range []string{"1.0.0", "1.0.1", "1.0.2"} {
+		f.publish(v, true)
+	}
+	const words = "AgentBus for macOS needs a Mac with Apple silicon, and this one has an Intel processor. Nothing was downloaded, and an installed version stays as it is"
+	refused := func(args ...string) {
+		t.Helper()
+		for _, arm64 := range []string{"", "0"} {
+			if out, err := f.runMacCPU("x86_64", arm64, args...); err == nil || !strings.Contains(out, words) || strings.Contains(out, "sysctl") {
+				t.Fatalf("install.sh %v on an Intel Mac: %v %s", args, err, out)
+			}
+		}
+	}
+	refused("--client", "--version", "1.0.2")
+	refused("--client")
+	refused()
+	if entries, _ := os.ReadDir(f.home); len(entries) != 0 || asked.Load() != 0 {
+		t.Fatalf("the refusal wrote %v into HOME and asked the server %d times", entries, asked.Load())
+	}
+	// Two versions installed before: they stay, and the way back still works.
+	for _, v := range []string{"1.0.0", "1.0.1"} {
+		if out, err := f.runMac("--client", "--version", v); err != nil {
+			t.Fatalf("install %s: %v %s", v, err, out)
+		}
+	}
+	before := asked.Load()
+	if before == 0 {
+		t.Fatal("the counter saw no download of an install")
+	}
+	refused("--client", "--version", "1.0.2")
+	if f.current() != "1.0.1" || asked.Load() != before {
+		t.Fatalf("the refusal left %s and asked the server %d times", f.current(), asked.Load()-before)
+	}
+	if out, err := f.runMacCPU("x86_64", "", "--client", "--rollback"); err != nil || f.current() != "1.0.0" {
+		t.Fatalf("rollback on an Intel Mac: %v %s current=%s", err, out, f.current())
 	}
 }
 
