@@ -31,8 +31,9 @@ const (
 )
 
 // pauses are those between two tries: of a message that is not wanted now, longer
-// each time, and of one that was refused. A test waits less.
-var pauses = struct{ first, most, refused time.Duration }{250 * time.Millisecond, 5 * time.Second, 5 * time.Second}
+// each time, and of one that was refused. ending is how long the session's end may
+// follow a message that was cut off. A test waits less.
+var pauses = struct{ first, most, refused, ending time.Duration }{250 * time.Millisecond, 5 * time.Second, 5 * time.Second, 10 * time.Second}
 
 // deliveries is what the launcher has of the messages. The connector that brought
 // one can end before the conversation has it, at a reset say. So the launcher keeps
@@ -91,6 +92,13 @@ func (h *Held) Deliver(m Message) bool {
 			case errors.Is(err, ErrNotNow):
 				wait, pause, again = pause, min(2*pause, pauses.most), true
 			case errors.Is(err, ErrUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+				// When the person quits, the runtime can cut a message off a while before its program has ended.
+				<-giving // a reset need not wait for this
+				select {
+				case <-h.over():
+				case <-time.After(pauses.ending):
+				}
+				giving <- struct{}{}
 				why = "may not have arrived, and is not sent again"
 				again = h.ending() // the next session is told that it may have been shown already
 			default:

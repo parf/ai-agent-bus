@@ -32,8 +32,8 @@ type Runtime interface {
 	// given again with the same id, as often as that is said, also when ctx has
 	// ended: a runtime that knows an id again may always say so. After a reset that is
 	// to the new conversation. ErrUnknown, or ctx's error alone: it may have arrived,
-	// so it is never brought again. Any other error is a refusal; the third one drops
-	// it. An error never quotes the message: it goes to the screen. ctx
+	// so this session never brings it again. Any other error is a refusal; the third one
+	// drops it. An error never quotes the message: it goes to the screen. ctx
 	// has no limit of time but the session's.
 	Deliver(ctx context.Context, session string, m Message) error
 	// Tools says what becomes of the bus tools of a conversation that a reset leaves.

@@ -23,7 +23,7 @@ func (h *holding) lines() []string {
 var usual = pauses
 
 func init() {
-	pauses.first, pauses.most, pauses.refused = time.Millisecond, 5*time.Millisecond, 20*time.Millisecond
+	pauses.first, pauses.most, pauses.refused, pauses.ending = time.Millisecond, 5*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond
 }
 
 func TestWhatBecomesOfAMessage(t *testing.T) {
@@ -155,7 +155,7 @@ const goesOn = " may not have been delivered; the next session of this name gets
 func TestTheEndLeavesTheBusWhatNobodyHas(t *testing.T) {
 	was := pauses
 	defer func() { pauses = was }()
-	pauses.refused = time.Minute
+	pauses.refused, pauses.ending = time.Minute, time.Minute
 	for _, c := range []struct {
 		what   string
 		give   func(context.Context) error
@@ -165,6 +165,7 @@ func TestTheEndLeavesTheBusWhatNobodyHas(t *testing.T) {
 		{"not wanted now", func(context.Context) error { return ErrNotNow }, 503, "message m1 from p" + goesOn},
 		{"refused", func(context.Context) error { return errors.New("no") }, 503, "message m1 from p" + goesOn},
 		{"cut off, and perhaps there", func(ctx context.Context) error { <-ctx.Done(); return ErrUnknown }, 503, "message m1 from p" + goesOn},
+		{"cut off a while before the end", func(context.Context) error { return ErrUnknown }, 503, "message m1 from p" + goesOn},
 		{"it arrives in time", func(context.Context) error { time.Sleep(50 * time.Millisecond); return nil }, 204, ""},
 	} {
 		h := newOffice(t).hold("s", nil)
@@ -177,6 +178,7 @@ func TestTheEndLeavesTheBusWhatNobodyHas(t *testing.T) {
 		}
 		go func() { first <- bring("m1") }()
 		<-there
+		time.Sleep(20 * time.Millisecond)
 		h.End()
 		got := []int{<-first, bring("m1")}
 		h.nameHeld()
@@ -345,6 +347,30 @@ func TestAMessageInHandAtAReset(t *testing.T) {
 		if took := time.Since(began); stopped != (took < 100*time.Millisecond) || !closed(done, time.Second) {
 			t.Errorf("stopped %v: it took %s", stopped, took)
 		}
+	}
+}
+
+// The launcher waits for the end after a message that was cut off. A reset does not.
+func TestAMessageCutOffAtAReset(t *testing.T) {
+	was := pauses
+	defer func() { pauses = was }()
+	pauses.ending = time.Second
+	h := newOffice(t).hold("s", nil)
+	h.running()
+	cut := make(chan struct{})
+	h.Give = func(context.Context, string, Message) error { close(cut); return ErrUnknown }
+	done := h.brings("m")
+	<-cut
+	h.mu.Lock()
+	h.committed = &armedReset{}
+	h.mu.Unlock()
+	h.stopped()
+	began := time.Now()
+	if _, err := h.move(t.Context()); err != nil || time.Since(began) > 500*time.Millisecond {
+		t.Error("the reset took", time.Since(began), err)
+	}
+	if !closed(done, 5*time.Second) || !strings.Contains(strings.Join(h.lines(), "|"), "message m from #peer may not have arrived, and is not sent again") {
+		t.Error(h.lines())
 	}
 }
 
