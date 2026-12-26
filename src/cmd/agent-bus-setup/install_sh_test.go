@@ -580,9 +580,12 @@ func (f *installFixture) runMac(args ...string) (string, error) {
 }
 
 // runMacCPU runs it where uname -m says cpu and sysctl hw.optional.arm64 says
-// arm64, or fails when that is empty.
+// arm64, fails when that is empty, or is not there when it is "absent".
 func (f *installFixture) runMacCPU(cpu, arm64 string, args ...string) (string, error) {
 	path, called := macPath(f.t, cpu, arm64)
+	if arm64 == "absent" {
+		os.Remove(filepath.Join(path, "sysctl"))
+	}
 	f.findCalled = called
 	cmd := exec.Command(filepath.Join(path, "sh"), append([]string{f.script}, args...)...)
 	cmd.Env = []string{"HOME=" + f.home, "PATH=" + path}
@@ -639,12 +642,13 @@ func TestInstallShRefusesAnIntelMacBeforeAnyDownload(t *testing.T) {
 	for _, v := range []string{"1.0.0", "1.0.1", "1.0.2"} {
 		f.publish(v, true)
 	}
-	const words = "AgentBus for macOS needs a Mac with Apple silicon, and this one has an Intel processor. Nothing was downloaded, and an installed version stays as it is"
+	const words = "AgentBus for macOS is now made for Apple silicon only, no longer for Intel. Nothing was downloaded, and an installed version stays as it is"
 	refused := func(args ...string) {
 		t.Helper()
-		for _, arm64 := range []string{"", "0"} {
+		// Unknown name, no, nothing, something else, no sysctl at all.
+		for _, arm64 := range []string{"", "0", "''", "yes", "absent"} {
 			if out, err := f.runMacCPU("x86_64", arm64, args...); err == nil || !strings.Contains(out, words) || strings.Contains(out, "sysctl") {
-				t.Fatalf("install.sh %v on an Intel Mac: %v %s", args, err, out)
+				t.Fatalf("install.sh %v on an Intel Mac whose sysctl says %q: %v %s", args, arm64, err, out)
 			}
 		}
 	}
@@ -670,6 +674,17 @@ func TestInstallShRefusesAnIntelMacBeforeAnyDownload(t *testing.T) {
 	}
 	if out, err := f.runMacCPU("x86_64", "", "--client", "--rollback"); err != nil || f.current() != "1.0.0" {
 		t.Fatalf("rollback on an Intel Mac: %v %s current=%s", err, out, f.current())
+	}
+}
+
+// A uname that fails still ends in words.
+func TestInstallShWithoutACPUNameSaysSo(t *testing.T) {
+	f := newInstallFixture(t)
+	bin := t.TempDir()
+	os.WriteFile(filepath.Join(bin, "uname"), []byte("#!/bin/sh\n[ \"$1\" = -s ] && echo Linux\n"), 0o755)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	if out, err := f.run("--client", "--version", "1.0.0"); err == nil || !strings.Contains(out, "no release for CPU unknown") {
+		t.Fatalf("no CPU name: %v %s", err, out)
 	}
 }
 

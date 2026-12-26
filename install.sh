@@ -137,11 +137,11 @@ main() {
         Darwin) os=darwin ;;
         *) die "Linux and macOS only, not $(uname -s)" ;;
     esac
-    cpu=$(uname -m)
+    cpu=$(uname -m) || cpu=unknown
     if [ "$os" = darwin ] && [ "$cpu" != arm64 ]; then
         # A shell under Rosetta says x86_64 on Apple silicon too; the hardware's own answer counts.
         [ "$(PATH=$PATH:/usr/sbin; sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] ||
-            die "AgentBus for macOS needs a Mac with Apple silicon, and this one has an Intel processor. Nothing was downloaded, and an installed version stays as it is"
+            die "AgentBus for macOS is now made for Apple silicon only, no longer for Intel. Nothing was downloaded, and an installed version stays as it is"
         cpu=arm64
     fi
     [ "$os" = linux ] || [ "$edition" = client ] || die "on macOS only the client edition installs: use --client"
