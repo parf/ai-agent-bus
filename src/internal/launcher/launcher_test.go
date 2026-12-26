@@ -142,6 +142,7 @@ func TestTheExamplesAreTodaysLaunchers(t *testing.T) {
 	}
 	var stderr bytes.Buffer
 	// Without its packages bun would fetch them, and leave them here.
+	needsBun(t)
 	cmd := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/examples.ts")
 	cmd.Stderr = &stderr
 	got, err := cmd.Output()
@@ -596,6 +597,7 @@ func TestAnAutomaticNameIsTodays(t *testing.T) {
 
 // For every character there is, by the bun that runs here.
 func TestTheASCIILeftOfACharacterIsBuns(t *testing.T) {
+	needsBun(t)
 	now, err := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/ascii.ts").Output()
 	if err != nil {
 		t.Fatal("bun testdata/ascii.ts: ", err)

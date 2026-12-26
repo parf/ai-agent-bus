@@ -22,6 +22,9 @@ import (
 
 // The tests start this binary again as the other launcher, one that can be killed.
 func TestMain(m *testing.M) {
+	if os.Getenv("NO_START_TIMES") != "" { // as it is on a Mac, for the tests and the launchers they start
+		proc = "/nonexistent"
+	}
 	if dir := os.Getenv("LOCK_PEER"); dir != "" {
 		servePeer(dir)
 		return
@@ -48,11 +51,40 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// needsBun passes over what compares with today's launcher where its bun is not
+// installed, as on a Mac that only gets the test's program.
+func needsBun(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("bun"); err != nil && runtime.GOOS != "linux" {
+		t.Skip("NOT TESTED: today's launcher needs bun, and there is none here")
+	}
+}
+
+// handsOver passes over what a launcher does only where processes have a start time
+// to tell them apart by: to give a running session's name away.
+func handsOver(t *testing.T) {
+	t.Helper()
+	if startTime(os.Getpid()) == "" {
+		t.Skip("NOT TESTED: it needs the start time of a process, which this system does not tell")
+	}
+}
+
+// nobodyWaits is what a running session says to a take-over that nobody waits for.
+func nobodyWaits() string {
+	if startTime(os.Getpid()) == "" {
+		return "a running session cannot be told to let go on this system; end it first"
+	}
+	return "the session asked does not hold it any more, or nobody waits for it"
+}
+
 // builtIn is where realTools has put them, or "".
 var builtIn string
 
 // realTools builds this source's agent-bus, once for all tests.
 var realTools = sync.OnceValues(func() (file string, err error) {
+	if file = os.Getenv("AB_TEST_AGENT_BUS"); file != "" { // one built elsewhere, where there is no Go
+		return file, nil
+	}
 	if builtIn, err = os.MkdirTemp("", "lcr-bin-"); err != nil {
 		return "", err
 	}
@@ -115,6 +147,9 @@ type peer struct {
 // startPeer is a launcher of its own, "go" or "bun", with its locks in dir.
 func startPeer(t *testing.T, kind, dir string) *peer {
 	t.Helper()
+	if kind == "bun" {
+		needsBun(t)
+	}
 	cmd := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/locks.ts", dir)
 	if kind == "go" {
 		cmd = exec.CommandContext(t.Context(), os.Args[0])
@@ -351,7 +386,7 @@ func TestAnotherProgramWithADeadLaunchersPidHoldsNothing(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	mine, other := filesIn(lockDir(dir, "mine")), os.Getppid()
-	if runtime.GOOS != "linux" {
+	if startTime(os.Getpid()) == "" {
 		if !ownerName.MatchString(mine[0]) || ownerStart.MatchString(mine[0]) {
 			t.Errorf("wrote %v", mine)
 		}

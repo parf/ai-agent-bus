@@ -53,16 +53,16 @@ func (o *office) open(kind, claude, shell string, env ...string) *screen {
 	keys, err := unix.Open("/dev/ptmx", unix.O_RDWR|unix.O_NOCTTY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0) // so that a read does not keep it open
 	fatal(err)
 	s.keys = os.NewFile(uintptr(keys), "ptmx")
-	fatal(unix.IoctlSetPointerInt(keys, unix.TIOCSPTLCK, 0))
-	n, err := unix.IoctlGetInt(keys, unix.TIOCGPTN)
+	tty, err := terminalOf(keys)
 	fatal(err)
-	s.tty, err = os.OpenFile("/dev/pts/"+strconv.Itoa(n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	s.tty, err = os.OpenFile(tty, os.O_RDWR|syscall.O_NOCTTY, 0)
 	fatal(err)
 	s.before = s.mode()
 	bin := filepath.Join(s.home, "claude")
-	fatal(writeProgram(bin, "#!/bin/sh\n[ \"$1\" = plugin ] && exit 0\nprintf '%s\\n' \"$@\" > '"+s.home+"/args'; cut -d' ' -f22 /proc/$$/stat > '"+s.home+"/born'; echo $$ > '"+s.home+"/pid'; mv '"+s.home+"/pid' '"+s.home+"/up'\n"+claude+"\n"))
+	fatal(writeProgram(bin, "#!/bin/sh\n[ \"$1\" = plugin ] && exit 0\nprintf '%s\\n' \"$@\" > '"+s.home+"/args'; "+bornSays+" > '"+s.home+"/born'; echo $$ > '"+s.home+"/pid'; mv '"+s.home+"/pid' '"+s.home+"/up'\n"+claude+"\n"))
 	args := []string{os.Args[0]}
 	if kind == "today" {
+		needsBun(o.t)
 		args = []string{"bun", "--no-install", "--preload", "../../launchers/bus-guard.ts", "../../launchers/launcher.ts", "claude"}
 	}
 	if shell != "" {
@@ -73,7 +73,7 @@ func (o *office) open(kind, claude, shell string, env ...string) *screen {
 		"XDG_STATE_HOME=" + strings.TrimSuffix(o.dir, "/agent-bus/sessions"), "XDG_RUNTIME_DIR=" + s.home, "RUN_DIR=" + o.dir,
 		"AGENT_BUS_ADDR=" + o.URL, "AB_TEST_BUS=" + o.URL, "AGENT_BUS_TOKEN=" + o.token, "AGENT_BUS_NAME=" + mine}, env...)
 	if kind != "today" {
-		s.cmd.Env = append(s.cmd.Env, "RUN_PEER="+o.URL)
+		s.cmd.Env = append(s.cmd.Env, "RUN_PEER="+o.URL, "NO_START_TIMES="+os.Getenv("NO_START_TIMES"))
 		if o.programs == "" { // one that is new enough
 			fatal(os.Mkdir(filepath.Join(s.home, "bin"), 0o700))
 			fatal(writeProgram(filepath.Join(s.home, "bin/agent-bus"), "#!/bin/sh\necho "+version.String+"\n"))
@@ -125,9 +125,9 @@ func (s *screen) pid(file string) int {
 
 // alive says whether Claude still runs, and not another process with its number.
 func (s *screen) alive() bool {
-	born, _ := os.ReadFile(filepath.Join(s.home, "born"))
-	pid, since := s.pid("up"), strings.TrimSpace(string(born)) // "" while the next one writes it
-	return pid > 0 && since != "" && startTime(pid) == since
+	at, _ := os.ReadFile(filepath.Join(s.home, "born"))
+	pid, since := s.pid("up"), strings.TrimSpace(string(at)) // "" while the next one writes it
+	return pid > 0 && since != "" && born(pid) == since
 }
 
 // up waits for a file that the stand-in Claude writes, and gives the pid in it.
@@ -150,8 +150,7 @@ func (s *screen) code() int {
 	select {
 	case <-done:
 	case <-time.After(15 * time.Second):
-		state, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", s.cmd.Process.Pid))
-		s.o.t.Fatalf("it goes on: %s; the screen: %s", state, s.said())
+		s.o.t.Fatalf("it goes on: %s; the screen: %s", stateOf(s.cmd.Process.Pid), s.said())
 	}
 	return s.cmd.ProcessState.ExitCode()
 }
@@ -193,11 +192,8 @@ func TestASessionsEnd(t *testing.T) {
 		{"Claude ends itself with INT", ready("raw", "kill -INT $$; sleep 50"), nil, 130, false},
 		{"Ctrl-C that ends Claude", ready("raw", "exec sleep 50"), func(s *screen, pid int) {
 			// The shell before it can pass over a Ctrl-C between two commands.
-			for name := ""; name != "sleep\n"; time.Sleep(time.Millisecond) {
-				text, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
-				if name = string(text); err != nil {
-					break
-				}
+			for name := "sh"; name != "sleep" && name != ""; time.Sleep(time.Millisecond) {
+				name = programOf(pid)
 			}
 			s.keys.Write([]byte{3})
 		}, 130, false},
@@ -393,7 +389,7 @@ func TestTheOrderOfTheEnd(t *testing.T) {
 	ask := func() (int, string) {
 		return h.post("/take-over", "Bearer "+env["AGENT_BUS_CONTROL_TOKEN"], `{"name":"`+mine+`"}`)
 	}
-	if code, text := ask(); code != 409 || !strings.Contains(text, "nobody waits for it") {
+	if code, text := ask(); code != 409 || !strings.Contains(text, nobodyWaits()) {
 		t.Error("while Claude runs:", code, text)
 	}
 	s.cmd.Process.Signal(syscall.SIGTERM)
@@ -542,6 +538,7 @@ func (s *screen) goOn(step string) {
 
 // Claude quits in the middle of a hand-over: the launcher finishes it first.
 func TestClaudeQuitsDuringAHandOver(t *testing.T) {
+	handsOver(t)
 	t.Parallel()
 	o := newOffice(t).whole(t)
 	old := o.open("go", "trap 'exit 0' USR1; "+ready("raw", "while :; do sleep 0.02; done"), "", "RUN_HOLD=passing")
@@ -670,6 +667,7 @@ func TestAfterAKilledLauncher(t *testing.T) {
 // terminal, and at its end it touches nothing of the new session. Also when its
 // terminal was stopped with Ctrl-S.
 func TestAWholeSessionIsTakenOver(t *testing.T) {
+	handsOver(t)
 	t.Parallel()
 	for _, stopped := range []bool{false, true} {
 		for _, kind := range []string{"today", "go"} {
@@ -782,6 +780,7 @@ func TestResumeWhileHeld(t *testing.T) {
 				}
 			}
 			// The name can go to a new conversation, the conversation stays.
+			handsOver(t)
 			next := o.open(kinds[1], ready("raw", wait), `exec "$@" --take-over`, home)
 			if args := strings.Join(next.args(), " "); !strings.Contains(args, "--session-id ") || strings.Contains(args, night) {
 				t.Error("take-over:", args)
@@ -958,8 +957,7 @@ tell state '{"hook_event_name":"Stop","last_assistant_message":"Yours 🟥🟥�
 	if control := s.session()["AGENT_BUS_CONTROL_TOKEN"]; control == "" || control == key || strings.Contains(read("env"), control) {
 		t.Error("the control key is Claude's too")
 	}
-	line, _ := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", s.cmd.Process.Pid))
-	for what, text := range map[string]string{"session's file": read("file"), "arguments": read("args"), "screen": s.said(), "launcher's": string(line)} {
+	for what, text := range map[string]string{"session's file": read("file"), "arguments": read("args"), "screen": s.said(), "launcher's": commandLine(s.cmd.Process.Pid)} {
 		if strings.Contains(text, key) || strings.Contains(text, "STATE_TOKEN") && what != "arguments" {
 			t.Error("the key is in the", what)
 		}

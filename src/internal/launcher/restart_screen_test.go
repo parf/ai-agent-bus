@@ -113,6 +113,7 @@ func TestTheEndOfAWaitToRestart(t *testing.T) {
 				s.cmd.Process.Signal(syscall.SIGTERM)
 				want = 143
 			case "a take-over":
+				handsOver(t)
 				next := o.open("go", "exec sleep 50", `exec "$@" --fresh --take-over`)
 				next.up("up")
 				defer func() { next.cmd.Process.Signal(syscall.SIGTERM); next.code(); next.left() }()

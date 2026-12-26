@@ -62,6 +62,7 @@ func TestAFork(t *testing.T) {
 	}
 
 	// A fork can be taken over, and the session goes on.
+	handsOver(t)
 	next, err := OpenLocks(h.Bindings)
 	if err != nil {
 		t.Fatal(err)

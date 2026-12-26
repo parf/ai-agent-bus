@@ -158,7 +158,7 @@ func TestOnlyTheKeyOpensTheControlAddress(t *testing.T) {
 		{"/take-over", key, `{"name":7}`, 400, "name must be a non-empty string"},
 		{"/take-over", key, `secret words`, 409, "the request cannot be read"},
 		{"/take-over", key, `{"name":"` + strings.Repeat("x", 4096) + `"}`, 409, "request body too large"},
-		{"/take-over", key, `{"name":"` + mine + `"}`, 409, "the session asked does not hold it any more, or nobody waits for it"},
+		{"/take-over", key, `{"name":"` + mine + `"}`, 409, nobodyWaits()},
 		{"/rename", key, `{"name":" "}`, 400, "name must be a non-empty string"},
 		{"/rename", key, `{"name":7}`, 400, "name must be a non-empty string"},
 		{"/rename", key, `{"name":"new"}`, 400, "the session has no name yet; try again"},
@@ -343,6 +343,7 @@ func TestTheKeyIsInTheSessionsFileAlone(t *testing.T) {
 // Bus tools of today's: each a process that marked itself.
 func face(t *testing.T, dir, fork string) (asked func() bool) {
 	t.Helper()
+	needsBun(t)
 	cmd := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/takeover.ts", "face", dir, fork)
 	cmd.Stderr = os.Stderr
 	in, _ := cmd.StdinPipe()
@@ -363,6 +364,7 @@ func face(t *testing.T, dir, fork string) (asked func() bool) {
 }
 
 func TestARunningSessionGivesItsNameAway(t *testing.T) {
+	handsOver(t)
 	for _, taker := range []string{"go", "bun"} {
 		t.Run(taker, func(t *testing.T) {
 			o := newOffice(t)
@@ -417,6 +419,7 @@ func TestARunningSessionGivesItsNameAway(t *testing.T) {
 // The bus tools are told first: a line for a terminal that stands still could
 // wait for ever, and they would go on under the name.
 func TestTheBusToolsAreToldBeforeTheScreen(t *testing.T) {
+	handsOver(t)
 	o := newOffice(t)
 	h := o.hold("old", nil)
 	own := face(t, h.Dir, "")
@@ -454,6 +457,7 @@ func (o *office) take(kind string, old *Locks) string {
 		}
 		return ""
 	}
+	needsBun(o.t)
 	cmd := exec.CommandContext(o.t.Context(), "bun", "--no-install", "testdata/takeover.ts", "take", o.dir, mine)
 	cmd.Stderr = os.Stderr
 	text, err := cmd.Output()
@@ -470,6 +474,7 @@ func (o *office) take(kind string, old *Locks) string {
 
 // Whatever refuses leaves the session as it was: its lock, its file, its binding.
 func TestARefusedTakeOverChangesNothing(t *testing.T) {
+	handsOver(t)
 	was := pass
 	defer func() { pass = was }()
 	broken := errors.New("disk trouble")
@@ -519,6 +524,7 @@ func TestARefusedTakeOverChangesNothing(t *testing.T) {
 // J278: the lock went over, and beside it something could not be cleared away.
 // Undone, two sessions would have the name.
 func TestALockThatIsPassedStaysPassed(t *testing.T) {
+	handsOver(t)
 	was := pass
 	defer func() { pass = was }()
 	pass = func(l *Locks, key, offer string) (int, error) {
@@ -538,6 +544,7 @@ func TestALockThatIsPassedStaysPassed(t *testing.T) {
 // A request can wait behind another change of the session until its launcher has
 // given up. Then nobody gets the name.
 func TestATakerThatLeftWhileItWaited(t *testing.T) {
+	handsOver(t)
 	o := newOffice(t)
 	h := o.hold("old", nil)
 	b, _ := OpenBindings(o.dir, "claude")
@@ -564,6 +571,7 @@ func TestATakerThatLeftWhileItWaited(t *testing.T) {
 // Two launchers want the name at once, and a third start tries all the time: one
 // taker gets it, and it is never free in between.
 func TestTwoTakersAndAThirdStart(t *testing.T) {
+	handsOver(t)
 	for range 5 {
 		o := newOffice(t)
 		h := o.hold("old", nil)
@@ -622,6 +630,7 @@ func (o *office) holdPeer(step string, how syscall.Signal) (*exec.Cmd, io.Closer
 // One that is frozen after it passed the lock goes on when the new session has
 // long begun to read: it tells its own session's bus tools, and not the new one's.
 func TestAFrozenLauncherLeavesTheNewSessionAlone(t *testing.T) {
+	handsOver(t)
 	t.Parallel()
 	for _, step := range []string{"passed", "told"} {
 		t.Run(step, func(t *testing.T) {
@@ -662,6 +671,7 @@ func TestAFrozenLauncherLeavesTheNewSessionAlone(t *testing.T) {
 
 // The old launcher dies or is frozen at each step.
 func TestTheOldLauncherStopsAtAStep(t *testing.T) {
+	handsOver(t)
 	t.Parallel()
 	for _, taker := range []string{"go", "bun"} {
 		for _, step := range []string{"asked", "written", "passed", "told"} {
@@ -726,6 +736,7 @@ func TestTheOldLauncherStopsAtAStep(t *testing.T) {
 }
 
 func TestOnlyACertainFaceIsToldToLetGo(t *testing.T) {
+	handsOver(t)
 	runs := t.TempDir()
 	started := startTime(os.Getppid()) // some living process that is not this one
 	pid := strconv.Itoa(os.Getppid())
@@ -844,6 +855,7 @@ type today struct {
 
 func (o *office) today(args ...string) *today {
 	o.t.Helper()
+	needsBun(o.t)
 	home := o.t.TempDir()
 	l := &today{home: home, log: filepath.Join(home, "log")}
 	claude := filepath.Join(home, "claude")
@@ -883,6 +895,7 @@ func (l *today) end() { l.cmd.Process.Signal(syscall.SIGTERM); l.cmd.Wait() }
 
 // Both launchers whole, but for Claude: a name goes from today's to Go and back.
 func TestANameMovesBetweenBothLaunchers(t *testing.T) {
+	handsOver(t)
 	o := newOffice(t)
 	o.dir = filepath.Join(o.dir, "agent-bus/sessions")
 	first := o.today()
@@ -931,6 +944,7 @@ func TestANameMovesBetweenBothLaunchers(t *testing.T) {
 // A launcher that ends while it gives the name away finishes that first, but
 // does not wait for the readers.
 func TestAnEndDuringAHandOver(t *testing.T) {
+	handsOver(t)
 	o := newOffice(t)
 	h := o.hold("old", nil)
 	reading, stop := context.WithCancel(t.Context())
