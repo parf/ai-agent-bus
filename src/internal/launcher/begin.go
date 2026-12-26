@@ -59,6 +59,7 @@ func (c *Claim) Begin(args, env []string) (rest []string, err error) {
 	if c.Cwd, err = filepath.EvalSymlinks(c.Cwd); err != nil {
 		return nil, err
 	}
+	c.Cwd = asSpelled(c.Cwd)
 	c.Explicit = strings.ToLower(strings.TrimSpace(setting(env, "AGENT_BUS_NAME")))
 	return c.Options.Args, nil
 }

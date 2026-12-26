@@ -110,6 +110,7 @@ func Enter(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	real = asSpelled(real)
 	return real, os.Setenv("PWD", real)
 }
 
