@@ -280,12 +280,31 @@ func TestThePromptOfAnyRuntime(t *testing.T) {
 		{[]string{"--prompt", "one", "--model", "m", "two", "--prompt=three", "-p=four", "--mini", "five"}, []string{"--model", "m", "--mini"}, ""},
 		{[]string{"-p"}, []string{}, ""},
 		{[]string{"-i", "a.png", "--mini"}, []string{"-i", "a.png", "--mini"}, ""},
-		{[]string{"-i", "a.png", "what is it"}, nil, "cannot tell whether the argument after -i is its value or the startup prompt; start the session with -i=<value>"},
-		{[]string{"--new", "x"}, nil, "cannot tell whether the argument after --new is its value or the startup prompt; start the session with --new=<value>"},
+		{[]string{"-i", "a.png", "what is it"}, []string{"-i", "a.png", "what is it"}, "cannot tell whether the argument after -i is its value or the startup prompt; start the session with -i=<value>"},
+		{[]string{"--new", "x"}, []string{"--new", "x"}, "cannot tell whether the argument after --new is its value or the startup prompt; start the session with --new=<value>"},
+		{[]string{"zero", "--new", "x", "y", "--prompt", "one", "--model", "m", "two", "--other", "z", "--", "three"}, []string{"--new", "x", "y", "--model", "m", "--other", "z"}, "cannot tell whether the argument after --new is its value or the startup prompt; start the session with --new=<value>"},
 	} {
 		if got, err := a.WithoutPrompt(c.args); !slices.Equal(got, c.want) || said(err) != c.error {
 			t.Errorf("%q: %q, %v", c.args, got, err)
 		}
+	}
+}
+
+// No reset, and after a crash the arguments as they are.
+func TestAnUnclearCommandLine(t *testing.T) {
+	c, err := NewClaude(&Claim{Cwd: "/w", Runtime: "claude"}, []string{"claude"}, []string{"--unknown", "value-or-prompt"}, nil, nil, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd, err := c.Command(Session{ID: morning}, nil, false); err == nil || strings.Contains(err.Error(), "value-or-prompt") {
+		t.Errorf("got %v, %v", cmd, err)
+	}
+	cmd, err := c.Command(Session{ID: morning}, []string{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if all := strings.Join(cmd.Args, " "); !strings.Contains(all, "--session-id "+morning) || !strings.Contains(all, "--unknown value-or-prompt") {
+		t.Errorf("after a crash: %q", cmd.Args)
 	}
 }
 

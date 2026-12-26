@@ -22,7 +22,7 @@ type Plain struct {
 	// Command is the program, in the conversation that the person asks for or else in
 	// the newest one: after a crash the one that has just ended. env is for its
 	// environment, which has nothing of the bus. first is false after a crash: then
-	// the prompt is not given again.
+	// the prompt is not given again, unless it cannot be told from an option's value.
 	Command func(env []string, first bool) (*exec.Cmd, error)
 }
 
@@ -35,11 +35,6 @@ func (f *Foreground) RunPlain(p Plain, why error) int {
 		return fail(why)
 	case p.Options.Fresh:
 		return fail(errors.New("--fresh starts a named session, and the bus is not configured"))
-	}
-	if p.Options.Restart > 0 {
-		if _, err := p.Command(nil, false); err != nil {
-			return fail(fmt.Errorf("--restart: %w", err))
-		}
 	}
 	f.Warn("bus is not configured; starting a plain runtime session")
 	if p.Options.TakeOver {

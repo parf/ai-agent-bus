@@ -174,16 +174,13 @@ func PlainClaude(options Options, cwd string, program, args, env []string, home 
 		p.Title = sessions[0].Title
 	}
 	p.Command = func(env []string, first bool) (*exec.Cmd, error) {
-		s, err := c.start, error(nil)
+		s := c.start
 		args := s.autoMode(s.args)
-		switch {
+		switch { // what may be the prompt is given again
 		case !first && s.newID != "":
-			args, err = c.again(args, s.newID)
+			args, _ = c.again(args, s.newID)
 		case !first:
-			args, err = claudeArity.WithoutPrompt(args)
-		}
-		if err != nil {
-			return nil, err
+			args, _ = claudeArity.WithoutPrompt(args)
 		}
 		if s.newID == "" && !s.resuming && !has(s.args, continueFlags...) {
 			// The newest by now: the run that crashed may have written the first one.
@@ -233,9 +230,9 @@ func (c *Claude) New(context.Context, string) (Session, error) {
 func (c *Claude) Command(session Session, settings []string, first bool) (*exec.Cmd, error) {
 	args := append(BusArgs(), c.start.claudeArgs(session)...)
 	if !first {
-		var err error
-		if args, err = c.again(args, session.ID); err != nil {
-			return nil, err
+		var unsure error
+		if args, unsure = c.again(args, session.ID); unsure != nil && settings == nil {
+			return nil, unsure
 		}
 	}
 	args, err := c.hooked(c.titled(args, session.ID))

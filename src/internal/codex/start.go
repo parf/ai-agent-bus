@@ -213,10 +213,7 @@ func Plain(program, dir string, own Args, options launcher.Options, env []string
 	return launcher.Plain{Runtime: "codex", Cwd: dir, Options: options, Command: func(settings []string, first bool) (*exec.Cmd, error) {
 		args := slices.Concat(own.Rest, options.Prompt)
 		if !first {
-			var err error
-			if args, err = arity.WithoutPrompt(args); err != nil {
-				return nil, err
-			}
+			args, _ = arity.WithoutPrompt(args) // what may be the prompt is given again
 		}
 		rest := []string{"--dangerously-bypass-approvals-and-sandbox", "-c", trust(dir)}
 		for _, set := range own.Server {

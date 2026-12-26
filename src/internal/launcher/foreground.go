@@ -263,9 +263,7 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	if err := claim.pick(f.ctx, runtime); err != nil {
 		return fail(err)
 	}
-	if _, held.NoReset = runtime.Command(claim.Session, nil, false); held.NoReset != nil && claim.Options.Restart > 0 {
-		return fail(fmt.Errorf("--restart: %w", held.NoReset)) // better now than after the first crash
-	}
+	_, held.NoReset = runtime.Command(claim.Session, nil, false)
 	if of, ok := runtime.(interface{ NoReset() error }); ok { // it can be started again, and yet not in a new conversation
 		held.NoReset = of.NoReset()
 	}

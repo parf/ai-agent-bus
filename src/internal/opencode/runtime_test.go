@@ -151,13 +151,17 @@ func TestRuntime(t *testing.T) {
 	}
 }
 
-func TestResetOfAnUnclearCommandLine(t *testing.T) {
+// No reset, and after a crash the arguments as they are.
+func TestAnUnclearCommandLine(t *testing.T) {
 	r, _ := opened(t, "--unknown", "value-or-prompt")
 	if _, err := r.Command(launcher.Session{ID: "ses_1"}, nil, true); err != nil {
 		t.Error(err)
 	}
 	if cmd, err := r.Command(launcher.Session{ID: "ses_1"}, nil, false); err == nil || strings.Contains(err.Error(), "value-or-prompt") {
 		t.Errorf("got %v, %v", cmd, err)
+	}
+	if cmd, err := r.Command(launcher.Session{ID: "ses_1"}, []string{}, false); err != nil || !strings.HasSuffix(strings.Join(cmd.Args, " "), " --session ses_1 --unknown value-or-prompt") {
+		t.Errorf("after a crash: %v, %v", cmd, err)
 	}
 }
 

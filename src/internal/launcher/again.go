@@ -31,10 +31,10 @@ var claudeArity = Arity{
 }
 
 // WithoutPrompt leaves out the prompt that the first start was given. When an
-// option is not known, what follows it may be its value or the prompt; that is
-// refused and nothing is guessed. The error never quotes it.
-func (a Arity) WithoutPrompt(args []string) ([]string, error) {
-	out := []string{}
+// option is not known, what follows it may be its value or the prompt: that stays, and
+// unsure says so without quoting it. A reset is refused then, and a restart has it again.
+func (a Arity) WithoutPrompt(args []string) (out []string, unsure error) {
+	out = []string{}
 	option := func(i int) bool { return i < len(args) && len(args[i]) > 1 && args[i][0] == '-' }
 	value := func(i int) bool { return i < len(args) && !option(i) }
 	for i := 0; i < len(args) && args[i] != "--"; i++ {
@@ -73,15 +73,21 @@ func (a Arity) WithoutPrompt(args []string) ([]string, error) {
 		case !slices.Contains(a.None, name):
 			unclear = value(i + 1)
 		}
-		if unclear {
-			return nil, fmt.Errorf("cannot tell whether the argument after %s is its value or the startup prompt; start the session with %s=<value>", name, name)
+		if !unclear {
+			continue
+		}
+		for ; value(i + 1); i++ {
+			out = append(out, args[i+1])
+		}
+		if unsure == nil {
+			unsure = fmt.Errorf("cannot tell whether the argument after %s is its value or the startup prompt; start the session with %s=<value>", name, name)
 		}
 	}
-	return out, nil
+	return out, unsure
 }
 
 // again is Claude's arguments for one more start of this launcher: those of the
-// first one, for the conversation id and without the prompt.
+// first one, for the conversation id and without the prompt. The error is WithoutPrompt's.
 func (c *Claude) again(args []string, id string) ([]string, error) {
 	var rest []string
 	for i := 0; i < len(args); i++ {

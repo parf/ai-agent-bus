@@ -31,7 +31,7 @@ func TestAStartWithoutABus(t *testing.T) {
 		{"--take-over", "", `exec "$@" --take-over`, "--take-over does nothing", 0, "--settings S --permission-mode auto", nil},
 		{"a token", "", "", "no agent-bus daemon found", 1, "", []string{"AGENT_BUS_TOKEN=x"}},
 		{"an address", "", "", "", 9, "", []string{"AGENT_BUS_ADDR=/nowhere/bus.sock"}},
-		{"--restart that cannot be repeated", "", `exec "$@" --restart --unknown value`, "--restart: cannot tell whether", 1, "", nil},
+		{"an option that the launcher does not know", `[ -e "$HOME/crashed" ] && exit 0; echo > "$HOME/crashed"; exit 3`, `exec "$@" --restart --unknown value -- prompt`, "Claude exited (3); restarting in 0.1s", 0, "--unknown value --settings S --permission-mode auto", nil},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()

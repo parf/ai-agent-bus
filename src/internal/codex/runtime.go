@@ -253,9 +253,9 @@ func (r *Runtime) running(ctx context.Context, id string) (turns []string, err e
 func (r *Runtime) Command(session launcher.Session, settings []string, first bool) (*exec.Cmd, error) {
 	args := r.args
 	if !first {
-		var err error
-		if args, err = arity.WithoutPrompt(args); err != nil {
-			return nil, err
+		var unsure error
+		if args, unsure = arity.WithoutPrompt(args); unsure != nil && settings == nil {
+			return nil, unsure
 		}
 	}
 	r.mu.Lock()

@@ -23,9 +23,10 @@ type Runtime interface {
 	New(ctx context.Context, old string) (Session, error)
 	// Command is the program for the terminal: at the first start with all that
 	// the person asked for, later only with what holds for another conversation
-	// too, and never with their prompt. settings say of the session what its
-	// environment has to. It gets its terminal from the launcher and stays in the
-	// launcher's process group.
+	// too, without their prompt. settings say of the session what its environment has
+	// to. Without them it is only asked whether the prompt can be left out: an error
+	// says why not. A reset is refused then, and after a crash the program has it once
+	// more. It gets its terminal from the launcher and stays in its process group.
 	Command(session Session, settings []string, first bool) (*exec.Cmd, error)
 	// Deliver gives the conversation session a message, which is a peer's and never the
 	// person's. nil says that the runtime has it for certain. ErrNotNow: it is

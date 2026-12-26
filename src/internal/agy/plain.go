@@ -37,25 +37,29 @@ func NewPlain(args []string, agyHome, home string) (*Start, error) {
 	return s, s.choose(account, agyHome, home)
 }
 
+// oneShot says whether agy is asked for something that is no conversation. After a
+// crash that is repeated as it is.
+func (s *Start) oneShot() bool {
+	return len(s.args) > 0 && slices.Contains(noSession, s.args[0]) || slices.ContainsFunc(s.args, func(arg string) bool {
+		flag, _, _ := strings.Cut(arg, "=")
+		return flag == "-p" || flag == "--print" || flag == "--prompt"
+	})
+}
+
 // plain are agy's arguments of a start without a bus. After a crash they open the
 // conversation that has just ended, and give no prompt again.
-func (s *Start) plain(first bool) ([]string, error) {
+func (s *Start) plain(first bool) []string {
 	out := []string{"--dangerously-skip-permissions"}
 	if s.ThirdParty {
 		out = append(out, "--model", s.Model)
 	}
 	if first {
-		return append(out, s.args...), nil
-	}
-	if len(s.args) > 0 && slices.Contains(noSession, s.args[0]) {
-		return nil, fmt.Errorf("agy %s is no session that can be started again", s.args[0])
+		return append(out, s.args...)
 	}
 	named := false
 	for i := 0; i < len(s.args); i++ {
 		flag, _, joined := strings.Cut(s.args[i], "=")
 		switch flag {
-		case "-p", "--print", "--prompt":
-			return nil, fmt.Errorf("agy %s is no session that can be started again", flag)
 		case "-i", "--prompt-interactive":
 			if !joined {
 				i++
@@ -73,7 +77,7 @@ func (s *Start) plain(first bool) ([]string, error) {
 	if !named {
 		out = append(out, "--continue")
 	}
-	return out, nil
+	return out
 }
 
 // Plain is s without a bus. env is the launcher's own.
@@ -89,11 +93,9 @@ func (s *Start) Plain(options launcher.Options, program, cwd, home string, env [
 			s.Model = model
 			warn(launcher.Good("3p model: " + model))
 		}
-		args, err := s.plain(first)
-		if err != nil {
-			return nil, err
-		}
-		if first {
+		again := !first && !s.oneShot()
+		args := s.plain(!again)
+		if !again {
 			args = append(args, options.Prompt...)
 		}
 		cmd := exec.Command(program, args...)

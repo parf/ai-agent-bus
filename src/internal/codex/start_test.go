@@ -139,6 +139,9 @@ func TestCommand(t *testing.T) {
 	if cmd, err := r.Command(sessionOf("an-id"), nil, false); err == nil || strings.Contains(err.Error(), "value-or-prompt") {
 		t.Errorf("got %v, %v", cmd, err)
 	}
+	if cmd, err := r.Command(sessionOf("an-id"), []string{}, false); err != nil || !strings.HasSuffix(strings.Join(cmd.Args, " "), " resume an-id --unknown value-or-prompt") {
+		t.Errorf("after a crash: %v, %v", cmd, err)
+	}
 }
 
 // Without a bus: the newest conversation or the one asked for, and nothing of the bus.
@@ -152,6 +155,7 @@ func TestPlain(t *testing.T) {
 		{"-m x -c a=b -s read-only", "--last", true, `-c a=b -c sandbox_mode="read-only" -m x -- go on`},
 		{"-m x go", "--last", false, "-m x"},
 		{"resume an-id -m x", "an-id", false, "-m x"},
+		{"--unknown x -m y", "--last", false, "--unknown x -m y"}, // x may be the prompt
 		{"-p work --worktree", "--last", true, "-p work --worktree"},
 		{"-p work --worktree go", "--last", false, "-p work --worktree"},
 	} {

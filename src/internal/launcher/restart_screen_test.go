@@ -65,20 +65,21 @@ func TestACrashOnATerminal(t *testing.T) {
 		})
 	}
 	for _, c := range []struct {
-		what, claude, restart, says string
-		code                        int
+		what, claude, shell, restart, says string
+		code                               int
 	}{
-		{"quits", "exit 0", "1", "", 0},
-		{"no --restart", "exit 3", "", "", 3},
-		{"always fails", "exit 3", "1", "it failed 10 times in a row", 3},
+		{"quits", "exit 0", "", "1", "", 0},
+		{"no --restart", "exit 3", "", "", "", 3},
+		{"always fails", "exit 3", "", "1", "it failed 10 times in a row", 3},
+		{"an option that the launcher does not know", `[ -e "$HOME/crashed" ] && exit 0; echo > "$HOME/crashed"; exit 3`, `exec "$@" --unknown value`, "1", "restarting in 0.1s (attempt 1/10)", 0},
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
-			s := newOffice(t).whole(t).open("go", c.claude, "", "RUN_RESTART="+c.restart)
+			s := newOffice(t).whole(t).open("go", c.claude, c.shell, "RUN_RESTART="+c.restart)
 			if code := s.code(); code != c.code {
 				t.Error("exit code", code)
 			}
-			if s.says(c.says); strings.Contains(s.said(), "restarting") != (c.what == "always fails") {
+			if s.says(c.says); strings.Contains(s.said(), "restarting") != (c.says != "") {
 				t.Error(s.said())
 			}
 			s.left()

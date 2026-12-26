@@ -195,7 +195,7 @@ func TestALaterStartHasNoPrompt(t *testing.T) {
 		if err := json.Unmarshal([]byte(c), &[]any{&given, &want, &refusal}); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := claudeArity.WithoutPrompt(given); said(err) != refusal || !slices.Equal(got, want) {
+		if got, err := claudeArity.WithoutPrompt(given); said(err) != refusal || refusal == "" && !slices.Equal(got, want) { // a refusal gives nothing there, and here what a restart has
 			t.Errorf("%s: %q, %q", c, got, said(err))
 		}
 	}

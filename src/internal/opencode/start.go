@@ -112,10 +112,7 @@ func Plain(program, dir string, options launcher.Options, own Args, env []string
 	return launcher.Plain{Runtime: "opencode", Cwd: dir, Options: options, Command: func(more []string, first bool) (*exec.Cmd, error) {
 		args := slices.Concat(own.Rest, options.Prompt)
 		if !first && !own.Command { // without its word a command would be a session
-			var err error
-			if args, err = arity.WithoutPrompt(args); err != nil {
-				return nil, err
-			}
+			args, _ = arity.WithoutPrompt(args) // what may be the prompt is given again
 		}
 		cmd := exec.Command(program, append(slices.Clone(which), args...)...)
 		cmd.Dir, cmd.Env = dir, untitled(append(personal(env, dir), more...))

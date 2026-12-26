@@ -121,6 +121,7 @@ func TestPlain(t *testing.T) {
 	for args, want := range map[string][2]string{
 		"--dir x -m y":            {"--continue -m y -- one", "--continue -m y"},
 		"-c":                      {"--continue -- one", "--continue"},
+		"--new x -m y":            {"--continue --new x -m y -- one", "--continue --new x -m y"}, // x may be the prompt
 		"-s ses_1 --fork":         {"--session ses_1 --fork -- one", "--session ses_1 --fork"},
 		"attach http://x":         {"--continue attach http://x -- one", "--continue attach http://x -- one"}, // after a crash too
 		"run -s ses_1 --dir x hi": {"run -s ses_1 hi -- one", "run -s ses_1 hi -- one"},

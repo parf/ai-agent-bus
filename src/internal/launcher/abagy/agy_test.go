@@ -85,8 +85,6 @@ func TestAStartWithoutABus(t *testing.T) {
 		{"-1 -p -2", "none", 7, "HOME=~\n" + auto + "<-p><-2>"},
 		{"mcp list", "none", 7, "HOME=~\n" + auto + "<mcp><list>"},
 		{"--fresh", "none", 1, "agent-bus: --fresh starts a named session, and the bus is not configured\n"},
-		{"--restart mcp list", "none", 1, "agent-bus: --restart: agy mcp is no session that can be started again\n"},
-		{"--restart -p hi", "none", 1, "agent-bus: --restart: agy -p is no session that can be started again\n"},
 		{"-1 -2", "none", 1, "agent-bus: select one account at a time\n"},
 		{"-p hi", "connection refused", 1, "agent-bus: connection refused\n"},
 		{"", "its directory is open to others", 1, "agent-bus: its directory is open to others\n"},
@@ -119,12 +117,16 @@ func TestAStartWithoutABus(t *testing.T) {
 	}
 }
 
-// After a crash the conversation that has just ended is opened, without the prompt.
+// After a crash the conversation that has just ended is opened, without the prompt. What
+// is no conversation is done again.
 func TestACrashWithoutABus(t *testing.T) {
 	for args, want := range map[string]string{
 		"--effort high -i hi -- more":         "--dangerously-skip-permissions --effort high --continue",
 		"-c -i=hi":                            "--dangerously-skip-permissions -c",
 		"--conversation x --settings -i --3p": "--dangerously-skip-permissions --model m --conversation x --settings -i",
+		"mcp list":                            "--dangerously-skip-permissions mcp list",
+		"-c -p hi -- more":                    "--dangerously-skip-permissions -c -p hi -- more",
+		"--print=hi":                          "--dangerously-skip-permissions --print=hi",
 	} {
 		options, err := launcher.ParseOptions(strings.Fields(args))
 		start, err2 := agy.NewPlain(options.Args, "", "/home/p")

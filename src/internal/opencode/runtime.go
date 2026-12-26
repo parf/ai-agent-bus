@@ -158,9 +158,9 @@ func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error)
 func (r *Runtime) Command(session launcher.Session, settings []string, first bool) (*exec.Cmd, error) {
 	args := r.args
 	if !first {
-		var err error
-		if args, err = arity.WithoutPrompt(args); err != nil {
-			return nil, err
+		var unsure error
+		if args, unsure = arity.WithoutPrompt(args); unsure != nil && settings == nil {
+			return nil, unsure
 		}
 	}
 	if settings != nil { // it is started, and not only asked for
