@@ -65,7 +65,9 @@ function decide(body: any): { text?: string; call?: { id: string; name: string; 
     if (!route?.to) throw new Error("pushed message spelled out no reply route: " + last.slice(0, 300));
     return { call: { id, name: "ab_send", args: { ...route, text: `PONG-${ping[2]}` } } };
   }
-  if (output.includes("the bus accepted")) { record.sent = true; return { text: `PONG-SENT-${n}` }; }
+  // Codex shows a tool's structured result in place of its text when it has one,
+  // and the TypeScript face gives ab_send one: {"readers":N}.
+  if (output.includes("the bus accepted") || /\{\\*"readers\\*":\d+\}/.test(output)) { record.sent = true; return { text: `PONG-SENT-${n}` }; }
   record.failure = output;
   return { text: `PONG-FAILED-${n}: ${output.slice(0, 200)}` };
 }
