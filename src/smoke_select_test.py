@@ -28,7 +28,7 @@ DAEMON = re.compile(r'\$\{?(?:PORT|TOKEN|OWNER|ACCOUNT)\b|\$\(\(\s*PORT\b|\$\{?D
 
 @functools.lru_cache(maxsize=None)
 def commands(body):
-    # mcp_face is handed the function to run as its last word.
+    # mcp_face is handed the function to run after its title, and that one's words after it.
     return set(re.findall(COMMAND, body, re.M)) | set(re.findall(r'\bmcp_face "[^"]*" (\w+)', body))
 
 
@@ -603,6 +603,28 @@ class Selection(unittest.TestCase):
                 self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ' + line + '\n'), ([], ['agent_sms']))
         self.assertEqual(changed('mcp_rpc_body() {\n', 'mcp_rpc_body() {\n  mcp_names\n'), ([], ['mcp_rpc']))
         self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ok_exit "a tok or an ab in a title" 0   # $PORT\n'), ([], []))
+
+    def test_the_two_launcher_parts_have_every_runtime_once_and_are_chosen_together(self):
+        def parts(text):
+            called = re.findall(r'^(\w+)\(\) \{ mcp_face "[^"]+" mcp_launcher_body ([\w,]+); \}$', text, re.M)
+            return [name for name, _ in called], sorted(r for _, runtimes in called for r in runtimes.split(','))
+        known = re.search(r'^const RUNTIMES = (\[.+?\]) as const', (ROOT/'src/launchers/smoke.ts').read_text(), re.M)
+        text = lists.smoke_text()
+        names, runtimes = parts(text)
+        self.assertEqual(runtimes, sorted(json.loads(known[1])))
+        body = re.search(r'^mcp_launcher_body\(\) \{.*?^\}', text, re.M | re.S)[0]
+        self.assertRegex(body, r'timeout 120 env TEST_RUNTIME_ONLY="\$1" [^|;]*\bbun run launchers/smoke\.ts')  # or both parts run everything
+        for old, new in (('codex,opencode; }', 'codex; }'), ('mcp_launcher_body claude;', 'mcp_launcher_body claude,codex;')):
+            self.assertEqual(text.count(old), 1, old)
+            self.assertNotEqual(parts(text.replace(old, new))[1], runtimes)
+        for mode in ('fast', 'normal', 'slow'):
+            for path in ('src/launchers/launcher.ts', 'src/launchers/smoke.ts', 'src/launchers/ab-claude', 'src/mcp/bus.ts', 'src/internal/core/core.go', 'docs/README.md'):
+                with self.subTest(mode=mode, path=path):
+                    checks = self.plan([path], mode)['checks']
+                    levels = {checks.get(name) for name in names}
+                    self.assertEqual(len(levels), 1, levels)
+                    if mode != 'fast' and path.startswith('src/launchers/'):
+                        self.assertEqual(levels, {mode})
 
     def test_split_go_checks_keep_the_original_selection_for_every_subsystem(self):
         for mode in ('fast', 'normal', 'slow'):

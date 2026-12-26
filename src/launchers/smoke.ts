@@ -10,6 +10,8 @@ import { failureReport, registeredName, rowsIn } from "./smoke-rows.ts";
 import { version } from "../mcp/version.ts";
 import { glyph } from "./terminal.ts";
 
+const RUNTIMES = ["claude", "codex", "opencode"] as const, only = process.env.TEST_RUNTIME_ONLY?.split(",") ?? RUNTIMES;
+if (only.some(r => !RUNTIMES.includes(r as never))) throw new Error(`TEST_RUNTIME_ONLY=${only}: want some of ${RUNTIMES}`);
 const root = resolve(import.meta.dir, "../../tmp/launcher-smoke");
 mkdirSync(root, { recursive: true });
 const dir = mkdtempSync(join(root, "run-"));
@@ -162,7 +164,7 @@ const strays: string[] = [];
 const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { strays.push(`${req.method} ${new URL(req.url).pathname}`); return new Response("elsewhere", { status: 502 }); } });
 const proxied = Object.fromEntries(["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"].flatMap(k => [k, k.toLowerCase()]).map(k => [k, `http://127.0.0.1:${elsewhere.port}`]));
 try {
-  for (const runtime of (["claude", "codex", "opencode"] as const).filter(r => !process.env.TEST_RUNTIME_ONLY || r === process.env.TEST_RUNTIME_ONLY)) {
+  for (const runtime of RUNTIMES.filter(r => only.includes(r))) {
     const cwd = join(dir, `${runtime} path with spaces`);
     const home = join(dir, runtime + "-home");
     mkdirSync(cwd); mkdirSync(home);

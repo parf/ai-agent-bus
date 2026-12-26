@@ -146,6 +146,9 @@
     "mcp_launcher": {
       "tags": "BHJ"
     },
+    "mcp_launcher_servers": {
+      "tags": "BHJ"
+    },
     "mcp_rename": {
       "tags": "AJ"
     },

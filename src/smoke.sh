@@ -111,7 +111,7 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 SHARDS=(core go_checks go_unit go_packages go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_rename launcher_go light_client face_tests web_ts runner_web samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_launcher_servers mcp_rename launcher_go light_client face_tests web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
@@ -125,7 +125,7 @@ fi
 # disjoint range of fifteen ports from PORT. Any other shard gets neither, and PORT is unset there, so a check that
 # reads it stops with its name. smoke_select_test.py traces what each shard uses and fails when this list is wrong.
 DAEMON_SHARDS=(core readers call_damage reply_to script_inbox script_done script_confined listing backlog ttl full_queue
-  enrolment restart orphans transfer corrupt_pair supervisor mcp_smoke mcp_push mcp_launcher mcp_rename samples tls_port)
+  enrolment restart orphans transfer corrupt_pair supervisor mcp_smoke mcp_push mcp_launcher mcp_launcher_servers mcp_rename samples tls_port)
 smoke_shard_has_daemon() { case " ${DAEMON_SHARDS[*]} " in *" $1 "*) ;; *) return 1 ;; esac; }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
@@ -4043,12 +4043,13 @@ mcp_codex_body() {
     echo "$out" | sed 's/^/  /'
     ok_exit "codex adapter smoke" $rc
 }
-mcp_launcher_body() {
-    out=$(timeout 120 env AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN \
+# In two parts, each with its own 120 s: ab-claude, and the two whose runtime has a server.
+mcp_launcher_body() { # runtimes, with commas between
+    out=$(timeout 120 env TEST_RUNTIME_ONLY="$1" AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN \
           AGENT_BUS_NAME=$OWNER LAUNCHER_BUILD=$D TEST_MAPPED_SOCKET=$D/user-$(id -un).sock bun run launchers/smoke.ts 2>&1)
     rc=$?
     echo "$out" | sed 's/^/  /'
-    ok_exit "installed launcher smoke" $rc
+    ok_exit "installed launcher smoke, $1" $rc
 }
 mcp_rename_body() {
     out=$(timeout 120 env AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN \
@@ -4064,7 +4065,8 @@ face_tests() { mcp_face "its own tests" face_tests_body; }
 mcp_smoke() { mcp_face "mcp smoke" mcp_smoke_body; }
 mcp_push() { mcp_face "claude push" mcp_push_body; }
 mcp_codex() { mcp_face "codex adapter" mcp_codex_body; }
-mcp_launcher() { mcp_face "installed launcher" mcp_launcher_body; }
+mcp_launcher() { mcp_face "installed launcher, claude" mcp_launcher_body claude; }
+mcp_launcher_servers() { mcp_face "installed launcher, codex and opencode" mcp_launcher_body codex,opencode; }
 mcp_rename() { mcp_face "coordinated launcher rename" mcp_rename_body; }
 # go_unit has these under -race; here a landing gets their fast part with a clock of its own.
 launcher_go() {
