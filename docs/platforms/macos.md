@@ -4,9 +4,9 @@
 
 ## Which Macs
 
-AgentBus runs on Macs with Apple silicon (M1 and later). Intel Macs are not supported; 1.1.15 is the last version for them.
+AgentBus runs on Macs with Apple silicon (M1 and later). Intel Macs are not supported. The last version for them is 1.1.22 from the release archives and 1.1.15 from npm.
 
-**On an Intel Mac, do not update an npm install.** A plain `npm update -g` updates AgentBus too, so name the other packages instead: `npm update -g <the other packages>`. If an update has happened, bring 1.1.15 back:
+**On an Intel Mac, do not update an npm install.** A plain `npm update -g` updates AgentBus too, so name the other packages instead: `npm update -g <the other packages>`. If an update has happened, bring npm's 1.1.15 back:
 
 ```sh
 npm install -g ai-agent-bus-client@1.1.15   # the client
@@ -18,7 +18,7 @@ npm install -g ai-agent-bus@1.1.15          # the full package
 | The client install script, `sh install.sh --client` ([`install.sh`](../../install.sh)); on macOS it installs only the client | stops before it downloads anything and says that AgentBus for macOS is now made for Apple silicon only. An installed version stays as it is |
 | A Darwin archive and its setup | its programs do not start: macOS refuses them with `Bad CPU type in executable` |
 | A version installed from an archive or with `install.sh` | keeps working; no newer version comes for it |
-| An npm install, updated | npm reports nothing and replaces 1.1.15. From then on every AgentBus command, also through `npx -p`, stops with an error that names the command above |
+| A new npm install, or an update | npm reports nothing and replaces any installed version. From then on every AgentBus command, also through `npx -p`, stops with an error that names the command above |
 
 - The Mac release archives are built for Apple silicon only, named `darwin-aarch64`, such as `agent-bus-<version>-darwin-aarch64.tar.gz`.
 
