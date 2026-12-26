@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"testing"
@@ -135,5 +136,67 @@ func TestAnAnswerAtTheEnd(t *testing.T) {
 				t.Errorf("the end after %s: %v after %s", ends, err, time.Since(began))
 			}
 		})
+	}
+}
+
+// A reset, or an end in the middle of one, waits for what settle asks of a Codex that
+// hangs no longer than it did when ten seconds were the limit for every answer. (The
+// faked clock stands still while somebody waits for a mutex.)
+func TestAResetDoesNotWaitForAHangingCodex(t *testing.T) {
+	if settleWait > endWait {
+		t.Error("it waits for", settleWait)
+	}
+	defer func(was time.Duration) { settleWait = was }(settleWait)
+	for _, ends := range []bool{false, true} {
+		settleWait = 100 * time.Millisecond
+		if ends {
+			settleWait = time.Hour
+		}
+		hung, last, hangs := make(chan bool, 1), make(chan string, 99), true
+		r := beside(t, func(ws *websocket.Conn, id int, method string) {
+			switch {
+			case method == "thread/resume" && hangs:
+				hangs = false
+				hung <- true
+			case method == "thread/read":
+				fmt.Fprintf(ws, `{"id":%d,"result":{"thread":{"id":"x","cwd":"/w","status":{"type":"idle"}}}}`, id)
+			case id > 0:
+				last <- method
+				ws.Write(yes(id))
+			}
+		})
+		r.watched, r.bound = false, true
+		done := make(chan bool, 1)
+		go func() { done <- r.settle() }()
+		<-hung
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if ends {
+			time.AfterFunc(50*time.Millisecond, cancel)
+		}
+		began := time.Now()
+		_, err := r.New(ctx, "x")
+		if took := time.Since(began); (err != nil) != ends || took > 20*time.Second {
+			t.Errorf("the session ends %v: %v after %s", ends, err, took)
+		}
+		<-done
+		if ends {
+			continue
+		}
+		// Codex may have taken the old conversation up all the same.
+		was := ""
+		for len(last) > 0 {
+			was = <-last
+		}
+		if was != "thread/unsubscribe" {
+			t.Errorf("the old conversation is left with %q", was)
+		}
+		// The next one is gone along to as ever.
+		r.mu.Lock()
+		r.turnTo("y", "idle", true)
+		r.mu.Unlock()
+		if !r.settle() || !r.watches() {
+			t.Error("the new conversation is not watched")
+		}
 	}
 }

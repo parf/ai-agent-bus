@@ -43,11 +43,13 @@ type Runtime struct {
 	client       *Client
 	rebind       func(id string) error
 	mark         func(mark string)
-	woken        chan struct{} // follow has something to do
-	steps        sync.Mutex    // for what takes several requests about the conversation
-	warn         func(string)  // one line for the person
-	refused      string        // the conversation to which the launcher does not go along
-	since        time.Time     // when that began; zero: the person has been told
+	woken        chan struct{}   // follow has something to do
+	steps        sync.Mutex      // for what takes several requests about the conversation
+	settling     context.Context // ends when a reset waits for steps no longer
+	unsettle     context.CancelFunc
+	warn         func(string) // one line for the person
+	refused      string       // the conversation to which the launcher does not go along
+	since        time.Time    // when that began; zero: the person has been told
 
 	mu      sync.Mutex
 	id      string          // the session's conversation, "" until Codex has told it
@@ -72,6 +74,9 @@ type thread struct {
 }
 
 type turn struct{ ID, Status string }
+
+// settleWait is how long a reset waits for what settle asks. A test waits less.
+var settleWait = 10 * time.Second
 
 // NewRuntime is for one start in dir. program is Codex; own is its command line and
 // prompt is what stands from "--" on; tools is the command of the session's bus
@@ -138,8 +143,17 @@ func (r *Runtime) Sessions(ctx context.Context) ([]launcher.Session, error) {
 // its first message, so nobody else could open one for it. The old one's turn runs
 // in the server and would go on; its bus tools end when the launcher lets go too.
 func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error) {
+	// What settle asks of a server that hangs holds up neither the end nor, for long,
+	// the reset. One that answers is waited for: a turn may run in what it goes along to.
+	ended := context.AfterFunc(ctx, r.hurry)
+	late := time.AfterFunc(settleWait, r.hurry)
 	r.steps.Lock()
 	defer r.steps.Unlock()
+	ended()
+	late.Stop()
+	r.mu.Lock()
+	r.settling = nil
+	r.mu.Unlock()
 	if id, _, _ := r.now(); old != "" && id != "" {
 		if err := r.leave(ctx, id); err != nil {
 			return launcher.Session{}, err
@@ -150,6 +164,24 @@ func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error)
 	r.watched = false // it has been left
 	r.turnTo("", "", false)
 	return launcher.Session{ID: madeUp + rand.Text()}, nil
+}
+
+// patience is what settle asks with.
+func (r *Runtime) patience() context.Context {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.settling == nil {
+		r.settling, r.unsettle = context.WithCancel(context.Background())
+	}
+	return r.settling
+}
+
+// hurry ends what settle asks now, and what it would ask before New has steps.
+func (r *Runtime) hurry() {
+	r.patience()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unsettle()
 }
 
 // turnTo makes id the session's conversation, "" when the terminal program has yet
@@ -443,7 +475,7 @@ func (r *Runtime) follow() {
 
 // newest goes along to the last conversation that was opened, of those that the
 // terminal program shows. An error is no answer: Codex has to be asked again.
-func (r *Runtime) newest() error {
+func (r *Runtime) newest(ctx context.Context) error {
 	for {
 		r.mu.Lock()
 		if len(r.opened) == 0 {
@@ -452,7 +484,7 @@ func (r *Runtime) newest() error {
 		}
 		id := r.opened[len(r.opened)-1]
 		r.mu.Unlock()
-		is, err := get[struct{ Thread thread }](context.Background(), r.client, askWait, "thread/read", map[string]any{"threadId": id})
+		is, err := get[struct{ Thread thread }](ctx, r.client, askWait, "thread/read", map[string]any{"threadId": id})
 		if err != nil && !saysNo(err) {
 			return err
 		}
@@ -480,7 +512,8 @@ func saysNo(err error) bool {
 func (r *Runtime) settle() bool {
 	r.steps.Lock()
 	defer r.steps.Unlock()
-	if r.newest() != nil {
+	ctx := r.patience()
+	if r.newest(ctx) != nil {
 		return false
 	}
 	r.mu.Lock()
@@ -490,7 +523,7 @@ func (r *Runtime) settle() bool {
 	// First these: the bus tools of only one conversation at a time have the session's
 	// name. A turn that still runs there goes on to its end.
 	for i, old := range left {
-		if err := r.client.ask(context.Background(), askWait, "thread/unsubscribe", map[string]any{"threadId": old}, nil); err != nil && !saysNo(err) {
+		if err := r.client.ask(ctx, askWait, "thread/unsubscribe", map[string]any{"threadId": old}, nil); err != nil && !saysNo(err) {
 			r.mu.Lock()
 			r.left = append(r.left, left[i:]...)
 			r.mu.Unlock()
@@ -507,7 +540,7 @@ func (r *Runtime) settle() bool {
 		r.bound = r.id == id
 		r.mu.Unlock()
 	}
-	if id == "" || watched || r.watch(context.Background(), id) == nil {
+	if id == "" || watched || r.watch(ctx, id) == nil {
 		return true
 	}
 	_, status, _ := r.now()
