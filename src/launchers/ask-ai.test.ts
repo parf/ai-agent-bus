@@ -240,7 +240,8 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AB_TEST_BUS: bus, AGENT_BUS_TOKEN: callerToken,
     AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
-  if (bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
+  // The runner passes its own choice of launcher on: it is for the ab-* scripts, and changes nothing here.
+  if (bridge) Object.assign(env, { AB_LAUNCHER: "new", AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
   Object.assign(env, more);
   const proc = Bun.spawn(launcherCommand("claude", "--session-id", session, ...extra), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
@@ -744,7 +745,7 @@ async function runtimeRun(runtime: "codex" | "opencode", dir: string, bus: strin
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && !["AB_TAB_TITLE", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET"].includes(k) && !/_proxy$/i.test(k))) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), XDG_DATA_HOME: join(dir, "data"), CODEX_HOME: join(dir, "codex-home"),
     CODEX_BIN: join(dir, "codex"), OPENCODE_BIN: join(dir, "opencode"), AGENT_BUS_ADDR: bus, AB_TEST_BUS: bus, AGENT_BUS_TOKEN: callerToken, TEST_LOGGED_OUT: opts.loggedOut ? "1" : "", ...opts.env });
-  if (opts.bridge) Object.assign(env, { AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
+  if (opts.bridge) Object.assign(env, { AB_LAUNCHER: "new", AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME, ...opts.env });
   else writeFileSync(join(dir, "done"), "");
   const proc = Bun.spawn(launcherCommand(runtime, ...(opts.args ?? [])), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const finish = async () => {

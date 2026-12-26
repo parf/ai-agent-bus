@@ -36,8 +36,8 @@ func Main(args []string) int {
 		fmt.Print(version.Text())
 		return 0
 	}
-	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
-		fmt.Fprintln(os.Stderr, "agent-bus: this launcher cannot start Ask AI; start it with AB_LAUNCHER=old")
+	if err := launcher.InAskAI("claude"); err != nil {
+		fmt.Fprintln(os.Stderr, "agent-bus:", err)
 		return 1
 	}
 	f := launcher.NewForeground()

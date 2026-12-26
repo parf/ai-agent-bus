@@ -3,6 +3,7 @@ package launcher
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -44,6 +45,16 @@ func (c *Claim) AskFor(resume string) {
 // not count.
 func NewStart(args, prompt []string, fresh bool, name string) (Start, error) {
 	return newStart(args, prompt, fresh, false, name)
+}
+
+// InAskAI refuses a start in the shell of Claude's Ask AI session, or is nil: the other
+// runtimes' shells do not have the variable. The runner starts Ask AI with the TypeScript
+// launcher itself, never with an ab-* script.
+func InAskAI(runtime string) error {
+	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); !ask {
+		return nil
+	}
+	return fmt.Errorf("this shell belongs to Ask AI; start ab-%s in a terminal of your own", runtime)
 }
 
 // NewAskAIStart is NewStart for the start that Ask AI's runner makes. It names

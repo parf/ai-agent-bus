@@ -45,8 +45,8 @@ func Main(args []string) int {
 }
 
 func run(f *launcher.Foreground, args []string) (int, error) {
-	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
-		return 1, errors.New("this launcher cannot start Ask AI; start it with AB_LAUNCHER=old")
+	if err := launcher.InAskAI("codex"); err != nil {
+		return 1, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

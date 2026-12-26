@@ -79,7 +79,7 @@ func TestWhatItCannotDoYet(t *testing.T) {
 		want      string
 	}{
 		{"-2 -3", "", 1, "agent-bus: select one account at a time\n"},
-		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: this launcher cannot start Ask AI; start it with AB_LAUNCHER=old\n"},
+		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: this shell belongs to Ask AI; start ab-claude in a terminal of your own\n"},
 		{"", "", 1, noBus},
 		{"", "CLAUDE_BIN=/nonexistent/claude", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"},
 		{"", "PATH=/nonexistent", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"},

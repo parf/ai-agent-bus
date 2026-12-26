@@ -54,8 +54,8 @@ func Run(args []string, words ...string) int {
 		fmt.Print(version.Text())
 		return 0
 	}
-	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
-		fmt.Fprintln(os.Stderr, "agent-bus: Ask AI does not support agy yet")
+	if err := launcher.InAskAI("agy"); err != nil {
+		fmt.Fprintln(os.Stderr, "agent-bus:", err)
 		return 1
 	}
 	f := launcher.NewForeground()

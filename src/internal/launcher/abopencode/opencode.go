@@ -43,8 +43,8 @@ func Main(args []string) int {
 
 // notYet says what this start asks for that it cannot do, or "".
 func notYet(args []string) string {
-	if _, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
-		return "this launcher cannot start Ask AI; start it with AB_LAUNCHER=old"
+	if err := launcher.InAskAI("opencode"); err != nil {
+		return err.Error()
 	}
 	if i := slices.IndexFunc(args, func(arg string) bool { return slices.Contains([]string{"-2", "-3", "-4", "-5"}, arg) }); i >= 0 {
 		return args[i] + " selects another account, which OpenCode does not have"

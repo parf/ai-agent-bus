@@ -48,7 +48,7 @@ func TestWhatItRefuses(t *testing.T) {
 		want      string
 	}{
 		{"-p hi", "", 1, "agent-bus: ab-agy starts sessions only; for -p, use agy\n"},
-		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: Ask AI does not support agy yet\n"},
+		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: this shell belongs to Ask AI; start ab-agy in a terminal of your own\n"},
 		{"models", "", 1, "agent-bus: ab-agy starts sessions only; for this, use agy models\n"},
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{bindWord, "", 1, "agent-bus: this is no ab-agy session: AGENT_BUS_SESSION_FILE is not set\n"},

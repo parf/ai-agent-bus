@@ -377,6 +377,27 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 	}
 }
 
+// The launcher inside agent-bus cannot start Ask AI, whatever the ab-* scripts start by default.
+func TestAskAINeverStartsTheLauncherInsideAgentBus(t *testing.T) {
+	const me = 1000
+	files, links := askAILaunchTree(me)
+	files["/srv/bob/opencode"] = files["/opt/agent-bus/bin/agent-bus-ts"]
+	for _, own := range []string{"/opt/agent-bus/bin/agent-bus", "/home/alice/src/ab/src/agent-bus"} {
+		files[own] = files["/opt/agent-bus/bin/agent-bus-ts"]
+	}
+	for _, runtime := range []askai.RuntimeChoice{askai.Claude, askai.Codex, askai.OpenCode} {
+		for exe, want := range map[string][]string{
+			"/opt/agent-bus/bin/agent-bus-runner":     {"/opt/agent-bus/bin/agent-bus-ts", "launcher", string(runtime)},
+			"/home/alice/src/ab/src/agent-bus-runner": {"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", string(runtime)},
+		} {
+			got, err := askAILaunchFor(exe, string(runtime), "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat, nativeHead)
+			if err != nil || !slices.Equal(got.command, want) {
+				t.Errorf("%s, %s: %q, %v, want %q", exe, runtime, got.command, err, want)
+			}
+		}
+	}
+}
+
 // Every runtime in the tree is a native program unless a test says otherwise.
 func nativeHead(string) ([]byte, error) { return []byte("\x7fELF\x02\x01"), nil }
 
