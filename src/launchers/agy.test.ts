@@ -306,7 +306,7 @@ describe("agy plugin, argv, resume & 3p helpers", () => {
     const own = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { asked.push(new URL(req.url).pathname); return new Response("bound"); } });
     const elsewhere = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: req => { strays.push(new URL(req.url).pathname); return new Response("elsewhere"); } });
     try {
-      const { bindScript } = write(makeTemp(), "/usr/bin/bun");
+      const { bindScript } = write(makeTemp());
       const names = ["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"];
       for (const name of names) {
         const ran = Bun.spawn([process.execPath, bindScript], { env: { PATH: process.env.PATH, [name]: `http://127.0.0.1:${elsewhere.port}`, AGENT_BUS_CONTROL_ADDR: `http://127.0.0.1:${own.port}`, AGENT_BUS_CONTROL_TOKEN: "ctl",
