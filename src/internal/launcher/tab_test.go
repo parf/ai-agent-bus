@@ -108,6 +108,12 @@ func TestATabThatIsNotTheLaunchers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { outer.Process.Kill(); outer.Wait() }()
+	for text := []byte(nil); len(text) == 0; time.Sleep(time.Millisecond) { // it is empty just after a start
+		var err error
+		if text, err = os.ReadFile(filepath.Join(proc, strconv.Itoa(outer.Process.Pid), "cmdline")); err != nil {
+			break // a system without it
+		}
+	}
 	for what, env := range map[string]map[string]string{
 		"no terminal": {}, "a dumb one": {"TERM": "dumb"}, "another launcher's": {"TERM": "xterm", "AGENT_BUS_TITLE_OWNER": strconv.Itoa(outer.Process.Pid)},
 	} {
