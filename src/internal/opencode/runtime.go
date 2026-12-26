@@ -37,6 +37,7 @@ type Runtime struct {
 	unwatch      context.CancelFunc
 	warn         func(string)
 	slow         time.Duration // after this long a start says what it waits for
+	late         *time.Timer   // that says it
 
 	mu    sync.Mutex
 	id    string // the conversation in the terminal program
@@ -66,16 +67,19 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if err != nil {
 		return err
 	}
-	slow := time.AfterFunc(r.slow, func() {
-		r.warn("OpenCode's server is slow to start; still waiting for it, for a minute or so at most. Ctrl-C stops the start")
+	r.late = time.AfterFunc(r.slow, func() {
+		if ctx.Err() == nil {
+			r.warn("OpenCode's server is slow to start; still waiting for it, for a minute or so at most. Ctrl-C stops the start")
+		}
 	})
-	defer slow.Stop()
+	defer r.late.Stop()
 	server, err := runtimeserver.Start(ctx, runtimeserver.Options{Name: "OpenCode server", Command: Serve(r.program), Env: env, Dir: r.dir, Log: log, Prefix: Prefix, Scheme: Scheme})
 	if err != nil {
 		return err
 	}
 	client := New(server.URL, r.password, orEnded(server.Check, server.Done()))
 	if err := client.Ready(ctx); err != nil {
+		r.late.Stop() // Failed takes a moment
 		return server.Failed(err)
 	}
 	r.server, r.client = server, client

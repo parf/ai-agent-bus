@@ -134,6 +134,25 @@ func TestReconnect(t *testing.T) {
 	}
 }
 
+type hanging struct{}
+
+func (hanging) RoundTrip(r *http.Request) (*http.Response, error) {
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+// The old tools have as long to end as the new ones to start.
+func TestReconnectWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New("http://x", "p", nil)
+		c.http.Transport = hanging{}
+		began := time.Now()
+		if err := c.Reconnect(t.Context(), "agent-bus"); err == nil || time.Since(began) != 2*askWait {
+			t.Errorf("%v after %s", err, time.Since(began))
+		}
+	})
+}
+
 func TestNoIsAnError(t *testing.T) {
 	for _, status := range []int{302, 400, 500} {
 		f := &fake{broken: map[string]int{"/api/session/ses_1/prompt": status, "/api/session/ses_1/interrupt": status}}

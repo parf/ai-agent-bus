@@ -213,12 +213,30 @@ func TestSlowStartSaysSo(t *testing.T) {
 		t.Errorf("it says %q", line)
 	}
 	r, place = closed(t) // one that is ready in time, and says nothing afterwards either
-	r.slow = 2 * time.Second
+	r.slow = time.Hour
 	if err := r.Open(t.Context(), place); err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	time.Sleep(r.slow + 100*time.Millisecond)
+	if r.late.Stop() {
+		t.Error("it would still say so")
+	}
+}
+
+// Nobody who has pressed Ctrl-C reads that they can.
+func TestAStoppedStartSaysNothing(t *testing.T) {
+	t.Setenv("STAND_IN", "late")
+	r, place := closed(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	said := make(chan string, 9)
+	r.warn, r.slow = func(line string) { said <- line }, time.Hour
+	time.AfterFunc(50*time.Millisecond, func() { cancel(); r.late.Reset(0) })
+	if err := r.Open(ctx, place); err == nil {
+		t.Error("it opens")
+	}
+	if len(said) != 0 {
+		t.Errorf("it says %q", <-said)
+	}
 }
 
 func TestAnEndingServerIsNoStranger(t *testing.T) {
