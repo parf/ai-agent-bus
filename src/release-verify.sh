@@ -30,6 +30,8 @@ mkdir -p "$here/../tmp"
 work=$(mktemp -d "$here/../tmp/verify.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 fail=0
+# A Mac may have only shasum.
+command -v sha256sum >/dev/null 2>&1 || sha256sum() { shasum -a 256 "$@"; }
 bad() { echo "release-verify: $name: $*" >&2; fail=1; }
 if [ "$#" = 1 ] && [ -d "$1" ]; then
   [ $# = 1 ] && [ -d "$1" ] || { echo "$usage" >&2; exit 2; }

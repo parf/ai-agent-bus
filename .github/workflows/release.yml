@@ -2,7 +2,8 @@
 # Publish the checked archives and SHA256SUMS as the npm wrapping source.
 # Proof is local command execution only: the ubuntu-24.04 Go/Bun cross-build
 # and release-job npm packing have not run on GitHub; foreign verification reads
-# Mach-O headers, versions, stamps and manifests, without native macOS execution.
+# Mach-O headers, versions, stamps and manifests; darwin-start alone starts the
+# macOS programs, and its first real run is a tag's.
 # Only a tag run proves tag/VERSION/main ancestry, hosted setup, artifact transfer,
 # token permissions and release assets; full Darwin archives are required by each
 # build's filename checks and upload glob, since directory verification also
@@ -141,8 +142,28 @@ jobs:
         with:
           name: archives-darwin-arm64
           path: dist/*.tar.gz
+  darwin-start:
+    # The archives are built on Linux, which cannot start a Mac's programs. Here each one starts
+    # once, without an account, a bus or an AI program. Gatekeeper isn't asked: files that
+    # come this way have no quarantine mark.
+    needs: [darwin]
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: archives-darwin-arm64
+          path: dist
+      - name: Every program of both macOS editions starts
+        shell: bash
+        run: |
+          version=$(tr -d '[:space:]' < src/internal/version/VERSION)
+          src/release-start.sh "dist/agent-bus-$version-darwin-aarch64.tar.gz" "dist/agent-bus-client-$version-darwin-aarch64.tar.gz"
   release:
-    needs: [build, darwin]
+    needs: [build, darwin, darwin-start]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

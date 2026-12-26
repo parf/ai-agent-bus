@@ -28,17 +28,23 @@ assert not re.search(r'ssh-keygen|release-sign|SHA256SUMS\.sig|owner[^\n]*(?:sig
 builds, separator, release = text.partition('\n  release:\n')
 build, darwin_separator, darwin = builds.partition('\n  darwin:\n')
 assert darwin_separator, 'release workflow has no Darwin build job'
+darwin, start_separator, start = darwin.partition('\n  darwin-start:\n')
+assert start_separator, 'release workflow does not start the macOS programs'
 assert 'GOOS: darwin' in darwin and 'GOARCH: arm64' in darwin, 'the macOS build must be for Apple silicon'
-assert not re.search(r'amd64|x86_64|x64', darwin.split('uses: actions/download-artifact@')[1] + release.replace('linux-x86_64', '')), 'nothing for an Intel Mac may be built or published'
+assert not re.search(r'amd64|x86_64|x64', darwin.split('uses: actions/download-artifact@')[1] + start + release.replace('linux-x86_64', '')), 'nothing for an Intel Mac may be built or published'
+assert re.search(r'^    needs: \[darwin\]$', start, re.M) and re.search(r'^    runs-on: macos-15$', start, re.M), 'the macOS programs must start on a Mac, as they were built'
+assert 'name: archives-darwin-arm64' in darwin and 'name: archives-darwin-arm64' in start, 'the job must start the uploaded archives'
+for edition in ('agent-bus', 'agent-bus-client'):
+    assert re.search(rf'^          src/release-start.sh .*"dist/{edition}-\$version-darwin-aarch64.tar.gz"', start, re.M), edition + ' for macOS is not started'
 assert 'BUILD_COMMIT: ${{ github.sha }}' in darwin and 'run: src/package.sh ' in darwin, 'Darwin archives need the stamped documented build'
 assert darwin.index('src/release-verify.sh dist/*.tar.gz') < darwin.index('uses: actions/upload-artifact@'), 'Darwin verification must precede upload'
 assert separator, 'release workflow has no release job'
-for job, body in [('build', build), ('darwin', darwin), ('release', release)]:
-    assert not re.search(r'^    (if|continue-on-error):', body, re.M), job + ' job must be unconditional and stop on failure'
+for job, body in [('build', build), ('darwin', darwin), ('darwin-start', start), ('release', release)]:
+    assert not re.search(r'^ {4,8}(if|continue-on-error):', body, re.M), job + ' job must be unconditional and stop on failure'
 matrix = re.search(r'^        runner: \[(.+)\]$', build, re.M)
 assert matrix and {x.strip() for x in matrix[1].split(',')} == {'ubuntu-24.04', 'ubuntu-24.04-arm'}, 'both native architecture builds are required'
 assert not re.search(r'^        (exclude|include):', build, re.M), 'the native architecture matrix must not skip or replace builds'
-assert re.search(r'^    needs: \[build, darwin\]$', release, re.M), 'release does not require the verified builds'
+assert re.search(r'^    needs: \[build, darwin, darwin-start\]$', release, re.M), 'release does not require the verified builds'
 assert 'src/release-verify.sh --os "linux darwin" dist' in release, 'publication must verify the complete checksum set'
 assert 'dist/*.tar.gz dist/SHA256SUMS' in release, 'publication must include archives and SHA256SUMS'
 assert release.index('src/release-verify.sh --os "linux darwin" dist') < release.index('gh release create'), 'publication precedes verification'
@@ -271,3 +277,38 @@ for tool in release-sign release-verify; do
   grep -qF "agent-bus-client-$v-darwin-aarch64.tar.gz is missing" <<<"$out" || { echo "$tool, no macOS client: wrong refusal: $out"; exit 1; }
 done
 echo 'Darwin sets: client-only and full accepted by both tools; a full one without its client and an Intel archive refused'
+
+# release-start.sh, which the workflow runs on a Mac, tried on archives for this machine.
+starts() { # starts <label> <message wanted, or ok> <mutation of the tree, run in its root>
+  local d="$work/start-$1" root out rc=0
+  mkdir "$d"; mk "$d"; root="$d/$name"
+  mkdir -p "$root/launchers" "$root/plugin/.claude-plugin"
+  for s in ab-claude ab-codex ab-opencode ab-agy; do printf '#!/bin/sh\necho "%s: help for $1"\n' "$s" >"$root/launchers/$s"; chmod +x "$root/launchers/$s"; done
+  printf '#!/bin/sh\ngrep -q initialize && echo "agent-bus $1: start this session with ab-claude" >&2\n' >"$root/agent-bus-mcp"; chmod +x "$root/agent-bus-mcp"
+  python3 - "$here/plugin/.claude-plugin/plugin.json" "$root/plugin/.claude-plugin/plugin.json" <<'PLUGIN' # as build.sh does
+from pathlib import Path
+import sys
+Path(sys.argv[2]).write_text(Path(sys.argv[1]).read_text().replace('exec bun \\"$0\\"", "${CLAUDE_PLUGIN_ROOT}/channel.ts"', 'exec agent-bus-mcp channel"'))
+PLUGIN
+  # file-gone alone keeps the manifest of the whole release.
+  [ "$1" = file-gone ] || (cd "$root" && eval "$3")
+  (cd "$root" && find . -type f ! -name MANIFEST.sha256 -printf '%P\n' | sort | xargs sha256sum >MANIFEST.sha256)
+  [ "$1" != file-gone ] || (cd "$root" && eval "$3")
+  pack "$d"
+  out=$("$here/release-start.sh" "$d/$name.tar.gz" 2>&1) || rc=$?
+  if [ "$2" = ok ]; then [ $rc = 0 ] || { echo "release-start refused a good release: $out"; exit 1; }; return; fi
+  [ $rc != 0 ] || { echo "release-start, $1: accepted"; exit 1; }
+  grep -qF -- "$2" <<<"$out" || { echo "release-start, $1: failed, but not on '$2': $out"; exit 1; }
+}
+starts good ok true
+starts version 'agent-busd reports 9.9.9' 'sed -i s/1.2.3/9.9.9/ agent-busd'
+starts killed 'agent-bus-setup --version failed' "printf '#!/bin/sh\nkill -9 \$\$\n' >agent-bus-setup"
+starts file-gone 'MANIFEST.sha256 does not match' 'rm launchers/ab-codex'
+starts launcher-gone 'ab-codex --help: exit 127' 'rm launchers/ab-codex'
+starts launcher-fails 'ab-agy --help: exit 3' "printf '#!/bin/sh\necho ab-agy: help\nexit 3\n' >launchers/ab-agy"
+starts launcher-silent 'ab-opencode --help: exit 0' "printf '#!/bin/sh\n' >launchers/ab-opencode"
+starts no-bus-tools "Claude's start line" 'rm agent-bus-mcp'
+starts other-words "Claude's start line" "sed -i 's/start this/stop this/' agent-bus-mcp"
+out=$("$here/release-start.sh" "$work/darwin-fixtures/agent-bus-client-$v-darwin-aarch64.tar.gz" 2>&1) && { echo 'release-start accepted an archive for another machine'; exit 1; }
+grep -qF 'not for this machine' <<<"$out" || { echo "release-start, another machine: wrong failure: $out"; exit 1; }
+echo 'release-start: a wrong version, a program that is killed or missing, a silent or failing launcher and Claude without bus tools are each refused'
