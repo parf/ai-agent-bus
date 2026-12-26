@@ -20,45 +20,77 @@ type Listener struct {
 // itself, which the kernel prefers, and only without one there at a wildcard that
 // covers it. One that cannot be read is an error.
 func Listeners(at netip.AddrPort) ([]Listener, error) {
+	all, err := asked(at.Port())
+	if err != nil { // a system that does not answer it
+		if all, err = listed(at.Port()); err != nil {
+			return nil, err
+		}
+	}
+	return taking(all, at.Addr()), nil
+}
+
+// socket is a listener and its address, none if that makes no sense.
+type socket struct {
+	address netip.Addr
+	Listener
+}
+
+// A test has others.
+var (
+	asked, listed = ask, list
+	tcp, tcp6     = "/proc/net/tcp", "/proc/net/tcp6"
+)
+
+// list reads the kernel's whole lists, with every connection of the machine.
+func list(port uint16) ([]socket, error) {
 	tables := ""
-	for _, file := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+	for _, file := range []string{tcp, tcp6} {
 		text, err := os.ReadFile(file)
-		if os.IsNotExist(err) && file == "/proc/net/tcp6" {
+		if os.IsNotExist(err) && file == tcp6 {
 			continue // a machine without IPv6
 		} else if err != nil {
 			return nil, err
 		}
 		tables += string(text)
 	}
-	return listening(tables, at)
+	return listening(tables, port)
 }
 
-func listening(tables string, at netip.AddrPort) (exact []Listener, err error) {
-	var wild []Listener
+func listening(tables string, port uint16) (all []socket, err error) {
 	for line := range strings.Lines(tables) {
 		fields := strings.Fields(line)
 		if len(fields) < 10 || fields[3] != "0A" {
 			continue
 		}
-		address, port, _ := strings.Cut(fields[1], ":")
-		that := kernelAddr(address)
-		if n, err := strconv.ParseUint(port, 16, 16); err != nil || uint16(n) != at.Port() || !covers(that, at.Addr()) {
+		address, its, _ := strings.Cut(fields[1], ":")
+		if n, err := strconv.ParseUint(its, 16, 16); err != nil || uint16(n) != port {
 			continue
 		}
 		uid, err := strconv.Atoi(fields[7])
 		if err != nil {
 			return nil, err
 		}
-		if one := (Listener{uid, fields[9]}); that.IsValid() && that.IsUnspecified() {
-			wild = append(wild, one)
+		all = append(all, socket{kernelAddr(address), Listener{uid, fields[9]}})
+	}
+	return all, nil
+}
+
+func taking(all []socket, at netip.Addr) (exact []Listener) {
+	var wild []Listener
+	for _, s := range all {
+		if !covers(s.address, at) {
+			continue
+		}
+		if s.address.IsValid() && s.address.IsUnspecified() {
+			wild = append(wild, s.Listener)
 		} else {
-			exact = append(exact, one)
+			exact = append(exact, s.Listener)
 		}
 	}
 	if len(exact) > 0 {
-		return exact, nil
+		return exact
 	}
-	return wild, nil
+	return wild
 }
 
 func owners(_ context.Context, at netip.AddrPort) (uids []int, err error) {

@@ -36,7 +36,8 @@ func TestAWildcardCountsOnlyAlone(t *testing.T) {
 		{"[::] alone, for [::1]", row("::", 80, 2, "0A"), []int{2}, six},
 		{"IPv4's, for [::1]", row("0.0.0.0", 80, 2, "0A") + row("127.0.0.1", 80, 2, "0A"), nil, six},
 	} {
-		all, err := listening(c.tables, c.at)
+		sockets, err := listening(c.tables, c.at.Port())
+		all := taking(sockets, c.at.Addr())
 		var got []int
 		for _, l := range all {
 			got = append(got, l.UID)
@@ -48,7 +49,7 @@ func TestAWildcardCountsOnlyAlone(t *testing.T) {
 			t.Errorf("%s: %v, %v", c.what, got, err)
 		}
 	}
-	if _, err := listening("0: 0100007F:0050 0:0 0A 0:0 0:0 0 who 0 72 1\n", at); err == nil {
+	if _, err := listening("0: 0100007F:0050 0:0 0A 0:0 0:0 0 who 0 72 1\n", 80); err == nil {
 		t.Error("an account that makes no sense is taken")
 	}
 }
