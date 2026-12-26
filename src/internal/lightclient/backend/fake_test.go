@@ -283,7 +283,7 @@ func (f *fakeFace) Respond(ctx context.Context, m []byte) []byte {
 		}
 	case "later": // save, a moment after a rename
 		select {
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(1500 * time.Millisecond):
 		case <-ctx.Done():
 		}
 		k, v, _ := strings.Cut(c.Text, "=")

@@ -34,10 +34,11 @@ func check(t *testing.T, err error) {
 // fake is a session of which only the state is real. It notes, in order, what
 // was done to it and what its bus and its launcher were asked.
 type fake struct {
-	attach link.Attach
-	client backend.Client
-	held   bool
-	pause  error
+	attach  link.Attach
+	client  backend.Client
+	held    bool
+	renamed bool
+	pause   error
 
 	mu    sync.Mutex
 	block link.Block
@@ -65,6 +66,7 @@ func (s *fake) Save(c link.Change) error         { s.mu.Lock(); defer s.mu.Unloc
 func (s *fake) Notify([]byte) error              { return nil }
 func (s *fake) Logf(format string, args ...any)  { s.note("log: " + fmt.Sprintf(format, args...)) }
 func (s *fake) PauseInbox(context.Context) error { s.note("pause"); return s.pause }
+func (s *fake) Renamed() bool                    { return s.renamed }
 func (s *fake) Reattach()                        { s.note("reattach") }
 
 // serve plays a daemon and a launcher at one address.

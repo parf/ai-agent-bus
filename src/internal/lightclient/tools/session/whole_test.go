@@ -260,6 +260,17 @@ func TestACallAnsweredLongAfterARename(t *testing.T) {
 	}
 }
 
+// It ends after the rename: the answer would come to a name that nobody here reads.
+func TestAnUnansweredCallSaysWhereALateAnswerGoes(t *testing.T) {
+	for _, renamed := range []bool{false, true} {
+		s := &fake{attach: link.Attach{Name: "#a@h"}, renamed: renamed}
+		text := (&tools{s: s}).lateAnswer("t", "g")
+		if strings.Contains(text, "arrives on its own") == renamed || !strings.Contains(text, "topic t, tag g") || strings.Contains(text, "#a@h") != renamed {
+			t.Errorf("renamed %v: %s", renamed, text)
+		}
+	}
+}
+
 func TestEveryCallEndsBeforeAnOldAttachmentDoes(t *testing.T) {
 	for what, most := range map[string]time.Duration{"ab_call": callMost, "a big file": busclient.BigBudget(0, busclient.BigIdle)} {
 		if most >= backend.OpenWait {

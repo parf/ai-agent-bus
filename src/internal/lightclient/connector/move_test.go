@@ -2,6 +2,7 @@ package connector
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,6 +195,48 @@ func TestALostConnectionKeepsTheFirstCall(t *testing.T) {
 	last, _ := f.accept()
 	last.restore()
 	f.handshake(last, true)
+	check(t, first.Answer(json.RawMessage(`"a"`), []byte(callReply)))
+	f.want(callReply + "\n")
+}
+
+// More calls than a connection takes at once: those not sent yet are answered too when
+// it is lost, and later ones have room.
+func TestALostConnectionAnswersTheCallsNotSentYet(t *testing.T) {
+	f := start(t, "", false)
+	first := f.live()
+	f.send(call)
+	first.expect(call)
+	second := f.renamed(first, "#second")
+	for id := 100; id < 100+maxPending-1; id++ {
+		f.send(ping(id))
+		second.expect(ping(id))
+	}
+	const late = 3
+	for id := 200; id < 200+late; id++ {
+		f.send(ping(id))
+	}
+	f.send(`{"jsonrpc":"2.0","method":"ping"}`) // sent at once, so those before it have been read
+	second.expect(`{"jsonrpc":"2.0","method":"ping"}`)
+	second.socket.Close()
+	unsent, open := 0, 0
+	for range late + maxPending - 1 {
+		if got := f.read(); strings.Contains(got, unavailable) {
+			unsent++
+		} else if strings.Contains(got, unknown) {
+			open++
+		} else {
+			t.Fatalf("got %.150q", got)
+		}
+	}
+	if unsent != late || open != maxPending-1 {
+		t.Errorf("%d said to be not sent, %d unknown", unsent, open)
+	}
+	f.contains(unavailable) // the notice
+	last, _ := f.accept()
+	last.restore()
+	f.handshake(last, true)
+	f.send(another)
+	last.expect(another)
 	check(t, first.Answer(json.RawMessage(`"a"`), []byte(callReply)))
 	f.want(callReply + "\n")
 }

@@ -43,7 +43,7 @@ func face(s *backend.Session) backend.Face {
 	a, d := s.Attach(), delivery.New(s)
 	server, err := mcp.New(mcp.Options{
 		Name: d.Name(), TabLabel: a.TabLabel, Handed: link.Handed(a.Runtime),
-		Tools:     append(session.Tools(s, d), stores.Tools(d.Bus(), a.BigfileDir)...),
+		Tools:     append(session.Tools(s, d), stores.Tools(d.Bus(), a.BigfileDir, s.Leaving())...),
 		Resources: stores.NewResources(d.Bus()),
 		Refuse:    d.Refusal, Log: s.Logf,
 	})

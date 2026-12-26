@@ -85,6 +85,7 @@ type Session struct {
 	stateMu sync.Mutex // orders what is sent as state with what is kept of it
 	state   link.Block
 	next    atomic.Pointer[Session] // has this one's state and its place since a rename; set under stateMu
+	leaving chan struct{}           // closed when parting is set
 	moved   chan struct{}           // closed when next has them
 
 	seqs      atomic.Uint64 // deliveries, and answers to confirm, so far
@@ -164,7 +165,7 @@ func (b *Backend) admit(c *net.UnixConn, conn *link.Conn) (s *Session, err error
 	}
 	s = &Session{b: b, attach: a, conn: conn, gone: func() bool { return hungUp(c) }, ready: make(chan struct{}), quiet: make(chan struct{}),
 		greeted: make(chan struct{}), turn: make(chan struct{}), unread: make(chan struct{}), read: make(chan struct{}), slots: make(chan struct{}, inFlight),
-		moved: make(chan struct{}), ended: make(chan struct{}), confirmed: make(chan struct{}, 1), answers: map[uint64]chan bool{},
+		moved: make(chan struct{}), leaving: make(chan struct{}), ended: make(chan struct{}), confirmed: make(chan struct{}, 1), answers: map[uint64]chan bool{},
 		dropped: map[uint64]bool{}, asks: map[string]*followUp{}}
 	if a.Attachment == "" || len(a.Attachment) > 128 {
 		return nil, refuse(link.CodeFault, "an attach without its connector's id")

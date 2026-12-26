@@ -43,7 +43,7 @@ func newSession(t *testing.T, token, dir string, handle http.HandlerFunc) *mcp.S
 	bus, err := busclient.New(busclient.Options{Addr: d.URL, Token: token})
 	check(t, err)
 	t.Cleanup(bus.Close)
-	s, err := mcp.New(mcp.Options{Name: "#a@h", Tools: Tools(bus, dir), Resources: NewResources(bus)})
+	s, err := mcp.New(mcp.Options{Name: "#a@h", Tools: Tools(bus, dir, nil), Resources: NewResources(bus)})
 	check(t, err)
 	return s
 }
@@ -182,7 +182,7 @@ func TestEveryExampleIsAnsweredAsTodaysFaceAnswersIt(t *testing.T) {
 			t.Errorf("%d %s %s asked\n     %v\nwant %v", i, e.Name, e.Args, got, e.Asked)
 		}
 	}
-	for _, x := range Tools(anyClient(t), "") {
+	for _, x := range Tools(anyClient(t), "", nil) {
 		if !tried[x.Name] {
 			t.Errorf("%s has no example", x.Name)
 		}
@@ -219,7 +219,7 @@ func TestEverySessionActsAsItselfOnly(t *testing.T) {
 		}))
 	}
 	calls := map[string]any{"resources/list": nil}
-	for _, x := range Tools(anyClient(t), "") {
+	for _, x := range Tools(anyClient(t), "", nil) {
 		if !strings.HasPrefix(x.Name, "ab_bigfile_") {
 			calls[x.Name] = map[string]any{"record": "r@h", "name": "n", "ttl": "1s", "id": "x"}
 		}

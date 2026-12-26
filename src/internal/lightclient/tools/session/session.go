@@ -44,6 +44,8 @@ type Session interface {
 	// connector comes back with its session file as it then stands, and is
 	// proved again.
 	Reattach()
+	// Renamed says whether the session has another name by now than Attach says.
+	Renamed() bool
 }
 
 type tools struct {
@@ -216,7 +218,7 @@ func (t *tools) call(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 		return mcp.Result{}, err
 	}
 	late := func(why, work string) (mcp.Result, error) {
-		return mcp.Say(fmt.Sprintf("%s: the bus accepted %s for %s. The work may %s; check before you send it again. A late answer arrives on its own (topic %s, tag %s).", why, sent.ID, sent.To, work, e.Topic, e.Tag)), nil
+		return mcp.Say(fmt.Sprintf("%s: the bus accepted %s for %s. The work may %s; check before you send it again. %s", why, sent.ID, sent.To, work, t.lateAnswer(e.Topic, e.Tag))), nil
 	}
 	read := busclient.Read{Topic: e.Topic, Tag: e.Tag}
 	if sent.Readers != nil {
@@ -241,6 +243,14 @@ func (t *tools) call(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 			return mcp.Say(delivery.Describe(m.Envelope)), nil
 		}
 	}
+}
+
+// lateAnswer says where an answer goes that comes after its call has ended.
+func (t *tools) lateAnswer(topic, tag string) string {
+	if t.s.Renamed() {
+		return fmt.Sprintf("A late answer goes to %s, the name this session had, and does not arrive here (topic %s, tag %s).", t.s.Attach().Name, topic, tag)
+	}
+	return fmt.Sprintf("A late answer arrives on its own (topic %s, tag %s).", topic, tag)
 }
 
 // take is one read of a tool. It returns nil without a message for the tool. One

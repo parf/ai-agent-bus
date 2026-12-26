@@ -741,6 +741,29 @@ func TestARenameAndAResetAreOneSessionsOwn(t *testing.T) {
 	}
 }
 
+// A lock is its name's, so one that the session still waits for at a rename is not taken
+// for the name that it leaves.
+func TestAWaitForALockEndsAtARename(t *testing.T) {
+	w := newWorld(t)
+	c := w.session("#one@h")
+	c.answer(c.hello())
+	fmt.Fprintln(c.in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	_, err := w.owner.Lock(t.Context(), "#one@h", "gate", "60s", "0s")
+	check(t, err)
+	waits := c.calls("ab_lock", map[string]any{"record": "#one@h", "name": "gate", "ttl": "60s", "wait": "30s"})
+	c.tool("#peer@h", "ab_ls", map[string]any{"all": true}) // the lock is asked for by now, or soon
+	c.tool("registered as #new@h", "ab_rename", map[string]any{"name": "n"})
+	if got := c.answer(waits); !strings.Contains(got.text(), "was not taken") || !strings.Contains(got.text(), "renamed") {
+		t.Errorf("the wait ended with %s", got.raw)
+	}
+	_, err = w.owner.ReleaseLock(t.Context(), "#one@h", "gate", false)
+	check(t, err)
+	time.Sleep(200 * time.Millisecond)
+	if held, err := w.owner.LockHolders(t.Context(), "#one@h"); err != nil || strings.Contains(string(held), "gate") {
+		t.Errorf("held: %s, %v", held, err)
+	}
+}
+
 func TestANameThatIsReadElsewhereStopsTheToolsOfThatSessionAlone(t *testing.T) {
 	w := newWorld(t)
 	elsewhere := make(chan error, 1)

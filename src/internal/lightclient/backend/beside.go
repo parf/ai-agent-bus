@@ -84,7 +84,10 @@ func (b *Backend) part(s *Session) []*Session {
 		return nil
 	}
 	for _, o := range all {
-		o.parting = true
+		if !o.parting {
+			o.parting = true
+			close(o.leaving)
+		}
 	}
 	return all
 }

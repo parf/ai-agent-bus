@@ -74,6 +74,14 @@ func (s *Session) stopFor(wait time.Duration) {
 	<-stopped
 }
 
+// Leaving is closed when the session begins to leave its name, before that is given to
+// anybody else. What would be the old name's for good, such as a lock, is not waited for
+// any longer.
+func (s *Session) Leaving() <-chan struct{} { return s.leaving }
+
+// Renamed says whether the session has another name by now than this attachment.
+func (s *Session) Renamed() bool { return s.next.Load() != nil }
+
 // latest is the attachment that has taken s's place in a rename, or s.
 func (s *Session) latest() *Session {
 	for next := s.next.Load(); next != nil; next = s.next.Load() {

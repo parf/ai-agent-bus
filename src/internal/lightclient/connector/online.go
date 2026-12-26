@@ -102,7 +102,7 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 	defer olds.close()
 	handed := make(chan delivery, 1)
 	inHand := false // a delivery that the launcher has not taken yet
-	quiet, replaying := false, s.greeted
+	quiet, replaying, since := false, s.greeted, time.Now()
 	if replaying {
 		_ = on.message(s.initialize)
 	} else if q := s.startup; q != nil {
@@ -168,6 +168,11 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 				olds.add(ctx, on, s.pending)
 			}
 			move, quiet, replaying = nextMove{}, false, true
+			inHand, handed = false, make(chan delivery, 1)
+			if s.downReason = unavailable; time.Since(since) >= 30*time.Second { // as after an attach outside
+				s.notified = false
+			}
+			since = time.Now()
 			on = r.peer.open(ctx)
 			_ = on.message(s.initialize)
 		case f := <-olds.frames:
@@ -213,7 +218,10 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 				on.close()
 				on.frames, on.queue = nil, nil
 				quiet, inHand, handed = true, false, make(chan delivery, 1)
-				if err = s.fail(olds.rest(s.pending)); err == nil && move.done == nil {
+				if err = s.fail(olds.rest(s.pending)); err == nil {
+					err = waiting.refuse(s, unavailable)
+				}
+				if err == nil && move.done == nil {
 					move.after = nil
 					delay := time.Duration(0)
 					if end != link.CodeStopping { // as it is said outside
@@ -260,7 +268,7 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 				err = on.enqueue(func() error { return c.Signal(link.TypeQuiet) })
 				switch {
 				case !s.greeted || s.startup != nil:
-				case olds.open() && s.renamed(): // by its end theirs would go too
+				case olds.open() && !inHand && s.renamed(): // by its end theirs would go too
 					move.begin(ctx, s, 0)
 				default:
 					move.after = time.After(besideAfter)

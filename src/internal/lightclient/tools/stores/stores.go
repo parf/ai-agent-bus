@@ -7,6 +7,7 @@ package stores
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/lightclient/mcp"
@@ -18,16 +19,18 @@ const (
 )
 
 type session struct {
-	bus *busclient.Client
-	dir string // where bigfiles may be read and written, or empty
+	bus     *busclient.Client
+	leaving <-chan struct{} // closed when the session begins to leave its name
+	dir     string          // where bigfiles may be read and written, or empty
 }
 
 type handler = func(context.Context, mcp.Args) (mcp.Result, error)
 
 // Tools are one session's: every call is made by bus, as the name it proves.
-// bigfiles is the session's allowed directory; without one no file is touched.
-func Tools(bus *busclient.Client, bigfiles string) []mcp.Tool {
-	s := &session{bus, bigfiles}
+// bigfiles is the session's allowed directory; without one no file is touched. leaving is
+// closed when the session begins to leave that name.
+func Tools(bus *busclient.Client, bigfiles string, leaving <-chan struct{}) []mcp.Tool {
+	s := &session{bus, leaving, bigfiles}
 	return []mcp.Tool{
 		{Name: "ab_lock", Call: s.lock},
 		{Name: "ab_lock_release", Call: caught(s.release)},
@@ -94,7 +97,33 @@ func (s *session) lock(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 	if err != nil {
 		return mcp.Result{}, err
 	}
-	return plain(s.bus.Lock(ctx, v[0], v[1], v[2], wait))
+	asked, stop := context.WithCancel(ctx)
+	defer stop()
+	ended := make(chan struct{})
+	defer close(ended)
+	go func() {
+		select {
+		case <-s.leaving: // the bus gives up a wait whose asker has gone
+			stop()
+		case <-ended:
+		}
+	}()
+	got, err := s.bus.Lock(asked, v[0], v[1], v[2], wait)
+	select {
+	case <-s.leaving:
+	default:
+		return plain(got, err)
+	}
+	if no := (*busclient.Refusal)(nil); errors.As(err, &no) {
+		return plain(got, err) // the bus was faster
+	}
+	if err == nil { // granted at that very moment
+		_, err = s.bus.ReleaseLock(context.WithoutCancel(ctx), v[0], v[1], false)
+		if err != nil {
+			return mcp.Fail("Error: the lock was granted just as this session was being renamed, and could not be given back: " + err.Error() + ". Its old name holds it until the ttl ends."), nil
+		}
+	}
+	return mcp.Fail("Error: this session was being renamed, so the wait for the lock ended. The lock was not taken; ask for it again."), nil
 }
 
 func (s *session) release(ctx context.Context, a mcp.Args) (json.RawMessage, error) {

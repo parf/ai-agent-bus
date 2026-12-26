@@ -144,10 +144,10 @@ func moved(t *testing.T, bus *fakeBus, b *Backend, s *session, name string) *ses
 
 func TestACallOpenAtARenameGoesOnUnderTheOldName(t *testing.T) {
 	bus := newBus(t, "#a@h", "#b@h")
-	b := serve(t, func(o *Options) { o.moveWait = 300 * time.Millisecond })
+	b := serve(t, func(o *Options) { o.moveWait = 2 * time.Second })
 	a := connector(t, bus, "#a@h").attach(b.place).initialized()
 	other := connector(t, bus, "#a@h")
-	open := a.request("wait", "900ms") // three times as long as an unanswered move
+	open := a.request("wait", "3s") // longer than an unanswered move
 	n := moved(t, bus, b.Backend, a, "#b@h")
 	bus.send("#b@h", "m1")
 	eventually(t, "m1", func() bool { return n.seen() == "m1" })
@@ -217,13 +217,13 @@ func TestWhatACallLearnsPassesAnAttachmentThatHasGone(t *testing.T) {
 
 func TestACallThatNeverEndsIsCutAtItsLimit(t *testing.T) {
 	bus := newBus(t, "#a@h", "#b@h")
-	b := serve(t, func(o *Options) { o.moveWait, o.openWait = 200*time.Millisecond, time.Second })
+	b := serve(t, func(o *Options) { o.moveWait, o.openWait = 1500*time.Millisecond, 3*time.Second })
 	a := connector(t, bus, "#a@h").attach(b.place).initialized()
 	a.request("stuck", "")
 	began := time.Now()
 	n := moved(t, bus, b.Backend, a, "#b@h")
 	a.wait("the end of the old connection", a.closed)
-	if took := time.Since(began); a.bye || took < 800*time.Millisecond || took > 2500*time.Millisecond {
+	if took := time.Since(began); a.bye || took < 2500*time.Millisecond || took > 8*time.Second {
 		t.Errorf("bye %v after %s", a.bye, took)
 	}
 	if got := n.ask("name", ""); got != `"#b@h"` {
