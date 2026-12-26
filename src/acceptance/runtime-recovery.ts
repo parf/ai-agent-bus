@@ -40,7 +40,7 @@ function toolOutput(body: any, id: string): string | undefined {
   if (runtime === "codex") { const o = (body.input ?? []).findLast((x: any) => x.type === "function_call_output" && x.call_id === id); return o && JSON.stringify(o.output); }
   const o = (body.messages ?? []).findLast((m: any) => m.role === "tool" && m.tool_call_id === id); return o && JSON.stringify(o.content);
 }
-function decide(body: any): { text?: string; call?: { id: string; name: string; args: unknown } } {
+function decide(body: any): { text?: string; call?: { id: string; name: string; args: unknown; native?: boolean } } {
   if (runtime === "opencode" && JSON.stringify(body.messages?.[0]?.content ?? "").includes("You are a title generator")) return { text: "Recovery session" };
   const users = userTexts(body), last = users.at(-1) ?? "";
   if (last.includes("KEYBOARD")) return { text: "KEYBOARD-OK" };
@@ -56,14 +56,19 @@ function decide(body: any): { text?: string; call?: { id: string; name: string; 
   const tools = runtime === "codex"
     ? body.tools?.find((t: any) => t.name === "mcp__agent_bus")?.tools?.map((t: any) => t.name)
     : body.tools?.map((t: any) => t.function?.name?.replace(/^agent-bus_/, ""));
+  // OpenCode's Code Mode lists no MCP tool: they are JavaScript under
+  // tools["agent-bus"], run by its own execute tool.
+  const codeMode = runtime === "opencode" && !tools?.includes("ab_send") && tools?.includes("execute") && JSON.stringify(body.messages ?? []).includes('<server name=\\"agent-bus\\">');
   const id = `pong-${n}`;
   const output = toolOutput(body, id);
   if (output === undefined) {
-    if (!tools?.includes("ab_send")) { record.failure = "ab_send not declared"; return { text: `PONG-FAILED-${n}: the agent-bus tools are not available` }; }
+    if (!tools?.includes("ab_send") && !codeMode) { record.failure = "ab_send not declared"; return { text: `PONG-FAILED-${n}: the agent-bus tools are not available` }; }
     // The route the pushed message spells out, not one this fixture knows.
     const route = pushedRoute(last);
     if (!route?.to) throw new Error("pushed message spelled out no reply route: " + last.slice(0, 300));
-    return { call: { id, name: "ab_send", args: { ...route, text: `PONG-${ping[2]}` } } };
+    const args = { ...route, text: `PONG-${ping[2]}` };
+    if (codeMode) return { call: { id, name: "execute", args: { code: `return await tools["agent-bus"].ab_send(${JSON.stringify(args)})` }, native: true } };
+    return { call: { id, name: "ab_send", args } };
   }
   // Codex shows a tool's structured result in place of its text when it has one,
   // and the TypeScript face gives ab_send one: {"readers":N}.
@@ -71,12 +76,12 @@ function decide(body: any): { text?: string; call?: { id: string; name: string; 
   record.failure = output;
   return { text: `PONG-FAILED-${n}: ${output.slice(0, 200)}` };
 }
-function stream(item: { text?: string; call?: { id: string; name: string; args: unknown } }): Response {
+function stream(item: { text?: string; call?: { id: string; name: string; args: unknown; native?: boolean } }): Response {
   const seq = ++sequence;
   if (runtime === "opencode") {
     const id = `chatcmpl-${seq}`;
     const chunk = (delta: unknown, finish_reason: string | null = null) => ({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1000), model: "test", choices: [{ index: 0, delta, finish_reason }] });
-    const delta = item.call ? { role: "assistant", tool_calls: [{ index: 0, id: item.call.id, type: "function", function: { name: "agent-bus_" + item.call.name, arguments: JSON.stringify(item.call.args) } }] } : { role: "assistant", content: item.text };
+    const delta = item.call ? { role: "assistant", tool_calls: [{ index: 0, id: item.call.id, type: "function", function: { name: (item.call.native ? "" : "agent-bus_") + item.call.name, arguments: JSON.stringify(item.call.args) } }] } : { role: "assistant", content: item.text };
     return new Response([chunk(delta), chunk({}, item.call ? "tool_calls" : "stop")].map(e => `data: ${JSON.stringify(e)}\n\n`).join("") + "data: [DONE]\n\n", { headers: { "content-type": "text/event-stream" } });
   }
   const it: any = item.call
