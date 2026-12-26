@@ -33,9 +33,6 @@ const faceLines = launcher === "old" ? {
   restoring: runtime === "codex" ? "reloading the agent-bus MCP server" : "reconnecting the agent-bus MCP server",
   claudeHint: "to restore it, type /mcp in this session, select agent-bus and choose Reconnect",
   back: "the agent-bus MCP server is back; bus delivery resumed", backMs: 60000,
-  // Seen 2026-12-25 with Codex 0.180: the reload is sent and the face stays down.
-  // The check stays; the note names it where its failure is read.
-  knownRed: runtime === "codex" ? "known: the old launcher does not bring Codex 0.180's bus tools back" : "",
 } : {
   lost: `nobody reads ${name}; its messages wait, and ${live ? "this session may have no bus tools" : "its bus tools are started again"}`,
   // 45 s unread + one 5 s look + up to 5 s for that look's lookup = 55 s, rounded up.
@@ -43,7 +40,6 @@ const faceLines = launcher === "old" ? {
   restoring: "", // the lost line says it
   claudeHint: "type /mcp and connect agent-bus",
   back: `${name} is read again; its messages arrive`, backMs: 60000,
-  knownRed: "",
 };
 // How the launcher says to resume once the runtime's server has died
 // (old: launcher.ts resumeHint; new: internal/launcher/runtime.go resuming).
@@ -399,7 +395,7 @@ try {
     check(!(await owner.ls()).find(r => r.name === name)?.readers, "the inbox has no reader while the face is down");
     await followClaudeRecovery();
   } else if (faceLines.restoring) check(said(faceLines.restoring), "the launcher restores the face through the runtime");
-  await until(() => said(faceLines.back), `the launcher reports the face back${faceLines.knownRed ? ` (${faceLines.knownRed})` : ""}`, faceLines.backMs);
+  await until(() => said(faceLines.back), "the launcher reports the face back", faceLines.backMs);
   check(true, "the launcher reports bus delivery resumed");
   await reading();
   await exchange(4);
