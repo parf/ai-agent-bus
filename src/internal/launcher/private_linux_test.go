@@ -54,6 +54,7 @@ func TestTheProxysPasswordIsInPrivateFilesOnly(t *testing.T) {
 		{"a fork", fork, post("/fork", `{"id":"`+night+`"}`)},
 		{"a rename", h.File(), post("/rename", `{"name":"Desk"}`)},
 		{"a fork's name taken over", fork, func() {
+			handsOver(t)
 			next, err := OpenLocks(h.Bindings)
 			if err != nil {
 				t.Fatal(err)
