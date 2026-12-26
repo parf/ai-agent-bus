@@ -1,8 +1,8 @@
 {
   "asks": ["help-config", "help-secret", "help-json", "mcp", "status"],
   "description": "Put your AI in your Nextcloud Talk (NC Talk) conversations. Post and read messages, route replies to the right session and forward chosen conversations. Start with whoami, then post.",
-  "version": "1.0.4",
-  "released": "2026-12-25",
+  "version": "1.0.5",
+  "released": "2026-12-26",
   "command": "./nc-talk.ts",
   "form": "args",
   "serves": "itself",

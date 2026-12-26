@@ -1,5 +1,9 @@
 # nc-talk changelog
 
+## 1.0.5
+
+`read` says when the last 500 entries of a conversation hold no message from a person, instead of "no messages".
+
 ## 1.0.4
 
 Breaking: the agent is now #nc-talk, shown as Nextcloud Talk (NC Talk): records are #nc-talk/<instance>, the package, inventory key and forwarded topic are nc-talk, and the router is nc-talk-router; #talk is gone and no alias answers to it. TALK_USER and TALK_APP_PASSWORD stay; an instance moves with agent-busd rename-record while the daemon is stopped, plus a hand rename of its runner token file and agents.json entry, per the admin guide.

@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.40 — 2026-12-26
+
+#nc-talk read says when the last 500 entries of a conversation hold no message from a person.
+
 ## 1.1.39 — 2026-12-26
 
 What a session of ab-codex, ab-opencode or ab-agy still holds when its window is closed or it is ended goes to the next session of its name. ab-claude starts the launcher inside agent-bus on Linux.

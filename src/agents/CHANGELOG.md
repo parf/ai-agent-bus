@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.38 — 2026-12-26
+
+#nc-talk read says when the last 500 entries of a conversation hold no message from a person.
+
 ## 1.0.37 — 2026-12-25
 
 Breaking: #talk is renamed #nc-talk, shown as Nextcloud Talk (NC Talk), with no alias; its forwarded messages carry the topic nc-talk. Existing instances move with agent-busd rename-record, plus a hand rename of their runner token file and agents.json entry. Its Configuration now wants `#` in front of every conversation.
