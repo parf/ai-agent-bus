@@ -1,5 +1,9 @@
 # db changelog
 
+## 1.0.8
+
+For macOS the package is made for Apple silicon only.
+
 ## 1.0.7
 
 Its test fixtures take the gate lock under the bare name smoke-gate; nothing changes for callers.

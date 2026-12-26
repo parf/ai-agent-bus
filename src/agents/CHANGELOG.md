@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.39 — 2026-12-26
+
+The db agent is packed for Macs with Apple silicon only.
+
 ## 1.0.38 — 2026-12-26
 
 #nc-talk read says when the last 500 entries of a conversation hold no message from a person.

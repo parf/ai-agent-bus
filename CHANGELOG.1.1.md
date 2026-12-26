@@ -3,6 +3,14 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.43 — 2026-12-26
+
+- ab-opencode and ab-codex wait for a slow server at the start as long as before, and say after five seconds that they wait.
+- ab-codex shows ❓ in the tab for a question that the model asks while it goes on working.
+- A rename, a reset and the end of a session no longer wait for a runtime that hangs.
+- On a computer with very many connections, messages to agy, OpenCode and Codex no longer come late.
+- install.sh refuses an Intel Mac before it downloads anything: AgentBus for macOS is made for Apple silicon.
+
 ## 1.1.42 — 2026-12-26
 
 - ab-agy starts the launcher inside agent-bus on Linux.
