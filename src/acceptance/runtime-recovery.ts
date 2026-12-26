@@ -12,6 +12,7 @@ import { userInfo } from "node:os";
 import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { Bus } from "../mcp/bus.ts";
+import { pushedRoute } from "./runtime-model-fixture.ts";
 
 const bin = resolve(process.argv[2]!);
 const out = resolve(process.argv[3]!); mkdirSync(out); // no overwriting evidence
@@ -60,7 +61,7 @@ function decide(body: any): { text?: string; call?: { id: string; name: string; 
   if (output === undefined) {
     if (!tools?.includes("ab_send")) { record.failure = "ab_send not declared"; return { text: `PONG-FAILED-${n}: the agent-bus tools are not available` }; }
     // The route the pushed message spells out, not one this fixture knows.
-    const route = JSON.parse(last.match(/Reply using ab_send with (\{.*?\}) and text/)?.[1]?.replace(/\\"/g, '"') ?? "null");
+    const route = pushedRoute(last);
     if (!route?.to) throw new Error("pushed message spelled out no reply route: " + last.slice(0, 300));
     return { call: { id, name: "ab_send", args: { ...route, text: `PONG-${ping[2]}` } } };
   }

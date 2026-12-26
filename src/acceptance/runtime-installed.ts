@@ -11,6 +11,7 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync, copyFileSync, chmo
 import { resolve, join } from "node:path";
 import { randomBytes } from "node:crypto";
 import { Bus } from "../mcp/bus.ts";
+import { pushedRoute } from "./runtime-model-fixture.ts";
 
 const bin = resolve(process.argv[2]!);
 const out = resolve(process.argv[3]!); mkdirSync(out); // never overwrite evidence
@@ -48,7 +49,7 @@ function decide(body: any): Item {
   const id = `pong-${ping[1]}`, output = toolOutput(body, id);
   if (output === undefined) {
     // The route the pushed message spells out, not one this fixture knows.
-    const route = JSON.parse(last.match(/Reply using ab_send with (\{.*?\}) and text/)?.[1]?.replace(/\\"/g, '"') ?? "null");
+    const route = pushedRoute(last);
     if (!route?.to) throw new Error("pushed message spelled out no reply route: " + last.slice(0, 300));
     return { call: { id, name: "ab_send", args: { ...route, text: `PONG-${ping[1]}` } } };
   }

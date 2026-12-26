@@ -17,6 +17,7 @@ import { Database } from "bun:sqlite";
 import { Bus, defaultName } from "../mcp/bus.ts";
 import { Codex } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
+import { pushedRoute } from "./runtime-model-fixture.ts";
 
 const bin = resolve(process.argv[2]!);
 const out = resolve(process.argv[3]!); mkdirSync(out); // never overwrite evidence
@@ -82,7 +83,7 @@ async function decide(body: any): Promise<Item> {
   if (wanted && output === undefined) renames.push(toolOutput(body, `rename-${ping[1]}`)!);
   if (output === undefined) {
     // The route the pushed message spells out, not one this fixture knows.
-    const route = JSON.parse(last.match(/Reply using ab_send with (\{.*?\}) and text/)?.[1]?.replace(/\\"/g, '"') ?? "null");
+    const route = pushedRoute(last);
     if (!route?.to) throw new Error("pushed message spelled out no reply route: " + last.slice(0, 300));
     return { call: { id, name: "ab_send", args: { ...route, text: `PONG-${ping[2]}` } } };
   }

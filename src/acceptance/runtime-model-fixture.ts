@@ -104,3 +104,21 @@ export class RuntimeModelFixture {
     return new Response(events.map((event, sequence_number) => `event: ${event.type}\ndata: ${JSON.stringify({ ...event, sequence_number })}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
   }
 }
+
+// A name, topic or tag as a pushed message writes it: a plain token, or quoted
+// with only \", \\ and \uXXXX inside (labelled in src/mcp/messages.ts).
+const LABEL = String.raw`[A-Za-z0-9._:@#/+=-]+|"(?:[^"\\]|\\.)*"`;
+const ROUTE = new RegExp(`^Reply to (${LABEL})(?: · topic (${LABEL}))?(?: · tag (${LABEL}))?$`);
+const unlabel = (s: string): string => s.startsWith('"') ? JSON.parse(s) : s;
+
+/** The ab_send route a pushed message spells out on its "Reply to" line, from the
+ * runtime's user content as JSON; null when it has none. */
+export function pushedRoute(content: string): { to: string; topic?: string; tag?: string } | null {
+  const texts: string[] = [];
+  const walk = (v: unknown): void => { if (typeof v === "string") texts.push(v); else if (v && typeof v === "object") Object.values(v).forEach(walk); };
+  try { walk(JSON.parse(content)); } catch { texts.push(content); }
+  const line = texts.join("\n").split("\n").map(l => l.match(ROUTE)).findLast(Boolean);
+  if (!line) return null;
+  const [, to, topic, tag] = line;
+  return { to: unlabel(to), ...(topic && { topic: unlabel(topic) }), ...(tag && { tag: unlabel(tag) }) };
+}
