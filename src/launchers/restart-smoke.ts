@@ -156,6 +156,15 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
   check(`${runtime} restart cleanup leaves no runtime children`,alive().length===0);
   for(const pid of alive()) try{process.kill(pid,"SIGKILL");}catch{}
  };
+ // The end of a launcher that must not start its session again. A check that fails says which of its conditions did.
+ const ends=async(r:ReturnType<typeof launch>,name:string,ms:number,code:(c:number)=>boolean,kind:string)=>{
+  const from=Date.now(), done=await until(()=>r.proc.exitCode!==null,ms), took=Date.now()-from;
+  const seen=rows(r.file), starts=seen.filter(e=>e.kind===kind).length, again=r.output().includes("restarting in"), exit=r.proc.exitCode;
+  const ok=done && code(exit!) && starts===1 && !again;
+  check(`${runtime} ${name}`,ok);
+  if(!ok) console.log(`${done ? `ended after ${took} ms` : `not ended after ${took} ms, the limit`}; exit code ${exit}; ${starts} ${kind}, want 1; ${again ? "says" : "does not say"} that it restarts\n`
+   +`events: ${seen.map(e=>`${e.kind}+${e.at-from}`).join(" ")}\n${r.output()}`);
+ };
  const r=launch("three",["--restart=1"],{TEST_CRASH_SIGNAL:"1"});
  try {
   const ready=await until(()=>rows(r.file).filter(e=>e.kind==="identity").length>=3 || r.proc.exitCode!==null);
@@ -204,14 +213,12 @@ export async function restartChecks(launcher: string, cwd: string, env: NodeJS.P
  } finally {cancelReaders.abort();await Promise.all(readers);await stop(taken);}
  const clean=launch("clean",["--restart=1"],{TEST_EXIT:"0"});
  try {
-  const done=await until(()=>clean.proc.exitCode!==null,6000);
-  check(`${runtime} clean exit never restarts`,done && await clean.proc.exited===0 && rows(clean.file).filter(e=>e.kind==="identity").length===1 && !clean.output().includes("restarting in"));
+  await ends(clean,"clean exit never restarts",6000,c=>c===0,"identity");
  } finally {await stop(clean);}
  if(runtime!=="claude") {
   const server=launch("server",["--restart=1"],{TEST_KILL_SERVER:"1"});
   try {
-   const done=await until(()=>server.proc.exitCode!==null,6000);
-   check(`${runtime} background server exit ends without restart`,done && await server.proc.exited!==0 && !server.output().includes("restarting in") && rows(server.file).filter(e=>e.kind==="server-ready").length===1);
+   await ends(server,"background server exit ends without restart",6000,c=>c!==0,"server-ready");
   } finally {await stop(server);}
  }
 
