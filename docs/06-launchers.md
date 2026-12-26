@@ -586,20 +586,22 @@ Session control is private to its OS account. Launcher-owned Codex and OpenCode 
 
 </details>
 
-The launcher reports recovery or the action needed to reconnect:
+The launcher reports recovery or the action needed to reconnect. `<name>` is the session's bus name, `<dir>` its folder and `<id>` its runtime session:
 
-| Failure | What the session does |
-|---|---|
-| Graceful daemon restart; bus-child crash | Stays open and resumes by itself, under the same name and runtime session: push keeps asking after a short backoff, each tool call is its own request, and names and credentials are durable |
-| MCP face dies under Codex or OpenCode | The launcher reports the bus tools inactive and stops push, so new messages stay queued; it restarts the face through the runtime and reports delivery resumed |
-| MCP face dies under Claude | The launcher reports tools and channel inactive and says to type `/mcp`, select agent-bus and choose Reconnect; Claude owns its MCP servers |
-| Claude never starts the face, or lets it go and does not start it again | After 20 s with no running face, the launcher prints `NO BUS` with the `/mcp` and resume steps, and names the face's program when `PATH` has none that can run, and marks the tab 🔇; both clear when a face runs |
-| Face still down after 20 s; push inactive | The launcher prints the resume command for the same session |
-| Codex App Server or OpenCode server dies | The session ends; the launcher prints `ab-codex resume <id>` or `ab-opencode --session <id>`, which reopens the same session under the same name |
+| Failure | What the session does, `AB_LAUNCHER=new` | `old`, where it differs |
+|---|---|---|
+| Graceful daemon restart; bus-child crash | Stays open and resumes by itself, under the same name and runtime session: push keeps asking after a short backoff, each tool call is its own request, and names and credentials are durable | |
+| MCP face dies under Codex or OpenCode | Once nobody has read `<name>` for 45 s, the launcher prints `nobody reads <name>; its messages wait, and its bus tools are started again`, marks the tab 🔇 and asks the runtime for new bus tools. Messages stay queued. When the name is read again it prints `<name> is read again; its messages arrive` | At once it reports the bus tools inactive (`the agent-bus MCP server of this session stopped…`) and stops push, restarts the face through the runtime, and reports `the agent-bus MCP server is back; bus delivery resumed` |
+| MCP face dies under Claude | Once nobody has read `<name>` for 45 s: `nobody reads <name>; its messages wait, and this session may have no bus tools: type /mcp and connect agent-bus, or start again in <dir> to go on with this session, or resume it there with` `ab-claude --resume <id>`, and the tab is marked 🔇. Claude owns its MCP servers, so the launcher starts none | At once it reports tools and channel inactive and says to type `/mcp`, select agent-bus and choose Reconnect |
+| Claude never starts the face, or lets it go and does not start it again | The same line after 45 s with no reader | After 20 s with no running face, it prints `NO BUS` with the `/mcp` and resume steps, names the face's program when `PATH` has none that can run, and marks the tab 🔇; both clear when a face runs |
+| Codex or OpenCode tools still unread 45 s after they were started again | `nobody reads <name>; its messages wait, and this session may have no bus tools: start again in <dir> to go on with this session, or resume it there with` `ab-codex resume <id>` or `ab-opencode --session <id>`. A runtime that refuses the call first prints `the bus tools are not started again: <why>` | The resume command, once the face has been down for 20 s with push inactive |
+| Codex App Server or OpenCode server dies | The session ends with exit code 1: `the server behind this session has stopped; start again in <dir> to go on with this session, or resume it there with` `ab-codex resume <id>` or `ab-opencode --session <id>`. That reopens the same session under the same name | It prints `resume this session with` `ab-codex resume <id>` or `ab-opencode --session <id>` `in <dir>` |
 
 <details>
 <summary>How a lost face is noticed</summary>
 
+- `new` watches the bus, not the faces: every 5 s it asks whether `<name>` has a reader. While it holds a message for the session it counts the name as read; while the bus does not answer, the 45 s start again. Each line is said once, until the name is read again.
+- `old` watches the faces, as below.
 - The face runs under the runtime, not the launcher, and no runtime reports its death or restarts it unasked.
 - Each face leaves a mark in the launcher's private run directory and clears it when its runtime lets it go; a mark whose process is gone is a face that died.
 - A face Claude never starts, or lets go and never restarts, leaves no dead mark, so for Claude the launcher also counts running faces: none for 20 s, from start or since one last ran, is the alarm.
