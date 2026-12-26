@@ -199,7 +199,7 @@ try {
     const savedID = runtime === "claude" ? id : `${runtime === "codex" ? "codex" : "opencode"}-session`;
     writeFileSync(join(state, `${hash(`${runtime}:${savedID}`)}.json`), JSON.stringify({ name: savedName, base: savedName }), { mode: 0o600 });
     const overrides = runtime === "claude" ? ["--permission-mode", "plan"]
-      : runtime === "codex" ? ["-C", "codex path with spaces", "-a", "on-request", "-s", "read-only"]
+      : runtime === "codex" ? ["-C", "codex path with spaces", "-a", "on-request", "-s", "read-only", "-c", "features.mcp_lazy_stdio_startup=true"]
       : ["--dir", `${runtime} path with spaces`];
     let terminalOutput = "";
     const proc = Bun.spawn([launcher, ...overrides, "a prompt with spaces"], { cwd: runtime === "claude" ? cwd : dir,
@@ -224,6 +224,8 @@ try {
     if (runtime === "codex") check("Codex resolves a relative directory exactly once", allArgs.some(a => a.filter((v: string) => v === "-C").length === 1 && a[a.indexOf("-C") + 1] === cwd));
     if (runtime === "codex") {
       check("Codex asks the App Server to bind port zero", allArgs.some(a => a[0] === "app-server" && a[a.indexOf("--listen") + 1] === "ws://127.0.0.1:0"));
+      const late = (a: string[]) => a.filter(v => v.startsWith("features.mcp_lazy_stdio_startup="));
+      check("Codex starts its tool servers with the conversation, also against the person's option", allArgs.some(a => a[0] === "app-server" && late(a).join() === "features.mcp_lazy_stdio_startup=true,features.mcp_lazy_stdio_startup=false"));
       check("Codex rejects an unauthenticated runtime client", rows.some(r => r.kind === "runtime-denied" && r.data === 401));
       check("Codex TUI authenticates to its private server", rows.some(r => r.kind === "tui-authenticated"));
       check("Codex resumes quietly in the launch directory", allArgs.some(a => a.includes("resume") &&

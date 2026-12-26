@@ -1350,9 +1350,10 @@ test("an Ask AI Codex or OpenCode session gets the client face as the person ins
     `enabled=true,tool_timeout_sec=${CODEX_TOOL_TIMEOUT_SEC},default_tools_approval_mode="approve"}`);
   expect(askTable).not.toContain("session.json");
   expect(opencodeFaceServers(true, face, file, env)).toEqual({ "agent-bus-ask-ai-client": { type: "local", command: client, environment: {} } });
-  const [flag, table] = codexFaceArgs(false, face, file);
+  const [flag, table, ...more] = codexFaceArgs(false, face, file);
   expect(flag).toBe("-c");
   expect(table).toStartWith('mcp_servers.agent-bus={command="/opt/ab/agent-bus",args=["mcp"],env={AGENT_BUS_SESSION_FILE="/run/user/1/ab/session.json",AGENT_BUS_WAIT_FOR_SESSION_FILE="1"},enabled=true,');
+  expect(more).toEqual(["-c", "features.mcp_lazy_stdio_startup=false"]); // or a killed face does not come back on a reload
   expect(opencodeFaceServers(false, face, file)).toEqual({ "agent-bus": { type: "local", command: face, environment: { AGENT_BUS_SESSION_FILE: file } } });
   // The launcher hands both its own Ask AI switch, and builds no face entry any other way.
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
