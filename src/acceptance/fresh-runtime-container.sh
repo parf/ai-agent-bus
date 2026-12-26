@@ -112,7 +112,7 @@ else
   gate launch-claude 1800 runtime-launch claude /home/alice/login launch,failure
   gate names-claude 1200 runtime-launch claude /home/alice/login names
   gate recovery-claude 1200 runtime-recovery claude /home/alice/login
-  RECOVERY_LAUNCHER=new gate recovery-new-claude 1500 runtime-recovery claude /home/alice/login
+  RECOVERY_LAUNCHER=new gate recovery-new-claude 1200 runtime-recovery claude /home/alice/login
   rm -rf /home/alice/login /srv/ev/*/config
 fi
 # The node the gates ran beside is still the installed one, unharmed.
