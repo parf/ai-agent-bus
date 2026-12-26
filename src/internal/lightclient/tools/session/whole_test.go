@@ -213,6 +213,61 @@ func (w *whole) run(root string) {
 	fmt.Fprintln(in, `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 }
 
+// The answer comes later than an attachment is given to end, and the session works under
+// its new name meanwhile.
+func TestACallAnsweredLongAfterARename(t *testing.T) {
+	t.Parallel()
+	w := newWhole(t)
+	root, err := os.MkdirTemp("", "lcw-") // a socket's path must be short
+	check(t, err)
+	t.Cleanup(func() { os.RemoveAll(root) })
+	runs := filepath.Join(root, "runs", "one")
+	check(t, os.MkdirAll(runs, 0700))
+	w.file = filepath.Join(runs, "bus-env.json")
+	var addr string
+	launcher := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		w.session("#new@h", addr)
+		io.WriteString(rw, "registered as #new@h")
+	}))
+	t.Cleanup(launcher.Close)
+	addr = launcher.URL
+	w.session("#old@h", addr)
+	w.run(root)
+	peer := w.client("#peer@h")
+	fmt.Fprintln(w.in, `{"jsonrpc":"2.0","id":"open","method":"tools/call","params":{"name":"ab_call","arguments":{"to":"#peer@h","text":"question","wait":"60s"}}}`)
+	asked, err := peer.Consume(t.Context(), busclient.Read{Wait: 5 * time.Second})
+	if err != nil || asked == nil || asked.From != "#old@h" {
+		t.Fatalf("the peer was asked %+v, %v", asked, err)
+	}
+	if said := w.call("ab_rename", map[string]string{"name": "n"}); !strings.Contains(said, "registered as #new@h") {
+		t.Fatalf("renamed: %s", said)
+	}
+	renamed := time.Now()
+	_, err = peer.Send(t.Context(), protocol.Envelope{To: "#new@h", Topic: "t", Body: "to the new name"})
+	check(t, err)
+	w.until("> to the new name")
+	if said := w.call("ab_ls", nil); !strings.Contains(said, "#new@h") {
+		t.Errorf("a call under the new name: %s", said)
+	}
+	time.Sleep(time.Until(renamed.Add(6500 * time.Millisecond)))
+	if said := w.said(`"open"`); said != "" {
+		t.Fatalf("the open call ended before its answer: %s", said)
+	}
+	_, err = peer.Send(t.Context(), protocol.Envelope{To: asked.ReplyTo.Name, Topic: asked.ReplyTo.Topic, Tag: asked.ReplyTo.Tag, Body: "the answer"})
+	check(t, err)
+	if said := w.until(`"open"`); !strings.Contains(said, "the answer") {
+		t.Errorf("the open call got %s", said)
+	}
+}
+
+func TestEveryCallEndsBeforeAnOldAttachmentDoes(t *testing.T) {
+	for what, most := range map[string]time.Duration{"ab_call": callMost, "a big file": busclient.BigBudget(0, busclient.BigIdle)} {
+		if most >= backend.OpenWait {
+			t.Errorf("%s may take %s, and its attachment is cut after %s", what, most, backend.OpenWait)
+		}
+	}
+}
+
 func TestARenamedSessionReadsAndActsUnderItsNewNameAlone(t *testing.T) {
 	w := newWhole(t)
 	root, err := os.MkdirTemp("", "lcw-") // a socket's path must be short

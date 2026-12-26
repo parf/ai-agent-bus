@@ -275,6 +275,19 @@ func (f *fakeFace) Respond(ctx context.Context, m []byte) []byte {
 		case <-time.After(200 * time.Millisecond):
 		case <-ctx.Done():
 		}
+	case "wait": // for as long as text says, or its end
+		d, _ := time.ParseDuration(c.Text)
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+		}
+	case "later": // save, a moment after a rename
+		select {
+		case <-time.After(400 * time.Millisecond):
+		case <-ctx.Done():
+		}
+		k, v, _ := strings.Cut(c.Text, "=")
+		out = fmt.Sprint(f.s.Save(link.Change{Key: k, Value: []byte(v)}))
 	case "linger": // a call that takes a moment to notice its end
 		<-ctx.Done()
 		time.Sleep(500 * time.Millisecond)

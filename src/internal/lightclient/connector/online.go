@@ -1,6 +1,7 @@
 package connector
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -93,55 +94,23 @@ func (p *peer) write(ctx context.Context, writes <-chan writeFrame, done chan<- 
 }
 
 func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut error) {
-	defer p.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// Interrupt a read in the middle of a message when stdin closes.
-	stop := context.AfterFunc(ctx, func() {
-		_ = p.SetReadDeadline(time.Now())
-		_ = p.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-	})
-	defer stop()
-	writes := make(chan writeFrame)
-	done := make(chan struct{})
-	go p.write(ctx, writes, done)
-	defer func() {
-		detach := ctx.Err() != nil
-		cancel()
-		_ = p.SetWriteDeadline(time.Now().Add(100 * time.Millisecond))
-		<-done
-		if detach {
-			p.detach()
-		}
-	}()
-	frames := make(chan link.Piece)
+	on := p.open(ctx)
+	defer func() { on.close() }()
+	olds := &olds{frames: make(chan oldFrame)}
+	defer olds.close()
 	handed := make(chan delivery, 1)
-	resume := make(chan struct{})
-	go p.read(ctx, frames, resume)
-	c := p.wire
+	inHand := false // a delivery that the launcher has not taken yet
 	quiet, replaying := false, s.greeted
-	// One waiting request and Quiet, plus at most one delivery and
-	// all 64 backend request slots awaiting confirmation.
-	queue := make([]writeFrame, 0, 2+1+64)
-	enqueue := func(write writeFrame) error {
-		if len(queue) == cap(queue) {
-			return link.ErrProtocol
-		}
-		queue = append(queue, write)
-		return nil
-	}
-	message := func(line []byte) error {
-		return enqueue(func() error { return c.Message(line) })
-	}
-	confirm := func(seq uint64) error {
-		return enqueue(func() error { return c.Confirm(seq) })
-	}
 	if replaying {
-		_ = message(s.initialize)
+		_ = on.message(s.initialize)
 	} else if q := s.startup; q != nil {
 		s.track(*q)
-		_ = message(q.line)
+		_ = on.message(q.line)
 	}
+	var move nextMove
+	defer func() { move.giveUp() }()
 	var waiting backlog
 	defer func() {
 		if errOut == nil {
@@ -153,17 +122,17 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 		}
 	}()
 	for {
-		if len(waiting.calls) > 0 && len(s.pending) < maxPending && len(queue) == 0 {
+		if len(waiting.calls) > 0 && len(s.pending) < maxPending && len(on.queue) == 0 {
 			q := waiting.remove(0)
 			s.track(q)
-			_ = message(q.line)
+			_ = on.message(q.line)
 		}
 		var err error
 		var send chan writeFrame
 		var next writeFrame
 		var input <-chan request
-		if len(queue) > 0 {
-			send, next = writes, queue[0]
+		if len(on.queue) > 0 {
+			send, next = on.writes, on.queue[0]
 		} else {
 			input = s.requests
 		}
@@ -171,9 +140,38 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 		case <-ctx.Done():
 			return "", nil
 		case send <- next:
-			copy(queue, queue[1:])
-			queue[len(queue)-1] = nil
-			queue = queue[:len(queue)-1]
+			on.sent()
+		case <-move.after:
+			move.after = nil
+			if len(s.pending) > 0 && !inHand && s.renamed() {
+				move.begin(ctx, s, 0)
+			}
+		case r := <-move.done:
+			move.done = nil
+			move.stop()
+			if r.peer == nil {
+				if move.over {
+					if !olds.open() || !r.code.Retry() {
+						return move.code, nil
+					}
+					s.downReason = r.reason()
+					if err := s.notice(s.downReason); err != nil {
+						return "", err
+					}
+					move.begin(ctx, s, min(5*time.Second, max(firstRetry, move.delay*2)))
+				}
+				continue // the old connection ends as after any planned stop
+			}
+			s.name = cmp.Or(r.name, s.name)
+			s.block = move.state()
+			if !move.over {
+				olds.add(ctx, on, s.pending)
+			}
+			move, quiet, replaying = nextMove{}, false, true
+			on = r.peer.open(ctx)
+			_ = on.message(s.initialize)
+		case f := <-olds.frames:
+			err = s.old(ctx, olds, f)
 		case q := <-input:
 			switch {
 			case q.cancelID != "":
@@ -181,7 +179,12 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 					waiting.remove(i)
 				}
 				s.track(q)
-				err = message(q.line)
+				if o := olds.of(q.cancelID); o != nil {
+					delete(o.calls, q.cancelID)
+					o.later(func() error { return o.wire.Message(q.line) })
+				} else if !move.over {
+					err = on.message(q.line)
+				}
 			case quiet || replaying:
 				err = s.down(q)
 			case q.code != 0:
@@ -197,14 +200,33 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 				}
 			default:
 				s.track(q)
-				err = message(q.line)
+				err = on.message(q.line)
 			}
 		case d := <-handed:
-			err = s.delivered(d, confirm)
-		case frame, ok := <-frames:
+			inHand = false
+			err = s.delivered(d, on.confirm)
+		case frame, ok := <-on.frames:
+			if end, ended := ending(frame, ok, quiet); ended && (move.done != nil || olds.open() && end.Retry()) {
+				// The next connection is on its way, or has to come from here:
+				// outside, the calls of the earlier ones would end too.
+				move.over, move.code = true, end
+				on.close()
+				on.frames, on.queue = nil, nil
+				quiet, inHand, handed = true, false, make(chan delivery, 1)
+				if err = s.fail(olds.rest(s.pending)); err == nil && move.done == nil {
+					move.after = nil
+					delay := time.Duration(0)
+					if end != link.CodeStopping { // as it is said outside
+						delay, err = firstRetry, s.notice(unavailable)
+					}
+					move.begin(ctx, s, delay)
+				}
+				break
+			}
 			if !ok {
 				return link.CodeFault, nil
 			}
+			c := on.wire
 			switch frame.Type {
 			case link.TypeState:
 				var change link.Change
@@ -213,7 +235,8 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 					err = s.block.Apply(change)
 				}
 			case link.TypeDeliver:
-				err = s.deliver(ctx, c, frame, handed, confirm)
+				inHand = s.handed
+				err = s.deliver(on.ctx, c, frame, handed, on.confirm)
 			case link.TypeMessage:
 				err = s.write(append(frame.Data, '\n'))
 			case link.TypeAnswer:
@@ -222,17 +245,26 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 					return link.CodeFault, nil
 				}
 				if replaying {
-					err = s.finishReplay(c, answer, quiet, message)
+					err = s.finishReplay(c, answer, quiet, on.message)
 					replaying = false
+				} else if olds.of(requestID(answer.ID)) != nil {
+					err = discard(c)
 				} else {
-					err = s.answer(c, answer, confirm)
+					err = s.answer(c, answer, on.confirm)
 				}
 			case link.TypeStopping:
 				quiet = true
 				if err := waiting.refuse(s, unavailable); err != nil {
 					return "", err
 				}
-				err = enqueue(func() error { return c.Signal(link.TypeQuiet) })
+				err = on.enqueue(func() error { return c.Signal(link.TypeQuiet) })
+				switch {
+				case !s.greeted || s.startup != nil:
+				case olds.open() && s.renamed(): // by its end theirs would go too
+					move.begin(ctx, s, 0)
+				default:
+					move.after = time.After(besideAfter)
+				}
 			case link.TypeBye:
 				if !quiet {
 					return link.CodeFault, nil
@@ -245,7 +277,7 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 			}
 			if err == nil {
 				select {
-				case resume <- struct{}{}:
+				case on.resume <- struct{}{}:
 				case <-ctx.Done():
 					return "", nil
 				}
@@ -258,6 +290,17 @@ func (s *session) online(ctx context.Context, p *peer) (code link.Code, errOut e
 			return link.CodeFault, nil
 		}
 	}
+}
+
+// ending says whether a frame, or none, is a connection's end, and what it means.
+func ending(p link.Piece, ok, quiet bool) (link.Code, bool) {
+	switch {
+	case ok && p.Type == link.TypeBye && quiet:
+		return link.CodeStopping, true
+	case ok && p.Type == link.TypeRefused:
+		return refusal(p), true
+	}
+	return link.CodeFault, !ok || p.Type == link.TypeBye
 }
 
 // State updates can precede the answer to the private initialize call.

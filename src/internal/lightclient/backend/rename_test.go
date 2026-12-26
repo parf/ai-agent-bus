@@ -122,3 +122,150 @@ func TestAMessageInHandOutlivesAPauseThatFailed(t *testing.T) {
 		t.Errorf("the log: %s", b.log)
 	}
 }
+
+// moved has s, whose attachment is ending, attach under another name beside it, as a
+// connector does with a call still open. The old connection stays with the caller.
+func moved(t *testing.T, bus *fakeBus, b *Backend, s *session, name string) *session {
+	t.Helper()
+	s.ask("pause", "5s")
+	s.ask("reattach", "")
+	n := connector(t, bus, name)
+	n.a.Attachment = s.a.Attachment
+	for _, c := range s.block.Entries() {
+		if err := n.block.Apply(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n.attach(b.opts.Place); n.refused != nil {
+		t.Fatalf("beside the old one: %+v", n.refused)
+	}
+	return n.initialized()
+}
+
+func TestACallOpenAtARenameGoesOnUnderTheOldName(t *testing.T) {
+	bus := newBus(t, "#a@h", "#b@h")
+	b := serve(t, func(o *Options) { o.moveWait = 300 * time.Millisecond })
+	a := connector(t, bus, "#a@h").attach(b.place).initialized()
+	other := connector(t, bus, "#a@h")
+	open := a.request("wait", "900ms") // three times as long as an unanswered move
+	n := moved(t, bus, b.Backend, a, "#b@h")
+	bus.send("#b@h", "m1")
+	eventually(t, "m1", func() bool { return n.seen() == "m1" })
+	if got := n.ask("name", ""); got != `"#b@h"` {
+		t.Errorf("the new connection is %s", got)
+	}
+	// The old name is free for anybody, and its call goes on.
+	if other.attach(b.place).initialized(); other.refused != nil {
+		t.Fatalf("the old name: %+v", other.refused)
+	}
+	bus.send("#a@h", "m2")
+	eventually(t, "m2", func() bool { return other.seen() == "m2" })
+	eventually(t, "the call's answer", func() bool { got, ok := a.answer(open); return ok && got == `"#a@h"` })
+	if a.wait("the end of the old connection", a.closed); !a.bye || a.refused != nil {
+		t.Errorf("bye %v, refused %+v", a.bye, a.refused)
+	}
+	if n.ask("name", ""); a.seen() != "" {
+		t.Errorf("the old connection was shown %s", a.seen())
+	}
+}
+
+func TestWhatACallLearnsAfterARenameIsTheNewConnections(t *testing.T) {
+	bus := newBus(t, "#a@h", "#b@h")
+	b := serve(t, nil)
+	a := connector(t, bus, "#a@h").attach(b.place).initialized()
+	open := a.request("later", "note=kept")
+	n := moved(t, bus, b.Backend, a, "#b@h")
+	eventually(t, "it is saved", func() bool { _, ok := a.answer(open); return ok })
+	if got := n.ask("state", "note"); got != `"kept true"` {
+		t.Errorf("the new connection has %s", got)
+	}
+	if v, _ := n.block.Get("note"); string(v) != "kept" {
+		t.Errorf("its connector keeps %q", v)
+	}
+}
+
+// The attachment between has nothing open and is gone before the next one is there,
+// under another name or, after a rename that failed, under the same.
+func TestWhatACallLearnsPassesAnAttachmentThatHasGone(t *testing.T) {
+	for _, name := range []string{"#c@h", "#b@h"} {
+		bus := newBus(t, "#a@h", "#b@h", "#c@h")
+		b := serve(t, nil)
+		first := connector(t, bus, "#a@h").attach(b.place).initialized()
+		open := first.request("later", "note=kept")
+		second := moved(t, bus, b.Backend, first, "#b@h")
+		second.ask("pause", "5s")
+		second.ask("reattach", "")
+		second.wait("the end of the second connection", second.closed)
+		eventually(t, "it is gone", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.sessions) == 0 })
+		third := connector(t, bus, name)
+		third.a.Attachment = first.a.Attachment
+		if third.attach(b.place).initialized(); third.refused != nil {
+			t.Fatalf("%s: %+v", name, third.refused)
+		}
+		if _, ok := first.answer(open); ok {
+			t.Fatal("the call was over too soon for this test")
+		}
+		eventually(t, "it is saved", func() bool { _, ok := first.answer(open); return ok })
+		if got := third.ask("state", "note"); got != `"kept true"` {
+			t.Errorf("%s has %s", name, got)
+		}
+		if v, _ := third.block.Get("note"); string(v) != "kept" {
+			t.Errorf("the connector of %s keeps %q", name, v)
+		}
+	}
+}
+
+func TestACallThatNeverEndsIsCutAtItsLimit(t *testing.T) {
+	bus := newBus(t, "#a@h", "#b@h")
+	b := serve(t, func(o *Options) { o.moveWait, o.openWait = 200*time.Millisecond, time.Second })
+	a := connector(t, bus, "#a@h").attach(b.place).initialized()
+	a.request("stuck", "")
+	began := time.Now()
+	n := moved(t, bus, b.Backend, a, "#b@h")
+	a.wait("the end of the old connection", a.closed)
+	if took := time.Since(began); a.bye || took < 800*time.Millisecond || took > 2500*time.Millisecond {
+		t.Errorf("bye %v after %s", a.bye, took)
+	}
+	if got := n.ask("name", ""); got != `"#b@h"` {
+		t.Errorf("the new connection is %s", got)
+	}
+	eventually(t, "nothing of it is kept", func() bool { b.mu.Lock(); defer b.mu.Unlock(); return len(b.moved) == 0 })
+}
+
+// Back to a name whose call is still open: that call goes on, and what the bus hands
+// the newcomer is not touched by the old connection's end.
+func TestARenameBackLeavesTheFirstCallAlone(t *testing.T) {
+	bus := newBus(t, "#a@h", "#b@h")
+	b := serve(t, nil)
+	first := connector(t, bus, "#a@h").attach(b.place).initialized()
+	open := first.request("wait", "900ms")
+	second := moved(t, bus, b.Backend, first, "#b@h")
+	third := moved(t, bus, b.Backend, second, "#a@h")
+	third.cut = holding
+	bus.send("#a@h", "m1")
+	eventually(t, "m1", func() bool { return third.seen() == "m1" })
+	eventually(t, "the first call's answer", func() bool { got, ok := first.answer(open); return ok && got == `"#a@h"` })
+	first.wait("the end of the first connection", first.closed)
+	if h := b.waiting(holder{identity{third.a.Addr, "#a@h"}, third.a.Attachment}); h == nil || !h.cut.IsZero() {
+		t.Errorf("the message in the third one's hand: %+v", h)
+	}
+	_ = third.conn.Confirm(1)
+	if got := third.ask("name", ""); got != `"#a@h"` {
+		t.Errorf("the third is %s", got)
+	}
+}
+
+func TestAPlannedStopEndsAnOldConnectionToo(t *testing.T) {
+	bus := newBus(t, "#a@h", "#b@h")
+	b := serve(t, func(o *Options) { o.StopWait = 500 * time.Millisecond })
+	a := connector(t, bus, "#a@h").attach(b.place).initialized()
+	a.request("stuck", "")
+	n := moved(t, bus, b.Backend, a, "#b@h")
+	began := time.Now()
+	b.stop()
+	n.wait("the end of the new connection", n.closed)
+	a.wait("the end of the old connection", a.closed)
+	if took := time.Since(began); took > 2*time.Second {
+		t.Errorf("it took %s", took)
+	}
+}

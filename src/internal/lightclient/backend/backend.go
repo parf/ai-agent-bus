@@ -96,7 +96,7 @@ type Options struct {
 	HeldGrace time.Duration
 	Log       io.Writer
 
-	endWait, readSure, moveWait time.Duration // the constants, unless a test says otherwise
+	endWait, readSure, moveWait, openWait time.Duration // the constants, unless a test says otherwise
 }
 
 // identity is a name on one bus, as that bus confirmed it for the token presented.
@@ -138,6 +138,7 @@ type Backend struct {
 	quiet    time.Time               // since when there is no connection
 	sessions map[identity]*Session   // who reads each inbox
 	beside   map[identity][]*Session // the other connectors of such a session (beside.go)
+	moved    map[*Session]bool       // no longer of their name, and with calls still open (rename.go)
 	owed     map[identity]string     // what the bus is to hear is done with (owed.go)
 	held     map[holder]*held
 	wake     chan struct{} // conns or held changed
@@ -175,11 +176,14 @@ func New(o Options) *Backend {
 	if o.moveWait <= 0 {
 		o.moveWait = moveWait
 	}
+	if o.openWait <= 0 {
+		o.openWait = OpenWait
+	}
 	if o.Log == nil {
 		o.Log = io.Discard
 	}
 	return &Backend{opts: o, peer: link.PeerUID, quiet: time.Now(),
-		sessions: map[identity]*Session{}, beside: map[identity][]*Session{}, owed: map[identity]string{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
+		sessions: map[identity]*Session{}, beside: map[identity][]*Session{}, moved: map[*Session]bool{}, owed: map[identity]string{}, held: map[holder]*held{}, wake: make(chan struct{}, 1)}
 }
 
 // Run serves the listening socket this process was started with, until it has
@@ -277,6 +281,9 @@ func (b *Backend) Serve(ctx context.Context, l *net.UnixListener) error {
 		}
 		for _, beside := range b.beside {
 			sessions = append(sessions, beside...)
+		}
+		for s := range b.moved {
+			sessions = append(sessions, s)
 		}
 		b.mu.Unlock()
 		if cutOff {

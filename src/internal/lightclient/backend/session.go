@@ -70,6 +70,7 @@ type Session struct {
 	elsewhere atomic.Bool // somebody else reads its inbox
 	followed  atomic.Bool // it is replaced by a connector of its own session
 	reading   bool        // its inbox is being read; under b.mu
+	left      bool        // it is torn down; under b.mu
 	parting   bool        // it is leaving its name with all of its session (part); under b.mu
 
 	work    sync.WaitGroup // requests being answered, and the inbox loop
@@ -83,6 +84,8 @@ type Session struct {
 
 	stateMu sync.Mutex // orders what is sent as state with what is kept of it
 	state   link.Block
+	next    atomic.Pointer[Session] // has this one's state and its place since a rename; set under stateMu
+	moved   chan struct{}           // closed when next has them
 
 	seqs      atomic.Uint64 // deliveries, and answers to confirm, so far
 	awaiting  atomic.Uint64 // the delivery sent and not confirmed, or 0
@@ -161,7 +164,7 @@ func (b *Backend) admit(c *net.UnixConn, conn *link.Conn) (s *Session, err error
 	}
 	s = &Session{b: b, attach: a, conn: conn, gone: func() bool { return hungUp(c) }, ready: make(chan struct{}), quiet: make(chan struct{}),
 		greeted: make(chan struct{}), turn: make(chan struct{}), unread: make(chan struct{}), read: make(chan struct{}), slots: make(chan struct{}, inFlight),
-		ended: make(chan struct{}), confirmed: make(chan struct{}, 1), answers: map[uint64]chan bool{},
+		moved: make(chan struct{}), ended: make(chan struct{}), confirmed: make(chan struct{}, 1), answers: map[uint64]chan bool{},
 		dropped: map[uint64]bool{}, asks: map[string]*followUp{}}
 	if a.Attachment == "" || len(a.Attachment) > 128 {
 		return nil, refuse(link.CodeFault, "an attach without its connector's id")
@@ -308,7 +311,10 @@ func (s *Session) tearDown(c *net.UnixConn) {
 	default:
 	}
 	s.b.mu.Lock()
-	if h := s.b.held[s.holder()]; h != nil {
+	s.left = true
+	moved := s.b.moved[s]
+	delete(s.b.moved, s)
+	if h := s.b.held[s.holder()]; h != nil && !moved { // else it is another session's by now
 		if h.cut = time.Now(); replaced && !s.followed.Load() { // it does not come back for it
 			s.b.lose(s.holder(), true)
 		} else if s.attach.ControlAddr != "" {
@@ -455,6 +461,9 @@ func (s *Session) restored() error {
 		if err := s.save(link.Change{Key: deliveredKey, Value: mark(nothing)}); err != nil {
 			return err
 		}
+	}
+	if err := s.succeed(); err != nil {
+		return err
 	}
 	s.face = s.b.opts.Face(s)
 	s.work.Add(1)
@@ -797,6 +806,9 @@ func (s *Session) allowed(changes []link.Change) error {
 func (s *Session) save(c link.Change) error {
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
+	if next := s.next.Load(); next != nil {
+		return next.save(c)
+	}
 	if err := s.state.Apply(c); err != nil {
 		return err
 	}
@@ -823,6 +835,7 @@ func (s *Session) Save(c link.Change) error {
 // State is one entry of the session's state: this connector's, or else that of the one
 // that reads the inbox, where the messages pushed to the session left theirs.
 func (s *Session) State(key string) ([]byte, bool) {
+	s = s.latest()
 	if v, ok := s.own(key); ok {
 		return v, true
 	}
@@ -837,6 +850,7 @@ func (s *Session) own(key string) ([]byte, bool) {
 
 // Entries is the session's state, oldest first.
 func (s *Session) Entries() []link.Change {
+	s = s.latest()
 	s.stateMu.Lock()
 	defer s.stateMu.Unlock()
 	return s.state.Entries()

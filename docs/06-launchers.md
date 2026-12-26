@@ -561,7 +561,7 @@ For `AGENT_BUS_LIGHT`:
 |---|---|
 | Background process | After an update, start a session again with its launcher to be sure it gets the new version. Each leaves a minute after its last session. If it holds a message whose delivery was never confirmed, it stays for up to an hour |
 | Planned stop | It gives work in hand at most 30 seconds, then cuts it off |
-| Rename | It waits up to 15 seconds for a message that is being delivered; if that takes longer, nothing is renamed and the message still arrives. A call still running 5 seconds later is cut, and its outcome is reported as unknown |
+| Rename | It waits up to 15 seconds for a message that is being delivered; if that takes longer, nothing is renamed and the message still arrives. A call still running goes on under the old name and is answered. If the rename fails, a call still running 5 seconds later is cut, and its outcome is reported as unknown |
 | Redirecting Service | A redirect to another scheme, host or port is refused, `http` to `https` included. Put the final address in the Service's record |
 | Private certificate authority | An `https` card or Service signed by one needs that authority in the system's certificate store. The light client reads no `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`; the usual client needs one of them, because it does not read the system's store |
 | HTTP proxy | The light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment, except for [this machine's own addresses](#smart-launchers) |

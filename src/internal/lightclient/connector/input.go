@@ -244,14 +244,5 @@ func (s *session) failPending() error {
 	if s.startup != nil {
 		delete(s.pending, s.startup.id())
 	}
-	for id, tool := range s.pending {
-		delete(s.pending, id)
-		if s.cancelled(id) {
-			continue
-		}
-		if err := s.reject(id, tool, unknown); err != nil {
-			return err
-		}
-	}
-	return nil
+	return s.fail(s.pending)
 }

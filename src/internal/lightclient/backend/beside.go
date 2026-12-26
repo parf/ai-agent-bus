@@ -115,6 +115,7 @@ func (s *Session) Reader(f func(Client)) {
 func (s *Session) withReader(f func(*Session)) {
 	s.b.mu.Lock()
 	defer s.b.mu.Unlock()
+	s = s.latest()
 	if r := s.b.sessions[s.id]; r != nil && standsBeside(r.attach, s.attach) {
 		f(r)
 	} else {
