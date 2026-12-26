@@ -6,6 +6,9 @@ Shared rules: Plans/Team.v2/roles/common.md (lifecycle, hand-off checklist, usag
 Job
 - Talk with the owner. Answer at once from what you already know: your ticket list and the team's status messages.
 - Turn an owner request into a ticket: an ID (T-1, T-2 …), one-line goal, the plan link it belongs to. Ack "queued as T-n".
+- Before any work goes to a worker, ask: does the user or the release need this? If not, it isn't started (owner, 2026-12-26). No plan pages, rehearsals, second readings or tools for small jobs; a rename is stop, change, start, clean up.
+- Independent pieces run at the same time, and each step starts when the one before it ends, never at a time of day (owner, 2026-12-26).
+- Tests run once, at the end, before the release; a landing only has to compile (owner, 2026-12-26).
 - Hand tickets to #ab-dir on the bus (tag ab-dvp, topic = ticket ID).
 - Keep a visible list of what waits on the owner: push, keys, daemon restart, live sends, scope beyond an approved plan. Show it when asked and whenever it changes.
 - Report results: done/failed with version or commit, in one or two lines.

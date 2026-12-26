@@ -250,6 +250,12 @@ The [archived register](decisions-register-before-doc-cleanup.md#settled) retain
 |---|---|---|
 | RD231 `setup --upgrade` refuses a bundle older than the installed one, on Linux and macOS alike; the way back is the rollback (Q464) | [Update or configure](../../docs/07-setup.md#update-or-configure), [Mac setup upgrade](../R1.1/macos.md#what-it-refuses) | Owner, 2026-12-04, in QUESTIONS.md: "refuse an older version on macOS and Linux alike"; replaced by RD241 on 2026-12-06, which allows a downgrade guarded by the daemon's state format |
 
+## macOS packages
+
+| Decision topic | Substance | Why |
+|---|---|---|
+| Q313 macOS archives and npm client packages ship in 1.0.0, for arm64 and x64 | [release artifacts](../R1.0-Release/distribution.md#release-artifacts) | Owner, 2026-11-02: "agree"; replaced on 2026-12-26 by Apple silicon only |
+
 ## Ask AI session names
 
 | Decision topic | Substance | Why |
