@@ -105,8 +105,9 @@ export class RuntimeModelFixture {
   }
 }
 
-// A name, topic or tag as a pushed message writes it: a plain token, or quoted
-// with only \", \\ and \uXXXX inside (labelled in src/mcp/messages.ts).
+// A name, topic or tag as a pushed message writes it: a plain token (PLAIN, plain),
+// or quoted with only \uXXXX escapes (ascii() in src/mcp/messages.ts and in
+// internal/lightclient/delivery/messages.go).
 const LABEL = String.raw`[A-Za-z0-9._:@#/+=-]+|"(?:[^"\\]|\\.)*"`;
 const ROUTE = new RegExp(`^Reply to (${LABEL})(?: · topic (${LABEL}))?(?: · tag (${LABEL}))?$`);
 const unlabel = (s: string): string => s.startsWith('"') ? JSON.parse(s) : s;
