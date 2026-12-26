@@ -3,6 +3,13 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.44 — 2026-12-26
+
+- ab-codex starts the new launcher by default on Linux, as the other three do; AB_LAUNCHER=old starts the one before.
+- A program with a client library works again in the shell of an ab-claude or ab-agy session: the session's token is in its environment.
+- The launchers start without a bus and without HOME, use their own agent-bus when the one on PATH is missing or too old, take --restart with any option, and start Codex 0.151 to 0.153 with a warning.
+- npm packages for macOS are for Apple silicon only. On an Intel Mac do not update npm: every command then names 1.1.15, the last version there, and how to bring it back.
+
 ## 1.1.43 — 2026-12-26
 
 - ab-opencode and ab-codex wait for a slow server at the start as long as before, and say after five seconds that they wait.
