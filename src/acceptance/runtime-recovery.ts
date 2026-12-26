@@ -172,7 +172,9 @@ function runtimeSessions(): string[] {
     const db = join(home, "data/opencode/opencode.db");
     if (!existsSync(db)) return [];
     const h = new Database(db, { readonly: true });
-    try { return (h.query("select id from session where parent_id is null").all() as { id: string }[]).map(r => r.id).sort(); } finally { h.close(); }
+    // OpenCode 2 keeps its sessions in session_v2; earlier versions in session.
+    const table = h.query("select name from sqlite_master where type = 'table' and name = 'session_v2'").get() ? "session_v2" : "session";
+    try { return (h.query(`select id from ${table} where parent_id is null`).all() as { id: string }[]).map(r => r.id).sort(); } finally { h.close(); }
   }
   const dir = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
   return existsSync(dir) ? readdirSync(dir).filter(f => /^[0-9a-f-]{36}\.jsonl$/.test(f)).map(f => f.slice(0, -6)).sort() : [];
