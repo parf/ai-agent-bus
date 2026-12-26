@@ -69,20 +69,16 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 		}
 		return f.RunPlain(start, err), nil // which refuses all but ErrNoBus
 	}
-	tools, err := launcher.BusTools(os.Environ(), "opencode")
-	if err != nil {
-		return 1, err
-	}
 	claim, err := launcher.NewClaim("opencode", addr, home)
 	if err != nil {
 		return 1, err
 	}
 	defer claim.Owner.Close()
-	runtime, err := prepare(claim, program, tools, args, f.Warn)
+	runtime, err := prepare(claim, program, args, f.Warn)
 	if err != nil {
 		return 1, errors.Join(err, claim.Locks.Close())
 	}
-	return f.Run(claim, tools, runtime), nil
+	return f.Run(claim, launcher.BusTools, runtime), nil
 }
 
 // plain is the start on a machine without a bus.
@@ -102,7 +98,7 @@ func plain(program string, args []string) (launcher.Plain, error) {
 	return opencode.Plain(program, dir, options, own, os.Environ()), nil
 }
 
-func prepare(claim *launcher.Claim, program, tools string, args []string, warn func(string)) (*opencode.Runtime, error) {
+func prepare(claim *launcher.Claim, program string, args []string, warn func(string)) (*opencode.Runtime, error) {
 	args, err := claim.Begin(args, os.Environ())
 	if err != nil {
 		return nil, err
@@ -120,5 +116,5 @@ func prepare(claim *launcher.Claim, program, tools string, args []string, warn f
 		}
 	}
 	claim.AskFor(own.Session)
-	return opencode.NewRuntime(program, claim.Cwd, slices.Concat(own.Rest, claim.Options.Prompt), os.Environ(), []string{tools, "connector"}, warn), nil
+	return opencode.NewRuntime(program, claim.Cwd, slices.Concat(own.Rest, claim.Options.Prompt), os.Environ(), warn), nil
 }

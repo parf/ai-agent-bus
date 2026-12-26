@@ -40,36 +40,67 @@ func LightPlugin(configHome string) error {
 	return nil
 }
 
-// BusTools finds the agent-bus on env's PATH, which the runtime starts as the
-// session's bus tools.
-func BusTools(env []string, runtime string) (string, error) {
-	program, err := lookIn(env, "agent-bus")
-	if err != nil {
-		return "", fmt.Errorf("%w%s", err, without(runtime))
+// BusTools as Run's face is the agent-bus that the session has as its bus tools.
+const BusTools = "agent-bus"
+
+// ownProgram is this launcher's program when it is agent-bus itself, or "": a
+// launcher that was built alone has no bus tools. It is where the program is, so
+// a build that replaces it there while the session runs is used too. A test sets it.
+var ownProgram = func() string {
+	if own, err := os.Executable(); err == nil && filepath.Base(own) == BusTools {
+		return own
 	}
-	return program, nil
+	return ""
 }
 
-func without(runtime string) string {
-	return fmt.Sprintf("; AB_LAUNCHER=old ab-%s starts without it", runtime)
+// programWait is how long an agent-bus has for the questions of serves. After
+// programSlow the person is told what the start waits for. A test waits less.
+var programWait, programSlow = 15 * time.Second, 2 * time.Second
+
+// busTools gives the program of the session's bus tools: the agent-bus on env's PATH,
+// or this launcher's own when that one is missing or cannot serve the session. A
+// plugin starts it by its name, so then path is what has to be the session's PATH, with
+// a folder in dir first that has nothing but the own program; else it is "".
+func busTools(ctx context.Context, env []string, runtime, version, dir string, warn func(string)) (program, path string, err error) {
+	if program, err = lookIn(env, BusTools); err == nil {
+		err = serves(ctx, program, env, runtime, version, warn)
+	}
+	if err == nil {
+		return program, "", nil
+	}
+	old := program
+	if program = ownProgram(); program == "" || ctx.Err() != nil {
+		return "", "", fmt.Errorf("%w; AB_LAUNCHER=old ab-%s starts without it", err, runtime)
+	}
+	if old != "" {
+		warn(fmt.Sprintf("%v; this session uses %s", err, program))
+	}
+	if err := serves(ctx, program, env, runtime, version, warn); err != nil {
+		return "", "", err
+	}
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
+		return "", "", err
+	}
+	if err := os.Symlink(program, filepath.Join(bin, BusTools)); err != nil {
+		return "", "", err
+	}
+	if was := setting(env, "PATH"); was != "" { // an empty entry would be the folder of the session
+		return program, bin + string(filepath.ListSeparator) + was, nil
+	}
+	return program, bin, nil
 }
 
-// programWait is how long agent-bus has for busProgram's two questions. A test waits
-// less.
-var programWait = 15 * time.Second
-
-// busProgram says why the agent-bus on env's PATH, which the runtime starts as the
-// session's bus tools, cannot serve a session of this launcher, or nil. It must be of
-// version or later. And for a runtime without a channel it must know how to hand a
-// message to the launcher: an older one writes Claude's form to the runtime, which
-// drops it, and the message counts as delivered.
-func busProgram(ctx context.Context, env []string, runtime, version string) error {
-	program, err := BusTools(env, runtime)
-	if err != nil {
-		return err
-	}
+// serves says why program, an agent-bus, cannot serve a session of this launcher, or
+// nil. It must be of version or later. And for a runtime without a channel it must know
+// how to hand a message to the launcher: an older one writes Claude's form to the
+// runtime, which drops it, and the message counts as delivered.
+func serves(ctx context.Context, program string, env []string, runtime, version string, warn func(string)) error {
 	ctx, cancel := context.WithTimeout(ctx, programWait)
 	defer cancel()
+	defer time.AfterFunc(programSlow, func() {
+		warn(fmt.Sprintf("waiting up to %s for %s", spoken(programWait), program))
+	}).Stop()
 	says := func(args ...string) string {
 		cmd := exec.CommandContext(ctx, program, args...)
 		cmd.Env = env
@@ -85,14 +116,14 @@ func busProgram(ctx context.Context, env []string, runtime, version string) erro
 		if ctx.Err() == nil {
 			return nil
 		}
-		return fmt.Errorf("%s did not answer %s in %s%s", program, args, spoken(programWait), without(runtime))
+		return fmt.Errorf("%s did not answer %s in %s", program, args, spoken(programWait))
 	}
 	has := says("--version")
 	if err := late("--version"); err != nil {
 		return err
 	}
 	if !atLeast(has, version) {
-		return fmt.Errorf("%s is not of version %s or later%s", program, version, without(runtime))
+		return fmt.Errorf("%s is not of version %s or later", program, version)
 	}
 	if !link.Handed(runtime) {
 		return nil
@@ -102,7 +133,7 @@ func busProgram(ctx context.Context, env []string, runtime, version string) erro
 		return err
 	}
 	if hands != "yes" {
-		return fmt.Errorf("%s cannot hand messages to this launcher%s", program, without(runtime))
+		return fmt.Errorf("%s cannot hand messages to this launcher", program)
 	}
 	return nil
 }

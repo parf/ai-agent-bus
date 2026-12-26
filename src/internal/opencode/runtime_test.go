@@ -88,8 +88,8 @@ func closed(t *testing.T, args ...string) (*Runtime, launcher.Place) {
 		t.Fatal(err)
 	}
 	env := append(os.Environ(), "AGENT_BUS_TOKEN=the-person's", "AGENT_BUS_NAME=#outer", "AB_TAB_TITLE=x")
-	return NewRuntime(os.Args[0], dir, args, env, []string{"/bin/agent-bus", "connector"}, func(line string) { t.Error("it says " + line) }),
-		launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, State: func(string) {}}
+	return NewRuntime(os.Args[0], dir, args, env, func(line string) { t.Error("it says " + line) }),
+		launcher.Place{Tools: "/bin/agent-bus", Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, State: func(string) {}}
 }
 
 func asked(t *testing.T, log string) (out []string) {
@@ -145,6 +145,9 @@ func TestRuntime(t *testing.T) {
 	begin, _, _ := strings.Cut(string(text), "\n")
 	if !strings.HasPrefix(begin, "in "+r.dir+" with ") || !strings.Contains(begin, `"PWD=`+r.dir+`"`) || strings.Contains(begin, "the-person's") || strings.Contains(begin, "#outer") {
 		t.Errorf("the server is %s", begin)
+	}
+	if !strings.Contains(begin, `\"command\":[\"/bin/agent-bus\",\"connector\"]`) {
+		t.Errorf("the server has other bus tools: %s", begin)
 	}
 }
 
@@ -230,7 +233,7 @@ func TestAStoppedStartSaysNothing(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			said := 0
-			r := NewRuntime("", "", nil, nil, nil, func(string) { said++ })
+			r := NewRuntime("", "", nil, nil, func(string) { said++ })
 			r.saySlow(ctx)
 			if stops {
 				time.AfterFunc(time.Second, cancel)

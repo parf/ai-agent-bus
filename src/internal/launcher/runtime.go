@@ -78,8 +78,11 @@ const (
 type Place struct {
 	// Settings are for the environment of a program that runs before the session
 	// has its name: where its file will be, the bus, the release, and that this
-	// machine's own addresses need no proxy.
+	// machine's own addresses need no proxy. PATH too, when the bus tools are not on
+	// the person's.
 	Settings []string
+	// Tools is the program of the session's bus tools, an agent-bus.
+	Tools string
 	// State sets the marker in the tab's title: MarkAsk while the session waits for
 	// the person, MarkStop after an answer that EndsWithStop, MarkNone once it goes on.
 	// A reset and Rebind clear it.

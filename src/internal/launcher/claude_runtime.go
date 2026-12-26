@@ -9,7 +9,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
+	"unicode"
 )
 
 // Claude is Claude as a Runtime. It has no server: its conversations are files.
@@ -100,7 +102,42 @@ func (c *Claude) settle(ctx context.Context, program string, warn func(string)) 
 	if err := c.ensurePlugin(ctx, source, release, warn); err != nil {
 		return err
 	}
-	return LightPlugin(c.home)
+	if err := LightPlugin(c.home); err != nil {
+		return fmt.Errorf("%w%s", err, c.updates(source))
+	}
+	return nil
+}
+
+// updates are the commands with which the person brings a plugin that is too old to
+// source: those that a start of a release would run. A checkout's leaves it alone, for
+// the account's other sessions have it too.
+func (c *Claude) updates(source string) string {
+	steps, err := pluginSteps(c.home, source, true)
+	if len(steps) == 0 || err != nil {
+		return ""
+	}
+	claude := "claude plugin"
+	if c.account.ConfigDir != "" {
+		claude = "CLAUDE_CONFIG_DIR=" + word(c.account.ConfigDir) + " " + claude
+	}
+	var commands []string
+	for _, step := range steps {
+		for i := range step {
+			step[i] = word(step[i])
+		}
+		commands = append(commands, claude+" "+strings.Join(step, " "))
+	}
+	return "; update it: " + strings.Join(commands, " && ")
+}
+
+// word is text as one word for a shell.
+func word(text string) string {
+	if !strings.ContainsFunc(text, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-_./@", r)
+	}) {
+		return text
+	}
+	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
 }
 
 // PlainClaude is Claude without a bus, with NewClaude's arguments: args are the

@@ -466,7 +466,9 @@ Ask AI always uses `old`.
 
 - Both use the same names and sessions. To change over, or to go back, start the session again with the other value.
 - Programs started inside the session inherit the variable.
-- `new` never falls back to `old` by itself. When `agent-bus` is missing or older than the launcher, the start stops.
+- `new` never falls back to `old` by itself.
+- `new` takes the `agent-bus` on `PATH` for the bus tools. When that one is missing, older than the launcher or does not answer within 15 seconds, the session uses the launcher's own `agent-bus` instead, in its shell too. If it passed one over, it says why.
+- In a source checkout, `new` stops when the installed Claude plugin does not know the light client, and prints the commands that update it.
 
 `new` always uses the [light client](#light-client), so that client's limits hold for every session. It refuses to start, and names `AB_LAUNCHER=old`, when:
 

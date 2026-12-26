@@ -602,6 +602,46 @@ func TestAStartWithAnOldAgentBus(t *testing.T) {
 	}
 }
 
+// With an agent-bus on PATH that is too old the session has the launcher's own by its
+// name, in a server and in every conversation, and nothing of it is left at the end.
+func TestASessionWithTheLaunchersOwnAgentBus(t *testing.T) {
+	t.Parallel()
+	o := newOffice(t).whole(t)
+	o.programs = t.TempDir()
+	own := filepath.Join(t.TempDir(), "agent-bus")
+	for file, says := range map[string]string{filepath.Join(o.programs, "agent-bus"): "0.0.1", own: version.String} {
+		if err := writeProgram(file, "#!/bin/sh\necho "+says+"\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := o.open("go", `agent-bus --version >"$HOME/tools"; `+ready("asked", "exec sleep 50"), "", "RUN_SERVER=run too", "RUN_OWN="+own)
+	pid := s.up("asked")
+	has := func() {
+		t.Helper()
+		if got := text(t, filepath.Join(s.home, "tools")); got != version.String+"\n" {
+			t.Errorf("the session's agent-bus is of version %q", got)
+		}
+	}
+	has()
+	s.says("/agent-bus is not of version " + version.String + " or later; this session uses " + own)
+	s.reset("")
+	for pid = s.again(pid); s.up("asked") != pid; {
+		time.Sleep(5 * time.Millisecond)
+	}
+	has()
+	if first := s.server()[0]; !strings.Contains(first, " PATH="+o.dir+"/runs/claude-") || !strings.Contains(first, "/bin:"+o.programs+":") {
+		t.Errorf("the server was told %q", first)
+	}
+	s.cmd.Process.Signal(syscall.SIGTERM)
+	if code := s.code(); code != 143 {
+		t.Error("exit code", code)
+	}
+	s.left()
+	if _, err := os.Stat(own); err != nil {
+		t.Error("the program went with the session:", err)
+	}
+}
+
 // Claude ends, or the launcher is told to, in the middle of a rename that the bus does
 // not answer: the terminal is the person's again at once.
 func TestASessionsEndDuringARename(t *testing.T) {

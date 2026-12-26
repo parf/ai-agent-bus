@@ -85,6 +85,9 @@ func runPeer(url string) {
 				c.Options.Restart, restartTimes.most = time.Minute, time.Minute
 			}
 		}
+		if own := os.Getenv("RUN_OWN"); own != "" {
+			ownProgram = func() string { return own }
+		}
 		if os.Getenv("RUN_READERS") != "" {
 			readerTimes.every, readerTimes.most = 20*time.Millisecond, 200*time.Millisecond
 		}

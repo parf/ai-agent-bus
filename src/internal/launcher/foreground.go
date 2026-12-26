@@ -183,7 +183,7 @@ func (f *Foreground) Close() {
 
 // Run is a session from its claim to its end, and gives the launcher's exit
 // code. claim is ready but for Session, Saved and Warn, which are set here, and Run
-// closes its Locks. face is the program of the session's bus tools.
+// closes its Locks. face is what the session's file names as its MCP face, or BusTools.
 //
 // A reset ends the runtime's program alone, and starts it again in a new conversation.
 // With --restart a program that crashes is started again in the same one.
@@ -243,10 +243,17 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	}
 	defer func() { err = errors.Join(err, runtime.Close()) }()
 	direct := loopbackDirect(os.Environ())
-	place := Place{State: tab.State, Settings: append([]string{"AGENT_BUS_SESSION_FILE=" + held.File(), "AGENT_BUS_ADDR=" + claim.Addr, lightRelease + "=" + version.String}, direct...), Rebind: held.Rebind}
-	if err := busProgram(f.ctx, ClaudeEnv(os.Environ(), nil), claim.Runtime, version.String); err != nil { // without a token
+	tools, path, err := busTools(f.ctx, ClaudeEnv(os.Environ(), nil), claim.Runtime, version.String, dir, f.Warn) // without a token
+	if err != nil {
 		return fail(err)
 	}
+	if path != "" {
+		direct = append(direct, "PATH="+path)
+	}
+	if face == BusTools {
+		face = tools
+	}
+	place := Place{Tools: tools, State: tab.State, Settings: append([]string{"AGENT_BUS_SESSION_FILE=" + held.File(), "AGENT_BUS_ADDR=" + claim.Addr, lightRelease + "=" + version.String}, direct...), Rebind: held.Rebind}
 	if _, err := claim.Owner.Who(f.ctx); err != nil { // else a server would run already, with a conversation that nobody asked for
 		return fail(err)
 	}

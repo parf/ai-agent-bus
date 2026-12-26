@@ -30,7 +30,7 @@ var arity = launcher.Arity{
 type Runtime struct {
 	program, dir string
 	args         []string // the person's own, with "--" and the first prompt
-	env, tools   []string
+	env          []string
 	password     string
 	server       *runtimeserver.Server
 	client       *Client
@@ -46,11 +46,10 @@ type Runtime struct {
 }
 
 // NewRuntime is for one start in dir. program is OpenCode's; args are Args.Rest
-// and the first prompt behind "--"; tools is the command of the session's bus
-// tools. env is the person's, of which the launcher's own settings are left out, and
+// and the first prompt behind "--". env is the person's, of which the launcher's own settings are left out, and
 // warn says one line to them.
-func NewRuntime(program, dir string, args, env, tools []string, warn func(string)) *Runtime {
-	return &Runtime{program: program, dir: dir, args: args, env: personal(env, dir), tools: tools, password: rand.Text(), warn: warn, slow: 5 * time.Second}
+func NewRuntime(program, dir string, args, env []string, warn func(string)) *Runtime {
+	return &Runtime{program: program, dir: dir, args: args, env: personal(env, dir), password: rand.Text(), warn: warn, slow: 5 * time.Second}
 }
 
 func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
@@ -63,7 +62,7 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if log == "" {
 		return errors.New("no place for the session's file") // a mistake of the launcher's
 	}
-	env, err := ServerEnv(r.env, place.Settings, r.password, r.tools)
+	env, err := ServerEnv(r.env, place.Settings, r.password, []string{place.Tools, "connector"})
 	if err != nil {
 		return err
 	}

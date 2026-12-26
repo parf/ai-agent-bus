@@ -109,10 +109,6 @@ func run(f *launcher.Foreground, args, words []string) (int, error) {
 	if err != nil {
 		return plain(f, program, home, args, err)
 	}
-	tools, err := launcher.BusTools(os.Environ(), "agy")
-	if err != nil {
-		return 1, err
-	}
 	claim, err := launcher.NewClaim("agy", addr, home)
 	if err != nil {
 		return 1, err
@@ -122,7 +118,7 @@ func run(f *launcher.Foreground, args, words []string) (int, error) {
 	if err != nil {
 		return 1, errors.Join(err, claim.Locks.Close())
 	}
-	return f.Run(claim, tools, runtime), nil
+	return f.Run(claim, launcher.BusTools, runtime), nil
 }
 
 func prepare(claim *launcher.Claim, program, home string, args, words []string, warn func(string)) (*agy.Runtime, error) {

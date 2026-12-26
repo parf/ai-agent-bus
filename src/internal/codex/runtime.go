@@ -37,7 +37,7 @@ type Runtime struct {
 	program, dir string
 	own          Args
 	args         []string // for the terminal program, with "--" and the first prompt
-	env, tools   []string
+	env          []string
 	folder       string // the socket's
 	server       *runtimeserver.Server
 	client       *Client
@@ -81,11 +81,10 @@ type turn struct{ ID, Status string }
 var settleWait = 10 * time.Second
 
 // NewRuntime is for one start in dir. program is Codex; own is its command line and
-// prompt is what stands from "--" on; tools is the command of the session's bus
-// tools. env is the person's, of which the launcher's own settings are left out, and
+// prompt is what stands from "--" on. env is the person's, of which the launcher's own settings are left out, and
 // warn says one line to them.
-func NewRuntime(program, dir string, own Args, prompt, env, tools []string, warn func(string)) *Runtime {
-	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: cleared(env, dir), tools: tools, warn: warn,
+func NewRuntime(program, dir string, own Args, prompt, env []string, warn func(string)) *Runtime {
+	return &Runtime{program: program, dir: dir, own: own, args: slices.Concat(own.Rest, prompt), env: cleared(env, dir), warn: warn,
 		woken: make(chan struct{}, 1), open: map[string]bool{}}
 }
 
@@ -116,7 +115,7 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	}
 	r.folder, r.rebind, r.mark = folder, place.Rebind, place.State
 	socket := filepath.Join(folder, "s")
-	r.server, err = runtimeserver.Start(ctx, runtimeserver.Options{Name: "Codex App Server", Command: Serve(r.program, r.dir, socket, r.own.Server, place.Settings, r.tools),
+	r.server, err = runtimeserver.Start(ctx, runtimeserver.Options{Name: "Codex App Server", Command: Serve(r.program, r.dir, socket, r.own.Server, place.Settings, []string{place.Tools, "connector"}),
 		Env: slices.Concat(r.env, place.Settings), Dir: r.dir, Log: log, Socket: socket})
 	if err != nil {
 		return err

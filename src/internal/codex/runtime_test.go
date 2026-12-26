@@ -80,10 +80,13 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 		t.Fatal(err)
 	}
 	h := &held{file: filepath.Join(run, "bus-env.json")}
-	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), []string{os.Args[0], "connector"}, func(line string) { t.Error("it says " + line) })
+	r := NewRuntime(os.Args[0], dir, own, nil, os.Environ(), func(line string) { t.Error("it says " + line) })
 	t.Cleanup(func() { r.Close() })
-	if err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + h.file, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-bus"}, Rebind: h.rebind, State: h.mark}); err != nil {
+	if err := r.Open(t.Context(), launcher.Place{Tools: os.Args[0], Settings: []string{"AGENT_BUS_SESSION_FILE=" + h.file, "AGENT_BUS_ADDR=/bus.sock", "NO_PROXY=the-bus"}, Rebind: h.rebind, State: h.mark}); err != nil {
 		t.Fatal(err)
+	}
+	if server := fmt.Sprint(events(t, "server")); !strings.Contains(server, `mcp_servers.agent-bus={command=\"`+os.Args[0]+`\",`) {
+		t.Errorf("the server has other bus tools: %s", server)
 	}
 	// The stand-in tells a connection nothing before it has read "initialized" from it,
 	// and Dial does not wait for that. Once it answers a later question, it has read it.
@@ -921,9 +924,9 @@ func TestATitleNeverEndsTheSession(t *testing.T) {
 func TestAnOldCodexIsNotStarted(t *testing.T) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("STAND_IN_VERSION", "0.150.0")
-	r := NewRuntime(os.Args[0], t.TempDir(), Args{}, nil, os.Environ(), []string{os.Args[0], "connector"}, func(line string) { t.Error("it says " + line) })
+	r := NewRuntime(os.Args[0], t.TempDir(), Args{}, nil, os.Environ(), func(line string) { t.Error("it says " + line) })
 	defer r.Close()
-	err := r.Open(t.Context(), launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(t.TempDir(), "bus-env.json")}})
+	err := r.Open(t.Context(), launcher.Place{Tools: os.Args[0], Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(t.TempDir(), "bus-env.json")}})
 	if err == nil || !strings.Contains(err.Error(), "AB_LAUNCHER=old") || len(events(t, "server")) != 0 {
 		t.Errorf("got %v, and %q", err, events(t, "server"))
 	}

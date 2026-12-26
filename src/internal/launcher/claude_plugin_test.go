@@ -216,3 +216,44 @@ func TestAnotherAccount(t *testing.T) {
 		t.Error("the first account's home was made")
 	}
 }
+
+// A checkout's start leaves the account's plugin alone. One that is too old for the
+// session ends the start, and the commands that it names bring the account to this one.
+func TestAPluginThatIsTooOld(t *testing.T) {
+	person := t.TempDir()
+	home := filepath.Join(person, ".claude3")
+	fake := fakeClaude(t, person)
+	place := func(name, manifest string) string {
+		dir := filepath.Join(person, name)
+		write(t, filepath.Join(dir, ".claude-plugin/marketplace.json"), "{}")
+		write(t, filepath.Join(dir, "plugin/.claude-plugin/plugin.json"), manifest)
+		return dir
+	}
+	old, source := place("old", "exec bun"), place("it's new", "exec agent-bus connector")
+	write(t, filepath.Join(source, "go.mod"), "x")
+	write(t, filepath.Join(source, "agent-bus"), "x")
+	write(t, filepath.Join(home, "plugins/known_marketplaces.json"), `{"agent-bus-local":{"source":{"path":"`+old+`"}}}`)
+	write(t, filepath.Join(home, "plugins/installed_plugins.json"), `{"plugins":{"agent-bus@agent-bus-local":[{}]}}`)
+	start := func() error {
+		c, err := NewClaude(&Claim{Cwd: person, Runtime: "claude"}, fake.program, []string{"-3"}, []string{"PATH=/usr/bin:/bin"}, nil, person)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Ready(filepath.Join(source, "agent-bus"), func(string) {})(t.Context())
+	}
+	why, commands, _ := strings.Cut(said(start()), "; update it: ")
+	if why != "the agent-bus plugin at "+old+"/plugin/.claude-plugin/plugin.json does not know the light client" {
+		t.Error(why)
+	}
+	if _, err := os.Stat(filepath.Join(home, "steps")); err == nil {
+		t.Error("the start changed the account's plugin")
+	}
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", commands)
+	cmd.Env = []string{"PATH=" + person + ":/usr/bin:/bin"}
+	if text, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %v: %s", commands, err, text)
+	}
+	if err := start(); err != nil {
+		t.Errorf("after %s: %v", commands, err)
+	}
+}

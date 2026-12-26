@@ -66,23 +66,19 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 	if err != nil {
 		return plain(f, program, args, err)
 	}
-	tools, err := launcher.BusTools(os.Environ(), "codex")
-	if err != nil {
-		return 1, err
-	}
 	claim, err := launcher.NewClaim("codex", addr, home)
 	if err != nil {
 		return 1, err
 	}
 	defer claim.Owner.Close()
-	runtime, err := prepare(claim, program, tools, args, f.Warn)
+	runtime, err := prepare(claim, program, args, f.Warn)
 	if err != nil {
 		return 1, errors.Join(err, claim.Locks.Close())
 	}
-	return f.Run(claim, tools, runtime), nil
+	return f.Run(claim, launcher.BusTools, runtime), nil
 }
 
-func prepare(claim *launcher.Claim, program, tools string, args []string, warn func(string)) (*codex.Runtime, error) {
+func prepare(claim *launcher.Claim, program string, args []string, warn func(string)) (*codex.Runtime, error) {
 	args, err := claim.Begin(args, os.Environ())
 	if err != nil {
 		return nil, err
@@ -101,7 +97,7 @@ func prepare(claim *launcher.Claim, program, tools string, args []string, warn f
 	}
 	claim.AskFor(own.Session)
 	claim.Untitled = true // Codex makes one of the first message, by which the person finds it in its list
-	runtime := codex.NewRuntime(program, claim.Cwd, own, claim.Options.Prompt, os.Environ(), []string{tools, "connector"}, warn)
+	runtime := codex.NewRuntime(program, claim.Cwd, own, claim.Options.Prompt, os.Environ(), warn)
 	claim.Ready = func(ctx context.Context) error { return runtime.Watch(ctx, claim.Session.ID) }
 	return runtime, nil
 }

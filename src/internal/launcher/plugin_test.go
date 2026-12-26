@@ -2,9 +2,12 @@ package launcher
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -36,8 +39,9 @@ func TestALightSessionNeedsItsPlugin(t *testing.T) {
 	}
 }
 
-// The agent-bus on PATH is the session's bus tools. An old one would lose what the
-// bus gives to a runtime without a channel, and nobody would notice.
+// The agent-bus on PATH is the session's bus tools, for a launcher that has none itself.
+// An old one would lose what the bus gives to a runtime without a channel, and nobody
+// would notice.
 func TestASessionNeedsAnAgentBusThatServesIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ what, runtime, version, hands, want string }{
@@ -58,7 +62,7 @@ func TestASessionNeedsAnAgentBusThatServesIt(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		err := busProgram(t.Context(), []string{"PATH=" + dir + ":/usr/bin:/bin"}, c.runtime, "1.2.3")
+		_, _, err := busTools(t.Context(), []string{"PATH=" + dir + ":/usr/bin:/bin"}, c.runtime, "1.2.3", t.TempDir(), func(string) {})
 		if c.want == "" && err != nil || c.want != "" && !strings.HasSuffix(said(err), c.want) {
 			t.Errorf("%s: %v, want %q", c.what, err, c.want)
 		}
@@ -84,7 +88,7 @@ func TestASlowAgentBus(t *testing.T) {
 		if err := writeProgram(filepath.Join(dir, "agent-bus"), "#!/bin/sh\n"+script+"\n"); err != nil {
 			t.Fatal(err)
 		}
-		if err := busProgram(ctx, []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3"); err == nil || !strings.HasSuffix(err.Error(), want+"; AB_LAUNCHER=old ab-codex starts without it") {
+		if _, _, err := busTools(ctx, []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3", t.TempDir(), func(string) {}); err == nil || !strings.HasSuffix(err.Error(), want+"; AB_LAUNCHER=old ab-codex starts without it") {
 			t.Errorf("got %v, want %s", err, want)
 		}
 	}
@@ -105,4 +109,94 @@ func TestASlowAgentBus(t *testing.T) {
 		}
 	}()
 	try(ctx, "[ $1 = --version ] && { echo 1.2.3; exit; }; >'"+asked+"'; exec sleep 50", "agent-bus did not answer connector --hands-over in "+spoken(programWait))
+}
+
+// Whatever agent-bus is on PATH, a session has one that serves it: this launcher's own
+// steps in, by its place and by its name, and only when it has to.
+func TestTheLaunchersOwnAgentBus(t *testing.T) {
+	defer func(was func() string, wait, slow time.Duration) {
+		ownProgram, programWait, programSlow = was, wait, slow
+	}(ownProgram, programWait, programSlow)
+	const good = "[ \"$*\" = 'connector --hands-over' ] && echo yes || echo 1.2.3"
+	place := filepath.Join(t.TempDir(), "a place")
+	if err := os.Mkdir(place, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(place, "agent-bus")
+	write := func(file, script string) {
+		t.Helper()
+		if err := writeProgram(file+".new", "#!/bin/sh\n"+script+"\n"); err != nil {
+			t.Fatal(err)
+		} else if err := os.Rename(file+".new", file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		what, there, own string
+		wait             time.Duration
+		used             string // "own", "there" or an error's end
+		said             []string
+	}{
+		{"a good one", good, "exit 1", time.Minute, "there", nil},
+		{"none", "", good, time.Minute, "own", nil},
+		{"an old one", "echo 1.2.2", good, time.Minute, "own", []string{"/agent-bus is not of version 1.2.3 or later; this session uses " + own}},
+		{"one that hands nothing over", "echo 1.2.3", good, time.Minute, "own", []string{"/agent-bus cannot hand messages to this launcher; this session uses " + own}},
+		{"one that hangs", "exec sleep 50", good, 2 * time.Second, "own", []string{"waiting up to 2s for ", "/agent-bus did not answer --version in 2s; this session uses " + own}},
+		{"an own one that is old too", "", "echo 1.2.2", time.Minute, own + " is not of version 1.2.3 or later", nil},
+	} {
+		dir, run := t.TempDir(), t.TempDir()
+		if c.there != "" {
+			write(filepath.Join(dir, "agent-bus"), c.there)
+		}
+		write(own, c.own)
+		ownProgram, programWait, programSlow = func() string { return own }, c.wait, c.wait/4
+		if c.wait == time.Minute {
+			programSlow = c.wait
+		}
+		var mu sync.Mutex
+		var said []string
+		was := dir + ":/usr/bin:/bin"
+		program, path, err := busTools(t.Context(), []string{"PATH=" + was}, "codex", "1.2.3", run, func(line string) {
+			mu.Lock()
+			defer mu.Unlock()
+			said = append(said, line)
+		})
+		mu.Lock()
+		if len(said) != len(c.said) {
+			t.Errorf("%s: it says %q", c.what, said)
+		} else {
+			for i, want := range c.said {
+				if !strings.Contains(said[i], want) {
+					t.Errorf("%s: it says %q, want %q", c.what, said[i], want)
+				}
+			}
+		}
+		mu.Unlock()
+		switch c.used {
+		case "there":
+			if _, gone := os.Stat(filepath.Join(run, "bin")); err != nil || program != filepath.Join(dir, "agent-bus") || path != "" || gone == nil {
+				t.Errorf("%s: %q, PATH %q, %v", c.what, program, path, err)
+			}
+		case "own":
+			if err != nil || program != own || path != filepath.Join(run, "bin")+":"+was {
+				t.Errorf("%s: %q, PATH %q, %v", c.what, program, path, err)
+				continue
+			}
+			// By its name, as a plugin starts it, and also when a build has replaced it meanwhile.
+			write(own, "echo the new build")
+			cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", "exec agent-bus connector")
+			cmd.Env = []string{"PATH=" + path}
+			if text, err := cmd.CombinedOutput(); string(text) != "the new build\n" {
+				t.Errorf("%s: the session's agent-bus says %q, %v", c.what, text, err)
+			}
+		default:
+			if !strings.HasSuffix(fmt.Sprint(err), c.used) {
+				t.Errorf("%s: %v, want %q", c.what, err, c.used)
+			}
+		}
+	}
+	write(own, good)
+	if _, path, err := busTools(t.Context(), nil, "claude", "1.2.2", t.TempDir(), func(string) {}); err != nil || strings.Contains(path, ":") {
+		t.Errorf("without a PATH: %q, %v", path, err)
+	}
 }
