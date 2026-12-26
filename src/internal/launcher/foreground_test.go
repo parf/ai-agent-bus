@@ -180,8 +180,22 @@ func (s *served) Tools() Tools {
 	return s.Claude.Tools()
 }
 
-// Deliver takes nothing before $HOME/free is there.
-func (s *served) Deliver(_ context.Context, session string, m Message) error {
+// Answers has the end wait for no message that is with the runtime already.
+func (s *served) Answers() time.Duration {
+	if s.when == "deliver" {
+		return time.Millisecond
+	}
+	return 0
+}
+
+// Deliver takes nothing before $HOME/free is there. With $HOME/hangs it says nothing
+// before it is told to stop.
+func (s *served) Deliver(ctx context.Context, session string, m Message) error {
+	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "hangs")); err == nil {
+		s.note("hangs")
+		<-ctx.Done()
+		return ErrUnknown
+	}
 	if _, err := os.Stat(filepath.Join(os.Getenv("HOME"), "free")); err != nil {
 		s.note("not now, " + session)
 		return ErrNotNow

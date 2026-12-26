@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -564,5 +565,52 @@ func TestHowManyMessagesAreKnown(t *testing.T) {
 	bring("100")
 	if len(h.done) != 100 {
 		t.Error(len(h.done), "are kept")
+	}
+}
+
+// answers is a runtime that waits for an answer to a message: for 30 seconds, and
+// for ten in all once it is told to stop.
+func answers(ctx context.Context, _ string, _ Message) error {
+	from := time.Now()
+	select {
+	case <-time.After(30 * time.Second):
+	case <-ctx.Done():
+		time.Sleep(time.Until(from.Add(10 * time.Second)))
+	}
+	return ErrUnknown
+}
+
+// The end of a session and a reset wait for a message as long as they did when the
+// runtime gave it up after ten seconds.
+func TestTheEndDoesNotWaitForALongAnswer(t *testing.T) {
+	for _, c := range []struct{ age, end, reset time.Duration }{
+		{time.Second, 4 * time.Second, 9 * time.Second},
+		{7 * time.Second, 3 * time.Second, 3 * time.Second},
+		{12 * time.Second, 0, 0},
+		{25 * time.Second, 0, 0},
+	} {
+		for _, reset := range []bool{false, true} {
+			synctest.Test(t, func(t *testing.T) {
+				h := &Held{Answers: 10 * time.Second, Give: answers, Session: "s", Warn: func(string) {}}
+				h.running()
+				go h.Deliver(Message{ID: "m"})
+				time.Sleep(c.age)
+				began, want := time.Now(), c.end
+				if reset {
+					want = c.reset
+					h.mu.Lock()
+					h.committed = &armedReset{}
+					h.mu.Unlock()
+					h.rest(t.Context(), handReset)
+				} else {
+					h.End()
+				}
+				if took := time.Since(began); took != want {
+					t.Errorf("reset %v, given %s ago: it took %s, not %s", reset, c.age, took, want)
+				}
+				h.End()
+				time.Sleep(time.Minute)
+			})
+		}
 	}
 }

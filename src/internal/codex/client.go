@@ -22,8 +22,9 @@ import (
 )
 
 const (
-	askWait  = 10 * time.Second // for an answer
-	openWait = time.Minute      // for a conversation that is read from the disk
+	askWait   = 30 * time.Second // for an answer
+	openWait  = time.Minute      // for a conversation that is read from the disk
+	writeWait = 10 * time.Second // for the server to take a request in
 )
 
 // messageMost is the longest message that is read: a list of a hundred
@@ -68,6 +69,10 @@ func Dial(ctx context.Context, socket string, told func(method string, params js
 	if err != nil {
 		return nil, err
 	}
+	return greet(ctx, conn, told)
+}
+
+func greet(ctx context.Context, conn net.Conn, told func(method string, params json.RawMessage)) (*Client, error) {
 	config, err := websocket.NewConfig("ws://localhost/", "http://localhost")
 	if err != nil {
 		return nil, errors.Join(err, conn.Close())
@@ -168,7 +173,7 @@ func (c *Client) write(message any) error {
 	if err != nil {
 		return err
 	}
-	c.ws.SetWriteDeadline(time.Now().Add(askWait))
+	c.ws.SetWriteDeadline(time.Now().Add(writeWait))
 	if _, err = c.ws.Write(text); err != nil {
 		c.ws.Close() // half of a message may be there
 	}

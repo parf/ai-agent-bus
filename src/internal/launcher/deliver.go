@@ -23,6 +23,10 @@ var (
 	ErrUnknown = errors.New("the runtime did not say whether the message arrived")
 )
 
+// Answering is a Runtime whose Deliver can wait longer for an answer than the end of a
+// session or a reset may: at those a message has Answers in all, from when it was given.
+type Answering interface{ Answers() time.Duration }
+
 const (
 	doneMost     = 100              // ids; a light client has one message in hand for each connector
 	deliverTries = 3                // clear refusals of one message by one conversation
@@ -42,6 +46,7 @@ type deliveries struct {
 	done  []string  // the ids of the last ones that need nothing more: one can come once more, and late
 	held  []Message // brought and not settled: after a reset the next one may be here already
 	named bool      // the session has ended, and the person was told of all that were held
+	since time.Time // when the message that the runtime has was given to it; under mu
 	alive time.Time // when the session was seen to go on after a message was cut off, zero once one has arrived; for who has hand
 }
 
@@ -204,7 +209,7 @@ func (h *Held) mayDeliver() (ctx context.Context, cancel context.CancelFunc, ses
 		return nil, nil, ""
 	}
 	ctx, cancel = context.WithCancel(context.Background())
-	h.giveUp = cancel
+	h.giveUp, h.since = cancel, time.Now()
 	return ctx, cancel, h.Session
 }
 
@@ -213,6 +218,11 @@ func (h *Held) mayDeliver() (ctx context.Context, cancel context.CancelFunc, ses
 // begun.
 func (h *Held) rest(ctx context.Context, wait time.Duration) {
 	_, giving := h.hands()
+	if h.Answers > 0 {
+		h.mu.Lock()
+		wait = min(wait, time.Until(h.since.Add(h.Answers)))
+		h.mu.Unlock()
+	}
 	select {
 	case giving <- struct{}{}:
 	case <-time.After(wait):

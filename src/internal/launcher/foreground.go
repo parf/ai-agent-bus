@@ -238,6 +238,9 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	lose, lost := lostOnce()
 	defer lose()
 	held := &Held{Owner: claim.Owner, Locks: claim.Locks, Bindings: claim.Bindings, AskAI: claim.AskAI, Dir: dir, Cwd: claim.Cwd, Warn: f.Warn, Lost: lose, Fresh: func() { tab.State(MarkNone) }, New: runtime.New, Give: runtime.Deliver, Tools: runtime.Tools()}
+	if of, ok := runtime.(Answering); ok {
+		held.Answers = of.Answers()
+	}
 	defer func() { err = errors.Join(err, runtime.Close()) }()
 	direct := loopbackDirect(os.Environ())
 	place := Place{State: tab.State, Settings: append([]string{"AGENT_BUS_SESSION_FILE=" + held.File(), "AGENT_BUS_ADDR=" + claim.Addr, lightRelease + "=" + version.String}, direct...), Rebind: held.Rebind}

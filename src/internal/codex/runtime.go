@@ -23,6 +23,7 @@ const (
 	busyWait  = 2 * time.Second        // for another Codex that is letting go of a conversation
 	staysWait = 15 * time.Second       // for the launcher to go along
 	lookEvery = 200 * time.Millisecond // while something is waited for
+	endWait   = 10 * time.Second       // for the answer to a message, from when it was sent, once the session ends or is reset
 )
 
 // madeUp begins the ID of a conversation that the terminal program has yet to
@@ -213,7 +214,7 @@ const overloaded = -32001
 // running are the turns of a conversation that have not ended, one at most as a
 // rule. Only the newest are looked at: a long history would be a long message.
 func (r *Runtime) running(ctx context.Context, id string) (turns []string, err error) {
-	list, err := get[struct{ Data []turn }](ctx, r.client, askWait, "thread/turns/list", map[string]any{"threadId": id, "limit": 5, "sortDirection": "desc", "itemsView": "notLoaded"})
+	list, err := get[struct{ Data []turn }](ctx, r.client, openWait, "thread/turns/list", map[string]any{"threadId": id, "limit": 5, "sortDirection": "desc", "itemsView": "notLoaded"})
 	for _, t := range list.Data {
 		if !slices.Contains([]string{"completed", "failed", "aborted", "interrupted"}, t.Status) {
 			turns = append(turns, t.ID)
@@ -525,9 +526,14 @@ func (r *Runtime) stays(id string, why error) {
 	}
 }
 
+// Answers is a launcher.Answering's.
+func (r *Runtime) Answers() time.Duration { return endWait }
+
+var _ launcher.Answering = (*Runtime)(nil)
+
 // Deliver gives a running turn the message, or begins one with it. Once it is sent,
-// the answer is waited for even if the session is ending: without one, nobody could
-// tell whether the message is there.
+// the answer is waited for even if the session is ending, but then not for as long:
+// without one, nobody could tell whether the message is there.
 func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Message) error {
 	later := func(why any) error { return fmt.Errorf("%w: %v", launcher.ErrNotNow, why) }
 	id, status, turn := r.now()
@@ -546,7 +552,11 @@ func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Messag
 	if turn != "" {
 		method, params["expectedTurnId"] = "turn/steer", turn
 	}
-	err := r.client.ask(context.WithoutCancel(ctx), askWait, method, params, nil)
+	waiting, enough := context.WithCancel(context.WithoutCancel(ctx))
+	defer enough()
+	sent := time.Now()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(time.Until(sent.Add(endWait)), enough) })()
+	err := r.client.ask(waiting, askWait, method, params, nil)
 	var no *Refused
 	switch {
 	case err == nil:

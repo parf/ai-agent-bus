@@ -348,6 +348,21 @@ func how2(how any) string {
 	return how.(string)
 }
 
+// The runtime says how long the end may wait for a message that it has.
+func TestTheEndHeedsTheRuntimesLimit(t *testing.T) {
+	t.Parallel()
+	m := withMail(t)
+	m.up("up")
+	write(t, filepath.Join(m.home, "hangs"), "")
+	m.send("one")
+	m.notes("hangs")
+	began := time.Now()
+	m.cmd.Process.Signal(syscall.SIGTERM)
+	if code, took := m.code(), time.Since(began); code != 143 || took >= handWait {
+		t.Errorf("exit code %d after %s", code, took)
+	}
+}
+
 // A message that the bus has given away outlives its connector: the launcher has it
 // until a conversation takes it, also the one after a reset. The bus tools here are
 // the real ones, a new connector for each conversation.

@@ -88,7 +88,8 @@ type Held struct {
 	Account  func(number int)                                       // shows the account in the tab
 	NoReset  error                                                  // why the session cannot be reset, or nil
 
-	Give func(ctx context.Context, session string, m Message) error // Runtime.Deliver
+	Give    func(ctx context.Context, session string, m Message) error // Runtime.Deliver
+	Answers time.Duration                                              // Answering's, or 0
 
 	hand, giving chan struct{} // see hands
 	handMade     sync.Once
