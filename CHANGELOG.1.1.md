@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.39 — 2026-12-26
+
+What a session of ab-codex, ab-opencode or ab-agy still holds when its window is closed or it is ended goes to the next session of its name. ab-claude starts the launcher inside agent-bus on Linux.
+
 ## 1.1.38 — 2026-12-25
 
 - In the new `ab-codex`, the bus tools also work in a helper that Codex starts and in a conversation after `/fork`.
