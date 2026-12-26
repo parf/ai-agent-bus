@@ -347,9 +347,17 @@ grants.
 
 ## Unregistering
 
-`agent-bus unregister <name>` removes an idle record, its inbox, configuration
-and Deliver-To entries, and ends its [locks and pending takes](#shared-locks); it does
+`agent-bus unregister <name>` removes an idle record and everything kept for it; it does
 not stop the process. Record authority is required. Drain live queued work and stop all readers first.
+
+It deletes:
+
+- the record, with its Configuration, Secret, allow list and Deliver-To list;
+- its inbox, its credentials and a local account mapped to the name;
+- its [key-value store](03-records-kv.md#key-value-store), [bigfiles](03-records-kv.md#bigfiles), and [schedules](03-records-schedules.md#schedules) with their outcomes;
+- its [private log](agents/bus.md#agent-logs): alerts, subscriptions to it and the subscriptions it made;
+- every reference to the name in other records: ACL, Maintainer, Group member and Deliver-To entries;
+- its [locks and pending takes](#shared-locks), and the reads it held elsewhere.
 
 <details>
 <summary>Removal checks and what survives</summary>
@@ -359,9 +367,8 @@ not stop the process. Record authority is required. Drain live queued work and s
   prune expired messages.
 * A User's own 👤 record is never removed, and only a User owns records, so
   a removed name owns nothing.
-* The removal's one commit deletes the name's credentials and every reference
-  to it: ACL, Maintainer, Group member and Deliver-To entries. Reads it held
-  elsewhere end too. A commit that fails removes nothing.
+* The removal is one commit, and a commit that fails removes nothing; the
+  bigfiles go right after it.
 * A removed name is free for reuse, without priority for its former owner.
   Re-registration starts with an empty inbox, no configuration, no references
   and a new internal ID, so nothing the former holder kept answers for it.
