@@ -374,6 +374,32 @@ func TestAMessageCutOffAtAReset(t *testing.T) {
 	}
 }
 
+// A runtime that cuts off one message after another and goes on holds up the next ones once
+// a minute, and again after one has arrived.
+func TestMessagesCutOffInARow(t *testing.T) {
+	was := pauses
+	defer func() { pauses = was }()
+	pauses.ending = time.Second
+	h := newOffice(t).hold("s", nil)
+	h.running()
+	for i, c := range []struct {
+		err   error
+		later time.Duration
+		waits bool
+	}{{ErrUnknown, 0, true}, {ErrUnknown, 0, false}, {context.DeadlineExceeded, 0, false}, {nil, 0, false}, {ErrUnknown, 0, true}, {ErrUnknown, 40 * time.Second, false}, {ErrUnknown, 21 * time.Second, true}} {
+		h.alive = h.alive.Add(-c.later)
+		h.Give = func(context.Context, string, Message) error { return c.err }
+		began := time.Now()
+		h.Deliver(Message{ID: fmt.Sprint("m", i), From: "p", Text: "x"})
+		if took := time.Since(began); (took >= pauses.ending) != c.waits || !c.waits && took > pauses.ending/2 {
+			t.Errorf("message %d took %s", i, took)
+		}
+	}
+	if said := h.lines(); len(said) != 6 || strings.Count(strings.Join(said, "|"), "may not have arrived, and is not sent again") != 6 {
+		t.Error(said)
+	}
+}
+
 func TestOnlyTheSessionBringsMessages(t *testing.T) {
 	h := newOffice(t).hold("s", nil)
 	h.running()

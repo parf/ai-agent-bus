@@ -42,6 +42,7 @@ type deliveries struct {
 	done  []string  // the ids of the last ones that need nothing more: one can come once more, and late
 	held  []Message // brought and not settled: after a reset the next one may be here already
 	named bool      // the session has ended, and the person was told of all that were held
+	alive time.Time // when the session was seen to go on after a message was cut off, zero once one has arrived; for who has hand
 }
 
 // heard is told of each message that the launcher has from then on, for a test.
@@ -89,16 +90,21 @@ func (h *Held) Deliver(m Message) bool {
 			why, again := "", false
 			switch {
 			case err == nil:
+				h.alive = time.Time{}
 			case errors.Is(err, ErrNotNow):
 				wait, pause, again = pause, min(2*pause, pauses.most), true
 			case errors.Is(err, ErrUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 				// When the person quits, the runtime can cut a message off a while before its program has ended.
-				<-giving // a reset need not wait for this
-				select {
-				case <-h.over():
-				case <-time.After(pauses.ending):
+				// One that fails and goes on costs that wait once a minute, not for every message.
+				if time.Since(h.alive) > time.Minute {
+					<-giving // a reset need not wait for this
+					select {
+					case <-h.over():
+					case <-time.After(pauses.ending):
+						h.alive = time.Now()
+					}
+					giving <- struct{}{}
 				}
-				giving <- struct{}{}
 				why = "may not have arrived, and is not sent again"
 				again = h.ending() // the next session is told that it may have been shown already
 			default:
