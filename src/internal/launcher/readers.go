@@ -13,8 +13,9 @@ import (
 // 30 s (retryMost and HeldRetry in internal/lightclient/backend). A test waits less.
 var readerTimes = struct{ every, most time.Duration }{5 * time.Second, 45 * time.Second}
 
-// startToolsWait is how long a runtime has to take the call for new bus tools.
-const startToolsWait = 10 * time.Second
+// startToolsWait is how long a runtime has to end the old bus tools and to start new
+// ones. Its own end cuts it short.
+const startToolsWait = time.Minute
 
 // watchReaders tells the person when nobody has read the session's name for a while:
 // the runtime has not started the bus tools, or has lost them, and says nothing of

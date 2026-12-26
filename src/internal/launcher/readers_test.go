@@ -136,3 +136,29 @@ func TestTheWayBackNamesNoMadeUpConversation(t *testing.T) {
 		t.Error("after it:", says)
 	}
 }
+
+// New bus tools have as long as the launcher before this one gave them: 30 seconds
+// for each of two steps. Nobody waits for them once the program has ended.
+func TestNewBusToolsHaveTime(t *testing.T) {
+	defer func(was struct{ every, most time.Duration }) { readerTimes = was }(readerTimes)
+	readerTimes.every, readerTimes.most = 10*time.Millisecond, 50*time.Millisecond
+	h := newOffice(t).hold("old", nil)
+	ctx, ended := context.WithCancel(t.Context())
+	left, done := make(chan time.Duration, 1), make(chan struct{})
+	go func() {
+		defer close(done)
+		h.watchReaders(ctx, func(ctx context.Context) error {
+			end, _ := ctx.Deadline()
+			left <- time.Until(end)
+			<-ctx.Done()
+			return ctx.Err()
+		}, func(bool) {})
+	}()
+	if has := <-left; has < 59*time.Second {
+		t.Error("they have only", has)
+	}
+	ended()
+	if !closed(done, 5*time.Second) {
+		t.Error("it waits for them after the program's end")
+	}
+}

@@ -175,7 +175,7 @@ func (c *Client) Interrupt(ctx context.Context, id string) error {
 // Reconnect ends one of the server's tool servers, if it runs at all, and starts it.
 func (c *Client) Reconnect(ctx context.Context, name string) error {
 	path := "/api/experimental/mcp/" + url.PathEscape(name)
-	_ = c.ask(ctx, stopWait, http.MethodPost, path+"/disconnect", nil, nil) // connect tells
+	_ = c.ask(ctx, askWait, http.MethodPost, path+"/disconnect", nil, nil) // connect tells
 	return c.ask(ctx, askWait, http.MethodPost, path+"/connect", nil, nil)
 }
 
