@@ -753,7 +753,7 @@ func TestAWaitForALockEndsAtARename(t *testing.T) {
 	waits := c.calls("ab_lock", map[string]any{"record": "#one@h", "name": "gate", "ttl": "60s", "wait": "30s"})
 	c.tool("#peer@h", "ab_ls", map[string]any{"all": true}) // the lock is asked for by now, or soon
 	c.tool("registered as #new@h", "ab_rename", map[string]any{"name": "n"})
-	if got := c.answer(waits); !strings.Contains(got.text(), "was not taken") || !strings.Contains(got.text(), "renamed") {
+	if got := c.answer(waits); !strings.Contains(got.text(), "being renamed") || !strings.Contains(got.text(), "if it was, #one@h holds it until its ttl of 60s ends") {
 		t.Errorf("the wait ended with %s", got.raw)
 	}
 	_, err = w.owner.ReleaseLock(t.Context(), "#one@h", "gate", false)

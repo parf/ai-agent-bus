@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/lightclient/mcp"
@@ -20,17 +22,18 @@ const (
 
 type session struct {
 	bus     *busclient.Client
+	name    string          // the one that bus proves
 	leaving <-chan struct{} // closed when the session begins to leave its name
 	dir     string          // where bigfiles may be read and written, or empty
 }
 
 type handler = func(context.Context, mcp.Args) (mcp.Result, error)
 
-// Tools are one session's: every call is made by bus, as the name it proves.
+// Tools are one session's: every call is made by bus, as name, which it proves.
 // bigfiles is the session's allowed directory; without one no file is touched. leaving is
 // closed when the session begins to leave that name.
-func Tools(bus *busclient.Client, bigfiles string, leaving <-chan struct{}) []mcp.Tool {
-	s := &session{bus, leaving, bigfiles}
+func Tools(bus *busclient.Client, name, bigfiles string, leaving <-chan struct{}) []mcp.Tool {
+	s := &session{bus, name, leaving, bigfiles}
 	return []mcp.Tool{
 		{Name: "ab_lock", Call: s.lock},
 		{Name: "ab_lock_release", Call: caught(s.release)},
@@ -114,14 +117,25 @@ func (s *session) lock(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 	default:
 		return plain(got, err)
 	}
+	return s.leftWait(ctx, v, got, err)
+}
+
+const giveBack = 5 * time.Second // the longest that a lock's return may hold up the call
+
+// leftWait is the answer to a wait for a lock, v, that a rename ended. The bus may have
+// granted it at that moment. Without its word nothing is given back: the name may have
+// held that lock before.
+func (s *session) leftWait(ctx context.Context, v []string, got json.RawMessage, err error) (mcp.Result, error) {
 	if no := (*busclient.Refusal)(nil); errors.As(err, &no) {
-		return plain(got, err) // the bus was faster
+		return plain(got, err)
 	}
-	if err == nil { // granted at that very moment
-		_, err = s.bus.ReleaseLock(context.WithoutCancel(ctx), v[0], v[1], false)
-		if err != nil {
-			return mcp.Fail("Error: the lock was granted just as this session was being renamed, and could not be given back: " + err.Error() + ". Its old name holds it until the ttl ends."), nil
-		}
+	if err != nil {
+		return mcp.Fail(fmt.Sprintf("Error: this session was being renamed, so the wait for the lock ended. It is not known whether the lock was taken: if it was, %s holds it until its ttl of %s ends. Ask for it again.", s.name, v[2])), nil
+	}
+	ctx, stop := context.WithTimeout(context.WithoutCancel(ctx), giveBack)
+	defer stop()
+	if _, err := s.bus.ReleaseLock(ctx, v[0], v[1], false); err != nil {
+		return mcp.Fail(fmt.Sprintf("Error: the lock was granted just as this session was being renamed, and giving it back failed: %s. If the bus still has it, %s holds it until its ttl of %s ends.", err, s.name, v[2])), nil
 	}
 	return mcp.Fail("Error: this session was being renamed, so the wait for the lock ended. The lock was not taken; ask for it again."), nil
 }

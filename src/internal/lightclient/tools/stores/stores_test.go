@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -43,9 +44,57 @@ func newSession(t *testing.T, token, dir string, handle http.HandlerFunc) *mcp.S
 	bus, err := busclient.New(busclient.Options{Addr: d.URL, Token: token})
 	check(t, err)
 	t.Cleanup(bus.Close)
-	s, err := mcp.New(mcp.Options{Name: "#a@h", Tools: Tools(bus, dir, nil), Resources: NewResources(bus)})
+	s, err := mcp.New(mcp.Options{Name: "#a@h", Tools: Tools(bus, "#a@h", dir, nil), Resources: NewResources(bus)})
 	check(t, err)
 	return s
+}
+
+// The bus may grant a lock at the moment that a rename ends the wait for it.
+func TestALockGrantedAsTheSessionIsRenamed(t *testing.T) {
+	const granted = `{"granted":true,"holder":"#old@h"}`
+	for _, c := range []struct {
+		what, lock string // the bus's answer, or empty if it is lost
+		status     int
+		release    int // the bus's status for it
+		released   int
+		want, not  string
+	}{
+		{"granted", granted, 200, 200, 1, "was not taken", "not known"},
+		{"granted and not given back", granted, 200, 503, 1, "#old@h holds it until its ttl of 60s ends", "was not taken"},
+		{"the answer is lost", "", 200, 200, 0, "not known whether the lock was taken: if it was, #old@h holds it until its ttl of 60s ends", "was not taken"},
+		{"refused", `{"error":"held by #x@h","kind":"held"}`, 409, 200, 0, "held by #x@h", "renamed"},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			var released atomic.Int32
+			d := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/identity":
+					io.WriteString(w, `{"protocol":1,"protocol_min":1}`)
+				case "/lock":
+					if c.lock == "" {
+						panic(http.ErrAbortHandler)
+					}
+					w.WriteHeader(c.status)
+					io.WriteString(w, c.lock)
+				default:
+					released.Add(1)
+					w.WriteHeader(c.release)
+				}
+			}))
+			defer d.Close()
+			bus, err := busclient.New(busclient.Options{Addr: d.URL, Token: "t"})
+			check(t, err)
+			defer bus.Close()
+			s := &session{bus: bus, name: "#old@h"}
+			got, err := bus.Lock(t.Context(), "r@h", "n", "60s", "30s")
+			answer, err := s.leftWait(t.Context(), []string{"r@h", "n", "60s"}, got, err)
+			check(t, err)
+			said, _ := json.Marshal(answer)
+			if !answer.IsError || !strings.Contains(string(said), c.want) || strings.Contains(string(said), c.not) || int(released.Load()) != c.released {
+				t.Errorf("released %d times, and says %s", released.Load(), said)
+			}
+		})
+	}
 }
 
 func request(t *testing.T, s *mcp.Server, ctx context.Context, name string, args any) (result, fail any) {
@@ -182,7 +231,7 @@ func TestEveryExampleIsAnsweredAsTodaysFaceAnswersIt(t *testing.T) {
 			t.Errorf("%d %s %s asked\n     %v\nwant %v", i, e.Name, e.Args, got, e.Asked)
 		}
 	}
-	for _, x := range Tools(anyClient(t), "", nil) {
+	for _, x := range Tools(anyClient(t), "", "", nil) {
 		if !tried[x.Name] {
 			t.Errorf("%s has no example", x.Name)
 		}
@@ -219,7 +268,7 @@ func TestEverySessionActsAsItselfOnly(t *testing.T) {
 		}))
 	}
 	calls := map[string]any{"resources/list": nil}
-	for _, x := range Tools(anyClient(t), "", nil) {
+	for _, x := range Tools(anyClient(t), "", "", nil) {
 		if !strings.HasPrefix(x.Name, "ab_bigfile_") {
 			calls[x.Name] = map[string]any{"record": "r@h", "name": "n", "ttl": "1s", "id": "x"}
 		}
