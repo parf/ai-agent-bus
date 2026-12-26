@@ -34,15 +34,17 @@ func Find() (string, error) {
 	return program, nil
 }
 
-// oldest is the first Codex that has all this needs: both its programs know a
-// Unix socket, and its server lets go of a conversation as soon as it is left.
-var oldest = [3]int{0, 154, 0}
+// oldest is the first Codex that answers all that this asks. From forgets on, its
+// server lets go of a conversation as soon as it is left, so that a way back to it is
+// told: before, it kept each one open for 30 minutes.
+var oldest, forgets = [3]int{0, 151, 0}, [3]int{0, 154, 0}
 
 // versionWait is how long Codex may take to say its version.
 const versionWait = 10 * time.Second
 
-// newEnough refuses a Codex that is too old. One that does not say its version is
-// tried, and the person told; so is one that says 0.0.0, which was built by hand.
+// newEnough refuses a Codex that is too old, and tells the person what an old one cannot
+// do. One that does not say its version is tried, and the person told; so is one that
+// says 0.0.0, which was built by hand.
 func newEnough(start context.Context, program string, env []string, warn func(string)) error {
 	ctx, cancel := context.WithTimeout(start, versionWait)
 	defer cancel()
@@ -57,10 +59,14 @@ func newEnough(start context.Context, program string, env []string, warn func(st
 		warn("Codex did not say its version; trying it")
 		return nil
 	}
-	if v == [3]int{} || slices.Compare(v[:], oldest[:]) >= 0 {
+	switch {
+	case v == [3]int{} || slices.Compare(v[:], forgets[:]) >= 0:
 		return nil
+	case slices.Compare(v[:], oldest[:]) < 0:
+		return fmt.Errorf("Codex %d.%d.%d is too old, ab-codex needs %d.%d.%d or later: update Codex", v[0], v[1], v[2], oldest[0], oldest[1], oldest[2])
 	}
-	return fmt.Errorf("Codex %d.%d.%d is too old, ab-codex needs %d.%d.%d: update Codex, or start with AB_LAUNCHER=old", v[0], v[1], v[2], oldest[0], oldest[1], oldest[2])
+	warn(fmt.Sprintf("Codex %d.%d.%d is old: if you go back to a conversation with /resume within 30 minutes of leaving it, messages still go to the other one; update Codex", v[0], v[1], v[2]))
+	return nil
 }
 
 // Args is what a person's command line asks of Codex.

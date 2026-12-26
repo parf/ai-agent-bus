@@ -189,8 +189,10 @@ func TestOldCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	const tried = "Codex did not say its version; trying it"
+	const kept = ": if you go back to a conversation with /resume within 30 minutes of leaving it, messages still go to the other one; update Codex"
 	for _, c := range []struct{ program, version, no, warns string }{
-		{os.Args[0], "0.153.9", "Codex 0.153.9 is too old, ab-codex needs 0.154.0: update Codex, or start with AB_LAUNCHER=old", ""},
+		{os.Args[0], "0.150.9", "Codex 0.150.9 is too old, ab-codex needs 0.151.0 or later: update Codex", ""},
+		{os.Args[0], "0.151.0", "", "Codex 0.151.0 is old" + kept}, {os.Args[0], "0.153.9", "", "Codex 0.153.9 is old" + kept},
 		{os.Args[0], "0.154.0", "", ""}, {os.Args[0], "0.181.0-alpha.2", "", ""}, {os.Args[0], "1.0.0", "", ""}, {os.Args[0], "0.0.0", "", ""},
 		{os.Args[0], "unknown", "", tried}, {broken, "", "", tried},
 	} {

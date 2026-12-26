@@ -470,9 +470,10 @@ Ask AI always uses `old`.
 - `new` takes the `agent-bus` on `PATH` for the bus tools. When that one is missing, older than the launcher or does not answer within 15 seconds, the session uses the launcher's own `agent-bus` instead, in its shell too. If it passed one over, it says why.
 - In a source checkout, `new` stops when the installed Claude plugin does not know the light client, and prints the commands that update it.
 
-`new` always uses the [light client](#light-client), so that client's limits hold for every session. It refuses to start, and names `AB_LAUNCHER=old`, when:
+`new` always uses the [light client](#light-client), so that client's limits hold for every session.
 
-- Codex is older than 0.154.0
+- With a Codex older than 0.151.0, `ab-codex` does not start: update Codex.
+- With Codex 0.151 to 0.153 it starts with a warning. That Codex keeps a conversation open for 30 minutes after you leave it. If you go back to it with `/resume` in that time, messages still go to the other one.
 
 `new` takes an HTTP proxy and own certificates from the environment, for the bus, cards and Services, each session its own:
 
