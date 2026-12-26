@@ -188,21 +188,22 @@ function undone(method: "react" | "edit" | "delete", a: Answer, message: string,
 async function read(call: Extract<Call, { method: "read" }>, deadline: number): Promise<Result> {
   const cfg = await configuration(), place = resolvePlace(call.channel, cfg);
   if (!place.ok) return fail(place.error);
-  const who = await login(cfg), why = await absent(who, place, deadline), found: TalkMessage[] = [], page = 100;
+  const who = await login(cfg), why = await absent(who, place, deadline), found: TalkMessage[] = [], page = 100, pages = 5;
   if (why) return fail(why);
   // The server counts its own notices (joined, reacted, …) and hidden messages too, so more pages may be
   // needed, and a short one is not the last.
-  for (let pages = 0, before = "0"; pages < 5 && found.length < call.limit; pages++) {
+  let ended = false; // the server has no older entries
+  for (let n = 0, before = "0"; n < pages && found.length < call.limit; n++) {
     const a = await talk.call(who, { method: "GET", path: chatPath(place.token), params: { lookIntoFuture: 0, limit: page, lastKnownMessageId: before, includeLastKnown: 0, setReadMarker: 0, noStatusUpdate: 1 } }, deadline);
-    if (a.status === 304) break;
+    if (a.status === 304) { ended = true; break; }
     if (a.status !== 200 || !Array.isArray(a.data)) return fail(whyNot(a, place.named));
     for (const raw of a.data) { const m = readMessage(raw, ""); if (m && found.length < call.limit) found.push(m); }
-    if (a.given === undefined || a.given === before) break;
+    if (a.given === undefined || a.given === before) { ended = true; break; }
     before = a.given;
   }
   found.reverse();
   const by = (m: TalkMessage) => { const shown = plainName(m.name); return shown && shown !== m.person ? `${m.person} (${shown})` : m.person; };
-  return ok(found.map(m => `${m.id} ${by(m)}: ${indented(m.text)}`).join("\n") || `no messages in ${place.named}`, {
+  return ok(found.map(m => `${m.id} ${by(m)}: ${indented(m.text)}`).join("\n") || `no messages in ${place.named}${ended ? "" : ` among its last ${pages * page} entries`}`, {
     channel: place.named, token: `#${place.token}`, count: found.length,
     messages: found.map(m => ({ message_id: Number(m.id), user: m.person, user_name: m.name, date: m.date, text: m.text, ...(m.reply_to ? { reply_to: Number(m.reply_to) } : {}) })),
   });
