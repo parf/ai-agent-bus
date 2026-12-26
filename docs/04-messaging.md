@@ -227,7 +227,7 @@ An unfiltered reader that does not share its inbox may pass `confirm` on `GET /c
 
 - **Confirming:** `confirm=<message_id>` on the next read, or `confirm=<message_id>&take=none` to take nothing.
 - **Handed out again:** a read that names another message, or none, gets the kept one first, with the header `Agent-Bus-Again: 1`. The light client reads this way and drops a repeat its session already has.
-- **Other readers:** a read without `confirm` passes over the kept message for a minute after its hand-over, and after that gets it from the queue.
+- **Other readers:** an unfiltered read without `confirm` passes over the kept message for a minute after its hand-over, and after that puts it back in the queue and gets it from there; a filtered or asks-only read never sees it while it is kept.
 
 ## An asks-only read
 
