@@ -106,7 +106,7 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if log == "" {
 		return errors.New("no place for the session's file") // a mistake of the launcher's
 	}
-	if err := newEnough(ctx, r.program, r.env); err != nil {
+	if err := newEnough(ctx, r.program, r.env, r.warn); err != nil {
 		return err
 	}
 	// Not beside the log: a socket's path has to be short.

@@ -35,8 +35,6 @@ func (f *Foreground) RunPlain(p Plain, why error) int {
 		return fail(why)
 	case p.Options.Fresh:
 		return fail(errors.New("--fresh starts a named session, and the bus is not configured"))
-	case p.Options.TakeOver:
-		return fail(errors.New("--take-over takes a name on the bus, and the bus is not configured"))
 	}
 	if p.Options.Restart > 0 {
 		if _, err := p.Command(nil, false); err != nil {
@@ -44,6 +42,9 @@ func (f *Foreground) RunPlain(p Plain, why error) int {
 		}
 	}
 	f.Warn("bus is not configured; starting a plain runtime session")
+	if p.Options.TakeOver {
+		f.Warn("--take-over does nothing: a plain session has no name")
+	}
 	home, _ := os.UserHomeDir()
 	tab := OpenTab(p.Runtime, p.Cwd, home, f.tty.out >= 0, os.Getenv, func(text string) { f.put(os.Stdout, text) })
 	defer tab.Close()

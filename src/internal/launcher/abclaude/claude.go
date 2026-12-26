@@ -70,7 +70,7 @@ func plain(f *launcher.Foreground, claude, home string, args []string, why error
 }
 
 func run(f *launcher.Foreground, args []string) (int, error) {
-	home, err := os.UserHomeDir()
+	home, err := launcher.Home()
 	if err != nil {
 		return 1, err
 	}

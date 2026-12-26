@@ -1,7 +1,10 @@
 package codex
 
 import (
+	"context"
+	"errors"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -32,16 +35,27 @@ func TestParseArgs(t *testing.T) {
 		{"--worktree", Args{}, owns},
 		{"-p work", Args{}, "select profiles with CODEX_HOME before using the launcher"},
 		{"--approve-for-me", Args{}, "set the desired approval policy explicitly for the App Server"},
-		{"fork", Args{}, "the launcher supports interactive start and resume"},
-		{"exec x", Args{}, "the launcher supports interactive start and resume"},
+		{"fork", Args{}, "the launcher supports interactive start and resume; for this, start codex fork itself"},
+		{"exec x", Args{}, "the launcher supports interactive start and resume; for this, start codex exec itself"},
 	} {
-		got, err := ParseArgs(strings.Fields(c.args))
+		got, err := ParseArgs(strings.Fields(c.args), true)
 		said := ""
 		if err != nil {
 			said = err.Error()
 		}
 		if !reflect.DeepEqual(got, c.want) || said != c.no {
 			t.Errorf("%q: %+v, %q", c.args, got, said)
+		}
+	}
+	// Without a bus there is no server of the launcher's that these would go past.
+	for _, args := range []string{"--remote ws://x", "--remote=ws://x", "--remote-auth-token-env X", "--worktree", "-p work", "--profile=work", "--approve-for-me"} {
+		if got, err := ParseArgs(strings.Fields(args), false); err != nil || strings.Join(got.Rest, " ") != args || got.Selects {
+			t.Errorf("%q without a bus: %+v, %v", args, got, err)
+		}
+	}
+	for _, args := range []string{"fork an-id", "-m x exec y"} { // the model would get the word
+		if got, err := ParseArgs(strings.Fields(args), false); err == nil || !strings.Contains(err.Error(), "itself") {
+			t.Errorf("%q without a bus: %+v, %v", args, got, err)
 		}
 	}
 }
@@ -138,8 +152,10 @@ func TestPlain(t *testing.T) {
 		{"-m x -c a=b -s read-only", "--last", true, `-c a=b -c sandbox_mode="read-only" -m x -- go on`},
 		{"-m x go", "--last", false, "-m x"},
 		{"resume an-id -m x", "an-id", false, "-m x"},
+		{"-p work --worktree", "--last", true, "-p work --worktree"},
+		{"-p work --worktree go", "--last", false, "-p work --worktree"},
 	} {
-		own, err := ParseArgs(strings.Fields(c.args))
+		own, err := ParseArgs(strings.Fields(c.args), false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -164,16 +180,28 @@ func TestPlain(t *testing.T) {
 }
 
 func TestOldCodex(t *testing.T) {
-	for version, want := range map[string]string{
-		"0.153.9": "Codex 0.153.9 is too old, ab-codex needs 0.154.0: update Codex, or start with AB_LAUNCHER=old", "0.154.0": "", "0.181.0-alpha.2": "", "1.0.0": "", "0.0.0": "", "unknown": "",
+	broken := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(broken, []byte("#!/bin/sh\nexit 2\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const tried = "Codex did not say its version; trying it"
+	for _, c := range []struct{ program, version, no, warns string }{
+		{os.Args[0], "0.153.9", "Codex 0.153.9 is too old, ab-codex needs 0.154.0: update Codex, or start with AB_LAUNCHER=old", ""},
+		{os.Args[0], "0.154.0", "", ""}, {os.Args[0], "0.181.0-alpha.2", "", ""}, {os.Args[0], "1.0.0", "", ""}, {os.Args[0], "0.0.0", "", ""},
+		{os.Args[0], "unknown", "", tried}, {broken, "", "", tried},
 	} {
-		said := ""
-		if err := newEnough(t.Context(), os.Args[0], append(os.Environ(), "STAND_IN_VERSION="+version)); err != nil {
-			said = err.Error()
+		no, warned := "", ""
+		if err := newEnough(t.Context(), c.program, append(os.Environ(), "STAND_IN_VERSION="+c.version), func(line string) { warned += line }); err != nil {
+			no = err.Error()
 		}
-		if said != want {
-			t.Errorf("%s: %q", version, said)
+		if no != c.no || warned != c.warns {
+			t.Errorf("%s: %q, and it says %q", c.version, no, warned)
 		}
+	}
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if err := newEnough(stopped, broken, nil, func(line string) { t.Error("a stopped start says " + line) }); !errors.Is(err, context.Canceled) {
+		t.Errorf("a stopped start: %v", err)
 	}
 }
 

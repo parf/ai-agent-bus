@@ -97,7 +97,7 @@ func plain(f *launcher.Foreground, program, home string, args []string, why erro
 }
 
 func run(f *launcher.Foreground, args, words []string) (int, error) {
-	home, err := os.UserHomeDir()
+	home, err := launcher.Home()
 	if err != nil {
 		return 1, err
 	}

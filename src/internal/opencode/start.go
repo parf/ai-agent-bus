@@ -36,18 +36,25 @@ type Args struct {
 	Session string   // the ID or title asked for, or ""
 	Selects bool     // a conversation is asked for: this one, or the newest
 	Rest    []string // for the terminal program
+	Command bool     // Rest starts a command of OpenCode's, and is whole: -s and -c stay in it
 }
 
 // These start something else than a conversation in this terminal.
 var notHere = []string{"attach", "serve", "web", "run", "service", "api"}
 
 // ParseArgs takes out what the launcher decides itself: the folder and the
-// conversation. args end before "--"; what follows it is the first prompt.
-func ParseArgs(args []string) (a Args, err error) {
+// conversation. args end before "--"; what follows it is the first prompt. bus says
+// that there is one: without it the launcher has no server, and OpenCode gets what
+// that would rule out.
+func ParseArgs(args []string, bus bool) (a Args, err error) {
+	a.Command = !bus && command(args)
 	for i := 0; i < len(args); i++ {
 		name, value, given := strings.Cut(args[i], "=")
 		into := map[string]*string{"--dir": &a.Dir, "-s": &a.Session, "--session": &a.Session}[name]
 		switch {
+		case a.Command && name != "--dir":
+			a.Selects = a.Selects || into != nil || name == "-c" || name == "--continue"
+			a.Rest = append(a.Rest, args[i])
 		case into != nil:
 			if !given && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
 				i++
@@ -60,15 +67,28 @@ func ParseArgs(args []string) (a Args, err error) {
 			a.Selects = a.Selects || name != "--dir"
 		case args[i] == "-c" || args[i] == "--continue":
 			a.Selects = true
-		case name == "--fork":
+		case bus && name == "--fork":
 			return Args{}, errors.New("a forked session cannot be bound by the launcher; start or resume one")
-		case name == "--server" || name == "--standalone" || slices.Contains(notHere, args[i]):
+		case bus && (name == "--server" || name == "--standalone" || slices.Contains(notHere, args[i])):
 			return Args{}, errors.New("the launcher starts and owns the server; give it interactive arguments only")
 		default:
 			a.Rest = append(a.Rest, args[i])
 		}
 	}
 	return a, nil
+}
+
+// command says whether the first word of args that is no option's is one of notHere.
+func command(args []string) bool {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--dir" || slices.Contains(arity.One, args[i]) || slices.Contains(arity.Prompt, args[i]):
+			i++
+		case !strings.HasPrefix(args[i], "-"):
+			return slices.Contains(notHere, args[i])
+		}
+	}
+	return false
 }
 
 // personal is the person's environment for a program in dir, without the settings of
@@ -86,10 +106,12 @@ func Plain(program, dir string, options launcher.Options, own Args, env []string
 	which := []string{"--continue"}
 	if own.Session != "" {
 		which = []string{"--session", own.Session}
+	} else if own.Command && own.Selects {
+		which = nil
 	}
 	return launcher.Plain{Runtime: "opencode", Cwd: dir, Options: options, Command: func(more []string, first bool) (*exec.Cmd, error) {
 		args := slices.Concat(own.Rest, options.Prompt)
-		if !first {
+		if !first && !own.Command { // without its word a command would be a session
 			var err error
 			if args, err = arity.WithoutPrompt(args); err != nil {
 				return nil, err

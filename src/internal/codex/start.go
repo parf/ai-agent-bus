@@ -38,19 +38,26 @@ func Find() (string, error) {
 // Unix socket, and its server lets go of a conversation as soon as it is left.
 var oldest = [3]int{0, 154, 0}
 
-// newEnough refuses a Codex that is too old. One that does not say its version, or
-// says 0.0.0, was built by hand: it is tried.
-func newEnough(ctx context.Context, program string, env []string) error {
-	ctx, cancel := context.WithTimeout(ctx, askWait)
+// versionWait is how long Codex may take to say its version.
+const versionWait = 10 * time.Second
+
+// newEnough refuses a Codex that is too old. One that does not say its version is
+// tried, and the person told; so is one that says 0.0.0, which was built by hand.
+func newEnough(start context.Context, program string, env []string, warn func(string)) error {
+	ctx, cancel := context.WithTimeout(start, versionWait)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, program, "--version")
 	cmd.Env, cmd.WaitDelay = env, time.Second
-	said, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("%s --version: %w", program, err)
+	said, _ := cmd.Output()
+	if start.Err() != nil { // the person has stopped it
+		return start.Err()
 	}
 	var v [3]int
-	if n, _ := fmt.Sscanf(string(said), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); n < 3 || v == [3]int{} || slices.Compare(v[:], oldest[:]) >= 0 {
+	if n, _ := fmt.Sscanf(string(said), "codex-cli %d.%d.%d", &v[0], &v[1], &v[2]); n < 3 {
+		warn("Codex did not say its version; trying it")
+		return nil
+	}
+	if v == [3]int{} || slices.Compare(v[:], oldest[:]) >= 0 {
 		return nil
 	}
 	return fmt.Errorf("Codex %d.%d.%d is too old, ab-codex needs %d.%d.%d: update Codex, or start with AB_LAUNCHER=old", v[0], v[1], v[2], oldest[0], oldest[1], oldest[2])
@@ -67,8 +74,9 @@ type Args struct {
 
 // ParseArgs takes out what the launcher decides itself, the folder and the
 // conversation, and what only the server can act on: the conversation runs there.
-// args end before "--"; what follows it is the first prompt.
-func ParseArgs(args []string) (a Args, err error) {
+// args end before "--"; what follows it is the first prompt. bus says that there is
+// one: without it the launcher has no server, and Codex gets what that would rule out.
+func ParseArgs(args []string, bus bool) (a Args, err error) {
 	for i := 0; i < len(args); i++ {
 		name, value, given := strings.Cut(args[i], "=")
 		switch name {
@@ -91,16 +99,15 @@ func ParseArgs(args []string) (a Args, err error) {
 				a.Server = append(a.Server, "approval_policy="+toml(value))
 			}
 			continue
-		case "--remote", "--remote-auth-token-env", "--worktree":
-			return Args{}, errors.New("the launcher owns its App Server, authentication and working directory; remote/worktree mode is not supported")
-		case "-p", "--profile":
-			return Args{}, errors.New("select profiles with CODEX_HOME before using the launcher")
+		}
+		if bus {
+			if err := notHere(name, args[i]); err != nil {
+				return Args{}, err
+			}
 		}
 		switch args[i] {
-		case "--approve-for-me":
-			return Args{}, errors.New("set the desired approval policy explicitly for the App Server")
-		case "fork", "exec":
-			return Args{}, errors.New("the launcher supports interactive start and resume")
+		case "fork", "exec": // behind the launcher's resume it would be a prompt
+			return Args{}, fmt.Errorf("the launcher supports interactive start and resume; for this, start codex %s itself", args[i])
 		case "--dangerously-bypass-approvals-and-sandbox", "--last": // every session has the first; the second is what no ID means
 		case "resume":
 			a.Selects = true
@@ -113,6 +120,21 @@ func ParseArgs(args []string) (a Args, err error) {
 		}
 	}
 	return a, nil
+}
+
+// notHere refuses what a session on the launcher's own server cannot have. name is
+// arg without its value.
+func notHere(name, arg string) error {
+	switch name {
+	case "--remote", "--remote-auth-token-env", "--worktree":
+		return errors.New("the launcher owns its App Server, authentication and working directory; remote/worktree mode is not supported")
+	case "-p", "--profile":
+		return errors.New("select profiles with CODEX_HOME before using the launcher")
+	}
+	if arg == "--approve-for-me" {
+		return errors.New("set the desired approval policy explicitly for the App Server")
+	}
+	return nil
 }
 
 // free is how the other launchers start their sessions too.

@@ -45,11 +45,14 @@ func TestWhatItRefuses(t *testing.T) {
 		{"--fresh -s ses_1", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--dir nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
 		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-opencode starts without it\n"},
+		{"--fork", "", 1, "agent-bus: a forked session cannot be bound by the launcher; start or resume one\n"},
+		{"", "HOME= OPENCODE_BIN=/nonexistent/opencode", 1, "agent-bus: opencode executable not found; install the runtime or set OPENCODE_BIN\n"}, // and not that HOME is missing
 		{"--help", "", 0, launcher.Help("opencode", "")},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)
 		cmd.Dir = home
-		cmd.Env = []string{"AB_OPENCODE_GO=1", "HOME=" + home, "PATH=" + home, "AGENT_BUS_ADDR=/nonexistent/agent-bus-test.sock", c.env}
+		cmd.Env = []string{"AB_OPENCODE_GO=1", "HOME=" + home, "PATH=" + home, "AGENT_BUS_ADDR=/nonexistent/agent-bus-test.sock"}
+		cmd.Env = append(cmd.Env, strings.Fields(c.env)...)
 		text, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != c.code || string(text) != c.want {
 			t.Errorf("%q %s: %d, %s", c.args, c.env, cmd.ProcessState.ExitCode(), text)
@@ -81,7 +84,11 @@ func TestPlain(t *testing.T) {
 	if got := strings.Join(cmd.Args[1:], " "); got != "--continue -m x -- hello" || cmd.Dir != filepath.Join(root, "a") || start.Cwd != cmd.Dir || start.Options.Restart != 3*time.Second {
 		t.Errorf("%s in %s, %+v", got, cmd.Dir, start)
 	}
-	if _, err := plain("/bin/opencode", []string{"serve"}); err == nil {
-		t.Error("a server is started for a session in this terminal")
+	// What the launcher's own server rules out where there is a bus.
+	if start, err = plain("/bin/opencode", []string{"--server", "http://x"}); err != nil {
+		t.Fatal(err)
+	}
+	if cmd, err = start.Command(nil, true); err != nil || strings.Join(cmd.Args[1:], " ") != "--continue --server http://x" {
+		t.Errorf("%v, %v", cmd, err)
 	}
 }

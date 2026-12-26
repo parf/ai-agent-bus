@@ -82,12 +82,14 @@ func TestWhatItCannotDoYet(t *testing.T) {
 		{"", "AGENT_BUS_ASK_AI_BRIDGE=", 1, "agent-bus: this shell belongs to Ask AI; start ab-claude in a terminal of your own\n"},
 		{"", "", 1, noBus},
 		{"", "CLAUDE_BIN=/nonexistent/claude", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"},
+		{"", "HOME= CLAUDE_BIN=/nonexistent/claude", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"}, // and not that HOME is missing
 		{"", "PATH=/nonexistent", 1, "agent-bus: claude executable not found; install the runtime or set CLAUDE_BIN\n"},
 		{"--help", "", 0, help},
 		{"x -h", "", 0, help},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)
-		cmd.Env = []string{"AB_CLAUDE_GO=1", "HOME=" + home, "PATH=" + home, "AGENT_BUS_ADDR=/nonexistent/agent-bus-test.sock", c.env}
+		cmd.Env = []string{"AB_CLAUDE_GO=1", "HOME=" + home, "PATH=" + home, "AGENT_BUS_ADDR=/nonexistent/agent-bus-test.sock"}
+		cmd.Env = append(cmd.Env, strings.Fields(c.env)...)
 		text, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != c.code || string(text) != c.want {
 			t.Errorf("%q %s: %d, %s", c.args, c.env, cmd.ProcessState.ExitCode(), text)

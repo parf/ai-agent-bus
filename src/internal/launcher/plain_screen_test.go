@@ -28,7 +28,7 @@ func TestAStartWithoutABus(t *testing.T) {
 		{"what no named session can have", "", `exec "$@" --remote-control --fork-session --resume`, "", 0, "--remote-control --fork-session --resume --settings S --permission-mode auto", nil},
 		{"development channels", "", `exec "$@" --dangerously-load-development-channels=x`, "development channels are not supported", 1, "", nil},
 		{"--fresh", "", `exec "$@" --fresh`, "--fresh starts a named session, and the bus is not configured", 1, "", nil},
-		{"--take-over", "", `exec "$@" --take-over`, "the bus is not configured", 1, "", nil},
+		{"--take-over", "", `exec "$@" --take-over`, "--take-over does nothing", 0, "--settings S --permission-mode auto", nil},
 		{"a token", "", "", "no agent-bus daemon found", 1, "", []string{"AGENT_BUS_TOKEN=x"}},
 		{"an address", "", "", "", 9, "", []string{"AGENT_BUS_ADDR=/nowhere/bus.sock"}},
 		{"--restart that cannot be repeated", "", `exec "$@" --restart --unknown value`, "--restart: cannot tell whether", 1, "", nil},

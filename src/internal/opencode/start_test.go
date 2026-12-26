@@ -57,7 +57,7 @@ func TestParseArgs(t *testing.T) {
 		{"--session=ses_1", Args{Session: "ses_1", Selects: true}},
 		{"-s=ses_1", Args{Session: "ses_1", Selects: true}},
 	} {
-		if got, err := ParseArgs(strings.Fields(tc.args)); err != nil || !reflect.DeepEqual(got, tc.want) {
+		if got, err := ParseArgs(strings.Fields(tc.args), true); err != nil || !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: %+v, %v", tc.args, got, err)
 		}
 	}
@@ -66,8 +66,15 @@ func TestParseArgs(t *testing.T) {
 		"--standalone": "owns the server", "--session s --fork": "forked", "--session": "give --session a value",
 		"-s --auto": "give -s a value", "--dir=": "give --dir a value",
 	} {
-		if got, err := ParseArgs(strings.Fields(args)); err == nil || !strings.Contains(err.Error(), want) {
+		if got, err := ParseArgs(strings.Fields(args), true); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %+v, %v", args, got, err)
+		}
+	}
+	// Without a bus there is no server of the launcher's that these would go past.
+	for args, command := range map[string]bool{"--fork": false, "--server http://x": false, "--server=http://x": false, "--standalone": false, "--agent run x": false, "x run": false,
+		"attach http://x": true, "serve": true, "web": true, "run hello": true, "service": true, "api": true, "--log-level debug --auto run hello": true} {
+		if got, err := ParseArgs(strings.Fields(args), false); err != nil || strings.Join(got.Rest, " ") != args || got.Selects || got.Command != command {
+			t.Errorf("%s without a bus: %+v, %v", args, got, err)
 		}
 	}
 }
@@ -112,11 +119,15 @@ func TestCommands(t *testing.T) {
 
 func TestPlain(t *testing.T) {
 	for args, want := range map[string][2]string{
-		"--dir x -m y":      {"--continue -m y -- one", "--continue -m y"},
-		"-c":                {"--continue -- one", "--continue"},
-		"--session=ses_1 a": {"--session ses_1 a -- one", "--session ses_1"},
+		"--dir x -m y":            {"--continue -m y -- one", "--continue -m y"},
+		"-c":                      {"--continue -- one", "--continue"},
+		"-s ses_1 --fork":         {"--session ses_1 --fork -- one", "--session ses_1 --fork"},
+		"attach http://x":         {"--continue attach http://x -- one", "--continue attach http://x -- one"}, // after a crash too
+		"run -s ses_1 --dir x hi": {"run -s ses_1 hi -- one", "run -s ses_1 hi -- one"},
+		"-c run hi":               {"-c run hi -- one", "-c run hi -- one"},
+		"--session=ses_1 a":       {"--session ses_1 a -- one", "--session ses_1"},
 	} {
-		own, err := ParseArgs(strings.Fields(args))
+		own, err := ParseArgs(strings.Fields(args), false)
 		if err != nil {
 			t.Fatal(err)
 		}

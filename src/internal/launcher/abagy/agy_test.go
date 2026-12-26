@@ -53,11 +53,13 @@ func TestWhatItRefuses(t *testing.T) {
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{bindWord, "", 1, "agent-bus: this is no ab-agy session: AGENT_BUS_SESSION_FILE is not set\n"},
 		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-agy starts without it\n"},
+		{"", "HOME= AGY_BIN=/nonexistent/agy", 1, "agent-bus: agy executable not found; install the runtime or set AGY_BIN\n"}, // and not that HOME is missing
 		{"--help", "", 0, help},
 	} {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], strings.Fields(c.args)...)
 		cmd.Dir = home
-		cmd.Env = []string{"AB_AGY_GO=1", "HOME=" + home, "PATH=" + home, "AGENT_BUS_ADDR=/nonexistent/agent-bus-test.sock", c.env}
+		cmd.Env = []string{"AB_AGY_GO=1", "HOME=" + home, "PATH=" + home, "AGENT_BUS_ADDR=/nonexistent/agent-bus-test.sock"}
+		cmd.Env = append(cmd.Env, strings.Fields(c.env)...)
 		text, _ := cmd.CombinedOutput()
 		if cmd.ProcessState.ExitCode() != c.code || string(text) != c.want {
 			t.Errorf("%q %s: %d, %s", c.args, c.env, cmd.ProcessState.ExitCode(), text)

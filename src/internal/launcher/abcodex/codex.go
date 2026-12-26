@@ -44,11 +44,14 @@ func Main(args []string) int {
 	return code
 }
 
+// findBus is another one in a test, which must never find this machine's own bus.
+var findBus = launcher.FindBus
+
 func run(f *launcher.Foreground, args []string) (int, error) {
 	if err := launcher.InAskAI("codex"); err != nil {
 		return 1, err
 	}
-	home, err := os.UserHomeDir()
+	home, err := launcher.Home()
 	if err != nil {
 		return 1, err
 	}
@@ -59,7 +62,7 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
-	addr, err := launcher.FindBus(os.Getenv)
+	addr, err := findBus(os.Getenv)
 	if err != nil {
 		return plain(f, program, args, err)
 	}
@@ -84,7 +87,7 @@ func prepare(claim *launcher.Claim, program, tools string, args []string, warn f
 	if err != nil {
 		return nil, err
 	}
-	own, err := codex.ParseArgs(args)
+	own, err := codex.ParseArgs(args, true)
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +112,7 @@ func plain(f *launcher.Foreground, program string, args []string, why error) (in
 	if err != nil {
 		return 1, err
 	}
-	own, err := codex.ParseArgs(options.Args)
+	own, err := codex.ParseArgs(options.Args, false)
 	if err != nil {
 		return 1, err
 	}

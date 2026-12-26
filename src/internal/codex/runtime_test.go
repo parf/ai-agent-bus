@@ -67,7 +67,7 @@ func opened(t *testing.T, args ...string) (*Runtime, *held) {
 	t.Setenv("CODEX_HOME", t.TempDir())
 	t.Setenv("AGENT_BUS_TOKEN", "the-person's")
 	t.Setenv("NO_PROXY", "another-host")
-	own, err := ParseArgs(args)
+	own, err := ParseArgs(args, true)
 	if err != nil {
 		t.Fatal(err)
 	}

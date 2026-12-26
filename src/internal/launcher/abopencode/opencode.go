@@ -53,7 +53,7 @@ func notYet(args []string) string {
 }
 
 func run(f *launcher.Foreground, args []string) (int, error) {
-	home, err := os.UserHomeDir()
+	home, err := launcher.Home()
 	if err != nil {
 		return 1, err
 	}
@@ -91,7 +91,7 @@ func plain(program string, args []string) (launcher.Plain, error) {
 	if err != nil {
 		return launcher.Plain{}, err
 	}
-	own, err := opencode.ParseArgs(options.Args)
+	own, err := opencode.ParseArgs(options.Args, false)
 	if err != nil {
 		return launcher.Plain{}, err
 	}
@@ -107,7 +107,7 @@ func prepare(claim *launcher.Claim, program, tools string, args []string, warn f
 	if err != nil {
 		return nil, err
 	}
-	own, err := opencode.ParseArgs(args)
+	own, err := opencode.ParseArgs(args, true)
 	if err != nil {
 		return nil, err
 	}

@@ -208,6 +208,7 @@ its collision suffix, even after a crash or long idle period.
 | `--take-over` on the launcher | The name moves from the running session to the new one, which starts a conversation of its own. The new launcher asks the old one, which passes its lock on the name to it, stops reading, lets its faces go (SIGUSR2) and then answers. The name is never free in between, so no third session gets it. A fork holds its own name, never its parent's, and gives up only that |
 | The session that lost its name | It goes on in its conversation. Its screen, the tab's 🔇, one notice and every bus tool say that the name was taken over, also after an MCP reconnect. It never takes the name back by itself: rename, reset and fork are refused, and `--restart` does not start it again after a crash but says how to resume the conversation. Resumed, that conversation gets a name of its own. A message it already has stays with it, and it cannot answer under the name any more |
 | A take-over that is refused | Nothing changes, and the new launcher says why: the old one does not answer within 5 seconds (it hangs, or was stopped with Ctrl-Z), is still starting, ending or in the middle of a reset, is an [Ask AI](user/ask-ai.md#how-a-session-is-started) session, was started by a version that cannot hand its name over, or another take-over of the name is under way |
+| `--take-over` with no bus configured | A notice: a plain session has no name to take |
 | `--take-over` where no launcher holds the name | After a crash of the old launcher the new one takes the name at once, and its face asks each verified face that still reads it to let go. A taker ignores that signal until it reads the name itself, so of two takers one keeps it. A session that has lost the name never takes it back by itself, one started with `--take-over` neither: only a person who starts it again can. A taker's forks take nothing over and do let go of their own names. A holder the launchers cannot see (another machine, a plain-environment face) is not reached, and on macOS none is: a face cannot be matched to its mark there, so quit the old session first |
 | A fork or background session | A face whose runtime session id differs from the one its launcher bound, and whose name is held, asks the launcher for a name of its own: the parent's name with `.job` before the realm, numbered when two forks share a parent. The launcher registers it, writes the fork's credential beside its own and answers with the name only. The binding is keyed by the parent and fork ids, so a resumed fork gets its name back. The name stays registered when the fork ends; releasing it is explicit, as for every name |
 | A changed session id on a free name | Nothing: `/clear` and an MCP reconnect change the id and keep the name |
@@ -433,7 +434,12 @@ An explicit override that cannot run is an error, not a fallback.
 - A plain Claude session without launcher identity has no bus face to serve.
 - Per-runtime executable overrides and state paths are described by each launcher's help output.
 
-- The launcher owns its local App Server; attaching to another server and worktree creation are unsupported.
+- With a bus, the launcher runs the server of a Codex or OpenCode session itself. It refuses what would go past that server:
+  - Codex: `--remote`, `--remote-auth-token-env`, `--worktree`, `--profile` and `--approve-for-me`.
+  - OpenCode: `--server`, `--standalone`, `--fork` and commands such as `serve` and `run`.
+- With no bus configured it passes these on, behind the `resume --last` or `--continue` that it adds itself. `--restart` repeats an OpenCode command as you gave it.
+- `ab-codex` never takes `fork` or `exec`: start `codex` itself for them.
+- Without `HOME`, as under cron, a launcher takes the home directory of the account it runs as, and sets `HOME` to it for the session.
 - After an uncatchable launcher kill, stale lock directories may need removal from its state directory after checking the recorded PID is dead.
 - Resuming the same saved session binding from copied state on different hosts is not coordinated by the local session locks; default state stays on its launching host.
 
