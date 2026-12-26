@@ -43,7 +43,7 @@ type Answers struct {
 	HandOver func(name string) (string, error)                             // to the launcher that waits for it; the answer is in words
 	Arm      func(name, proof, reason string, account int) (string, error) // account is 0 for the same one
 	Commit   func(id string) error
-	Deliver  func(Message)
+	Deliver  func(Message) bool                 // false: the session ends without it
 	Warn     func(line string)                  // of a message that Deliver never gets
 	Label    func(text *string) (Labels, error) // the tab's
 	State    func(sent []byte)                  // an event of the runtime's program, or nil
@@ -239,8 +239,9 @@ func label(w http.ResponseWriter, r *http.Request, set func(*string) (Labels, er
 // mail takes a message from the session's light client. The answer comes once the
 // message is done with, perhaps after hours. A light client that is gone by then, as
 // at a reset, or that comes again with it, changes nothing. After a 400 it drops the
-// message, so that is only for one that was read whole; after a 503 it brings it again.
-func mail(w http.ResponseWriter, r *http.Request, deliver func(Message), warn func(string)) {
+// message, so that is only for one that was read whole. After a 503 it brings it again,
+// and the bus keeps it until then, also for the next session when this one ends.
+func mail(w http.ResponseWriter, r *http.Request, deliver func(Message) bool, warn func(string)) {
 	var m Message
 	err := read(w, r, mailBody, &m)
 	if err == nil && (m.ID == "" || m.Text == "") {
@@ -252,9 +253,10 @@ func mail(w http.ResponseWriter, r *http.Request, deliver func(Message), warn fu
 	case err != nil:
 		warn("a message from the bus is dropped: " + err.Error())
 		say(w, http.StatusBadRequest, err.Error())
-	default:
-		deliver(m)
+	case deliver(m):
 		w.WriteHeader(http.StatusNoContent)
+	default:
+		say(w, http.StatusServiceUnavailable, "the session has ended")
 	}
 }
 

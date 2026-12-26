@@ -34,9 +34,9 @@ const (
 // each time, and of one that was refused. A test waits less.
 var pauses = struct{ first, most, refused time.Duration }{250 * time.Millisecond, 5 * time.Second, 5 * time.Second}
 
-// deliveries is what the launcher has of the messages. The bus has given them away
-// already, and the light client's part in them ends with its connector, at a reset
-// say. So the launcher keeps one in memory until the conversation has it.
+// deliveries is what the launcher has of the messages. The connector that brought
+// one can end before the conversation has it, at a reset say. So the launcher keeps
+// it in memory until then.
 type deliveries struct {
 	done  []string  // the ids of the last ones that need nothing more: one can come once more, and late
 	held  []Message // brought and not settled: after a reset the next one may be here already
@@ -47,22 +47,20 @@ type deliveries struct {
 var heard = func(Message) {}
 
 // Deliver hands m to the conversation, to the next one after a reset, one message
-// at a time. It returns when nobody has to come with m again: it has arrived, or it
-// is given up and the person is told. That can take hours. Whoever brought it may
-// be gone by then: that changes nothing. One that comes while the session ends is
-// named with the others: the bus has given it away, and nobody else gets it.
-func (h *Held) Deliver(m Message) {
+// at a time. It says true when nobody has to come with m again: it has arrived, or
+// it is given up and the person is told. That can take hours. Whoever brought it may
+// be gone by then: that changes nothing. It says false when the session ends first:
+// the bus must not hear then that m is done with, and gives it to the next session.
+func (h *Held) Deliver(m Message) bool {
 	hand, giving := h.hands()
 	h.mu.Lock()
 	switch {
 	case slices.Contains(h.done, m.ID):
 		h.mu.Unlock()
-		return
+		return true
 	case h.named:
-		h.finish(m)
 		h.mu.Unlock()
-		h.Warn(m.unsure())
-		return
+		return false
 	case !h.holds(m):
 		h.held = append(h.held, m) // before the wait: the session can end during it
 		heard(m)
@@ -71,10 +69,10 @@ func (h *Held) Deliver(m Message) {
 	hand <- struct{}{}
 	defer func() { <-hand }()
 	h.mu.Lock()
-	still := h.holds(m)
+	still, done := h.holds(m), slices.Contains(h.done, m.ID)
 	h.mu.Unlock()
 	if !still { // brought twice, or named meanwhile
-		return
+		return done
 	}
 	pause, tries, to := pauses.first, 0, ""
 	for {
@@ -87,36 +85,38 @@ func (h *Held) Deliver(m Message) {
 		if session != "" {
 			err := h.Give(ctx, session, m)
 			cancel()
-			why, refused := "", false
+			why, again := "", false
 			switch {
 			case err == nil:
 			case errors.Is(err, ErrNotNow):
-				wait, pause = pause, min(2*pause, pauses.most)
+				wait, pause, again = pause, min(2*pause, pauses.most), true
 			case errors.Is(err, ErrUnknown), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 				why = "may not have arrived, and is not sent again"
+				again = h.ending() // the next session is told that it may have been shown already
 			default:
 				tries++
-				if refused = tries < deliverTries; refused {
+				if again = tries < deliverTries; again {
 					wait = pauses.refused
 				} else {
 					why = fmt.Sprintf("is dropped after %d tries", tries)
 				}
 			}
-			if !refused && !errors.Is(err, ErrNotNow) {
+			if !again {
 				h.settle(m)
 				<-giving
 				if why != "" {
 					h.Warn(m.called() + " " + why + ": " + oneLine(err.Error()))
 				}
-				return
+				return true
 			}
 		}
 		<-giving
 		if h.gone() {
-			if !h.ending() { // else the end does it, once the terminal is the person's again
-				h.nameHeld()
+			if h.ending() { // which names it, once the terminal is the person's again
+				return false
 			}
-			return
+			h.nameHeld()
+			return true
 		}
 		select {
 		case <-time.After(wait):
@@ -127,10 +127,6 @@ func (h *Held) Deliver(m Message) {
 
 func (m Message) called() string {
 	return oneLine(fmt.Sprintf("message %.40s from %.100s", m.ID, m.From))
-}
-
-func (m Message) unsure() string {
-	return m.called() + " may not have been delivered; ask its sender to send it again"
 }
 
 // holds is for under mu.
@@ -158,18 +154,22 @@ func (h *Held) gone() bool {
 	return h.ending() || h.env["AGENT_BUS_LOST"] == "1"
 }
 
-// nameHeld names what the bus has given away and no conversation has got. It is for
-// when the session gets nothing more and the person can read it.
+// nameHeld names what this session has got and no conversation, and says who gets it:
+// the next session, but nobody once the name was taken over. It is for when the session
+// gets nothing more and the person can read it.
 func (h *Held) nameHeld() {
 	h.mu.Lock()
-	held := h.held
+	held, next := h.held, "the next session of this name gets it"
 	h.held, h.named = nil, h.ending()
-	for _, m := range held {
-		h.finish(m)
+	if h.env["AGENT_BUS_LOST"] == "1" {
+		next = "ask its sender to send it again"
+		for _, m := range held {
+			h.finish(m)
+		}
 	}
 	h.mu.Unlock()
 	for _, m := range held {
-		h.Warn(m.unsure())
+		h.Warn(m.called() + " may not have been delivered; " + next)
 	}
 }
 

@@ -97,7 +97,7 @@ func TestTheStatesKeyIsForTheStateAlone(t *testing.T) {
 	never := func() { t.Error("answered") }
 	c, err := Serve(Answers{
 		HandOver: func(string) (string, error) { never(); return "", nil }, Arm: func(string, string, string, int) (string, error) { never(); return "", nil },
-		Commit: func(string) error { never(); return nil }, Deliver: func(Message) { never() }, Warn: func(string) { never() },
+		Commit: func(string) error { never(); return nil }, Deliver: func(Message) bool { never(); return false }, Warn: func(string) { never() },
 		Label: func(*string) (Labels, error) { never(); return Labels{}, nil }, Bind: func([]byte) (string, error) { never(); return "", nil },
 		State: func(sent []byte) { got = append(got, string(sent)) },
 	})

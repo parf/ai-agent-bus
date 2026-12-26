@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,10 +49,9 @@ func TestWhatBecomesOfAMessage(t *testing.T) {
 			return c.answers[len(given)-1]
 		}
 		m := Message{ID: "m1", From: "#peer", Text: "the secret text"}
-		h.Deliver(m)
-		h.Deliver(m) // brought once more, it is known
-		if len(given) != len(c.answers) || given[0] != m {
-			t.Errorf("%s: given %d times, or changed", c.what, len(given))
+		done, again := h.Deliver(m), h.Deliver(m) // brought once more, it is known
+		if !done || !again || len(given) != len(c.answers) || given[0] != m {
+			t.Errorf("%s: done %v, then %v; given %d times, or changed", c.what, done, again, len(given))
 		}
 		h.nameHeld()
 		if said := strings.Join(h.lines(), "|"); said != c.says {
@@ -142,15 +142,72 @@ func TestAMessageThatNobodyTook(t *testing.T) {
 	}
 	h.nameHeld()
 	h.nameHeld()
-	// Another brings the next one, and that one again, while the address is open.
-	for _, id := range []string{"m2", "m1", "m2"} {
-		if status, err := h.post("/deliver", "Bearer "+h.control.key, `{"message_id":"`+id+`","from":"p","text":"the secret"}`); status != 204 {
-			t.Error("the address answers", status, err)
+	if said := strings.Join(h.lines(), "|"); said != "message m1 from #peer"+goesOn {
+		t.Error(said)
+	}
+}
+
+const goesOn = " may not have been delivered; the next session of this name gets it"
+
+// The bus keeps a message until the light client hears that it is done with (204), and
+// gives it to the next session otherwise. So while a session ends, only what has arrived
+// is done with, however often the light client comes.
+func TestTheEndLeavesTheBusWhatNobodyHas(t *testing.T) {
+	was := pauses
+	defer func() { pauses = was }()
+	pauses.refused = time.Minute
+	for _, c := range []struct {
+		what   string
+		give   func(context.Context) error
+		status int
+		says   string
+	}{
+		{"not wanted now", func(context.Context) error { return ErrNotNow }, 503, "message m1 from p" + goesOn},
+		{"refused", func(context.Context) error { return errors.New("no") }, 503, "message m1 from p" + goesOn},
+		{"cut off, and perhaps there", func(ctx context.Context) error { <-ctx.Done(); return ErrUnknown }, 503, "message m1 from p" + goesOn},
+		{"it arrives in time", func(context.Context) error { time.Sleep(50 * time.Millisecond); return nil }, 204, ""},
+	} {
+		h := newOffice(t).hold("s", nil)
+		h.running()
+		there, first := make(chan struct{}, 999), make(chan int, 1)
+		h.Give = func(ctx context.Context, _ string, _ Message) error { there <- struct{}{}; return c.give(ctx) }
+		bring := func(id string) int {
+			status, _ := h.post("/deliver", "Bearer "+h.control.key, `{"message_id":"`+id+`","from":"p","text":"the secret"}`)
+			return status
+		}
+		go func() { first <- bring("m1") }()
+		<-there
+		h.End()
+		got := []int{<-first, bring("m1")}
+		h.nameHeld()
+		if got = append(got, bring("m1"), bring("m2")); !slices.Equal(got, []int{c.status, c.status, c.status, 503}) {
+			t.Errorf("%s: the light client hears %d", c.what, got)
+		}
+		if said := strings.Join(h.lines(), "|"); said != c.says {
+			t.Errorf("%s: %q", c.what, said)
 		}
 	}
+}
+
+// The one being given hangs beyond the end, and the next one waits for it: neither is
+// done with.
+func TestAMessageBehindOneThatHangs(t *testing.T) {
+	h := newOffice(t).hold("s", nil)
+	h.running()
+	there, free, got := make(chan struct{}), make(chan struct{}), make(chan bool, 2)
+	h.Give = func(context.Context, string, Message) error { close(there); <-free; return ErrUnknown }
+	bring := func(id string) { got <- h.Deliver(Message{ID: id, From: "p", Text: "x"}) }
+	go bring("m1")
+	<-there
+	go bring("m2")
+	time.Sleep(20 * time.Millisecond)
+	h.End()
 	h.nameHeld()
-	const unsure = " may not have been delivered; ask its sender to send it again"
-	if said := strings.Join(h.lines(), "|"); said != "message m1 from #peer"+unsure+"|message m2 from p"+unsure {
+	close(free)
+	if <-got || <-got {
+		t.Error("one is done with")
+	}
+	if said := strings.Join(h.lines(), "|"); said != "message m1 from p"+goesOn+"|message m2 from p"+goesOn {
 		t.Error(said)
 	}
 }
@@ -239,6 +296,7 @@ func TestAMessageInHandAtTheEnd(t *testing.T) {
 		began := time.Now()
 		h.End()
 		took := time.Since(began)
+		h.nameHeld()
 		if !closed(done, time.Second) {
 			t.Error("the end did not wait for it")
 		} else if said := h.lines(); (len(said) == 1) != long {
@@ -361,9 +419,12 @@ func TestMessagesThatWaitForAnother(t *testing.T) {
 			}
 		}
 		h.nameHeld()
-		want := ""
+		want, what := "", goesOn
+		if lost {
+			what = " may not have been delivered; ask its sender to send it again"
+		}
 		for _, id := range []string{"m1", "m2", "m3"} {
-			want += "message " + id + " from #peer may not have been delivered; ask its sender to send it again|"
+			want += "message " + id + " from #peer" + what + "|"
 		}
 		if said := strings.Join(h.lines(), "|") + "|"; said != want {
 			t.Error(lost, said)
