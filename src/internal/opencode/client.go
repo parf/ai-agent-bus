@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	readyWait  = 10 * time.Second
-	readyTry   = 300 * time.Millisecond
+	readyWait  = 70 * time.Second       // a first start on a slow machine takes its time
+	readyTry   = 300 * time.Millisecond // for the first answer; twice as long each time after
+	readyMost  = 5 * time.Second        // up to this
 	readyEvery = 50 * time.Millisecond
 	askWait    = 30 * time.Second
 	stopWait   = 3 * time.Second
@@ -74,15 +75,16 @@ func New(url, password string, check func() error) *Client {
 func (c *Client) Format(f fmt.State, _ rune) { fmt.Fprintf(f, "opencode(%s)", c.url) }
 
 // Ready waits until the server takes requests with this password. A server of
-// OpenCode 1 has no /api/config and never becomes ready.
+// OpenCode 1 has no /api/config and never becomes ready. One that has ended is not
+// waited for.
 func (c *Client) Ready(ctx context.Context) error {
 	ctx, cancel := context.WithTimeoutCause(ctx, readyWait, errors.New("the OpenCode server did not become ready"))
 	defer cancel()
-	for {
+	for try := readyTry; ; try = min(2*try, readyMost) {
 		if err := c.check(); err != nil {
 			return err
 		}
-		if c.ask(ctx, readyTry, http.MethodGet, "/api/config", nil, nil) == nil {
+		if c.ask(ctx, try, http.MethodGet, "/api/config", nil, nil) == nil {
 			return nil
 		}
 		select {

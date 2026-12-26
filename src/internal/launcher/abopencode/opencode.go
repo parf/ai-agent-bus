@@ -78,7 +78,7 @@ func run(f *launcher.Foreground, args []string) (int, error) {
 		return 1, err
 	}
 	defer claim.Owner.Close()
-	runtime, err := prepare(claim, program, tools, args)
+	runtime, err := prepare(claim, program, tools, args, f.Warn)
 	if err != nil {
 		return 1, errors.Join(err, claim.Locks.Close())
 	}
@@ -102,7 +102,7 @@ func plain(program string, args []string) (launcher.Plain, error) {
 	return opencode.Plain(program, dir, options, own, os.Environ()), nil
 }
 
-func prepare(claim *launcher.Claim, program, tools string, args []string) (*opencode.Runtime, error) {
+func prepare(claim *launcher.Claim, program, tools string, args []string, warn func(string)) (*opencode.Runtime, error) {
 	args, err := claim.Begin(args, os.Environ())
 	if err != nil {
 		return nil, err
@@ -120,5 +120,5 @@ func prepare(claim *launcher.Claim, program, tools string, args []string) (*open
 		}
 	}
 	claim.AskFor(own.Session)
-	return opencode.NewRuntime(program, claim.Cwd, slices.Concat(own.Rest, claim.Options.Prompt), os.Environ(), []string{tools, "connector"}), nil
+	return opencode.NewRuntime(program, claim.Cwd, slices.Concat(own.Rest, claim.Options.Prompt), os.Environ(), []string{tools, "connector"}, warn), nil
 }

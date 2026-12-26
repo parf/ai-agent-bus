@@ -208,10 +208,70 @@ func TestReadyGivesUp(t *testing.T) {
 		if took := time.Since(began); took != readyWait {
 			t.Fatalf("it took %s", took)
 		}
+		if readyWait < 70*time.Second {
+			t.Errorf("only %s, and the launcher before had 70 s", readyWait)
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		if err := c.Ready(ctx); !errors.Is(err, context.Canceled) {
 			t.Fatalf("got %v", err)
+		}
+	})
+}
+
+// late is a server that takes requests from ready on, and takes its time for each.
+type late struct {
+	ready time.Time
+	takes time.Duration
+}
+
+func (l late) RoundTrip(r *http.Request) (*http.Response, error) {
+	if time.Now().Before(l.ready) {
+		return nil, errors.New("not yet")
+	}
+	select {
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	case <-time.After(l.takes):
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: r}, nil
+	}
+}
+
+func TestReadyWaitsForALateServer(t *testing.T) {
+	for _, l := range []struct{ after, takes, most time.Duration }{{20 * time.Second, 0, 21 * time.Second}, {0, 2 * time.Second, 10 * time.Second}} {
+		synctest.Test(t, func(t *testing.T) {
+			c := New("http://127.0.0.1:1", password, func() error { return nil })
+			began := time.Now()
+			c.http.Transport = late{began.Add(l.after), l.takes}
+			if err := c.Ready(t.Context()); err != nil || time.Since(began) > l.most {
+				t.Errorf("ready after %s, each answer in %s: %v after %s", l.after, l.takes, err, time.Since(began))
+			}
+		})
+	}
+}
+
+func TestReadyEndsAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		dead := errors.New("the server has ended")
+		c := New("http://127.0.0.1:1", password, func() error {
+			if time.Since(began) >= 3*time.Second {
+				return dead
+			}
+			return nil
+		})
+		c.http.Transport = never{}
+		if err := c.Ready(t.Context()); err != dead || time.Since(began) > 3*time.Second+readyEvery {
+			t.Errorf("the server has ended: %v after %s", err, time.Since(began))
+		}
+		// Ctrl-C while an answer is waited for.
+		c.check, c.http.Transport = func() error { return nil }, late{takes: time.Hour}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		began = time.Now()
+		time.AfterFunc(20*time.Second, cancel)
+		if err := c.Ready(ctx); !errors.Is(err, context.Canceled) || time.Since(began) != 20*time.Second {
+			t.Errorf("stopped by the person: %v after %s", err, time.Since(began))
 		}
 	})
 }

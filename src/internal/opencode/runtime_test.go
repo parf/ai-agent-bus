@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
@@ -43,6 +44,11 @@ func serve() {
 	if os.Getenv("STAND_IN") == "old" {
 		f.broken["/api/config"] = http.StatusNotFound
 	}
+	if os.Getenv("STAND_IN") == "late" {
+		time.Sleep(200 * time.Millisecond) // before it listens, and as long again before it is ready
+		f.broken["/api/config"] = http.StatusServiceUnavailable
+	}
+	ready := time.Now().Add(200 * time.Millisecond)
 	dir, _ := os.Getwd()
 	fmt.Printf("in %s with %q\nserver listening on http://%s\n", dir, os.Environ(), l.Addr())
 	http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +60,9 @@ func serve() {
 			}
 			return
 		}
-		fmt.Println("asked", r.Method, r.URL.Path)
+		if fmt.Println("asked", r.Method, r.URL.Path); f.broken["/api/config"] == http.StatusServiceUnavailable && time.Now().After(ready) {
+			delete(f.broken, "/api/config")
+		}
 		f.ServeHTTP(w, r)
 	}))
 }
@@ -80,7 +88,7 @@ func closed(t *testing.T, args ...string) (*Runtime, launcher.Place) {
 		t.Fatal(err)
 	}
 	env := append(os.Environ(), "AGENT_BUS_TOKEN=the-person's", "AGENT_BUS_NAME=#outer", "AB_TAB_TITLE=x")
-	return NewRuntime(os.Args[0], dir, args, env, []string{"/bin/agent-bus", "connector"}),
+	return NewRuntime(os.Args[0], dir, args, env, []string{"/bin/agent-bus", "connector"}, func(line string) { t.Error("it says " + line) }),
 		launcher.Place{Settings: []string{"AGENT_BUS_SESSION_FILE=" + filepath.Join(run, "bus-env.json"), "AGENT_BUS_ADDR=/bus.sock"}, State: func(string) {}}
 }
 
@@ -185,6 +193,54 @@ func TestOpenFails(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), r.password) {
 		t.Errorf("the password is in %q", err)
+	}
+}
+
+// A slow start says what it waits for, once, whether the server listens already or not.
+func TestSlowStartSaysSo(t *testing.T) {
+	t.Setenv("STAND_IN", "late")
+	r, place := closed(t)
+	said := make(chan string, 9)
+	r.warn, r.slow = func(line string) { said <- line }, 50*time.Millisecond
+	if err := r.Open(t.Context(), place); err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if len(said) != 1 {
+		t.Fatalf("it says %d lines", len(said))
+	}
+	if line := <-said; !strings.Contains(line, "OpenCode's server") || !strings.Contains(line, "Ctrl-C") {
+		t.Errorf("it says %q", line)
+	}
+	r, place = closed(t) // one that is ready in time, and says nothing afterwards either
+	r.slow = 2 * time.Second
+	if err := r.Open(t.Context(), place); err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	time.Sleep(r.slow + 100*time.Millisecond)
+}
+
+func TestAnEndingServerIsNoStranger(t *testing.T) {
+	stranger, ended := errors.New("held by another process"), errors.New("has ended")
+	for _, ends := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			done := make(chan struct{})
+			if ends {
+				time.AfterFunc(100*time.Millisecond, func() { close(done) })
+			}
+			err := orEnded(func() error {
+				select {
+				case <-done:
+					return ended
+				default:
+					return stranger
+				}
+			}, done)()
+			if want := map[bool]error{true: ended, false: stranger}[ends]; err != want {
+				t.Errorf("ends %v: %v", ends, err)
+			}
+		})
 	}
 }
 

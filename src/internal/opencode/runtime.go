@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/parf/ai-agent-bus/internal/launcher"
 	"github.com/parf/ai-agent-bus/internal/runtimeserver"
@@ -34,6 +35,8 @@ type Runtime struct {
 	server       *runtimeserver.Server
 	client       *Client
 	unwatch      context.CancelFunc
+	warn         func(string)
+	slow         time.Duration // after this long a start says what it waits for
 
 	mu    sync.Mutex
 	id    string // the conversation in the terminal program
@@ -43,9 +46,10 @@ type Runtime struct {
 
 // NewRuntime is for one start in dir. program is OpenCode's; args are Args.Rest
 // and the first prompt behind "--"; tools is the command of the session's bus
-// tools. env is the person's, of which the launcher's own settings are left out.
-func NewRuntime(program, dir string, args, env, tools []string) *Runtime {
-	return &Runtime{program: program, dir: dir, args: args, env: personal(env, dir), tools: tools, password: rand.Text()}
+// tools. env is the person's, of which the launcher's own settings are left out, and
+// warn says one line to them.
+func NewRuntime(program, dir string, args, env, tools []string, warn func(string)) *Runtime {
+	return &Runtime{program: program, dir: dir, args: args, env: personal(env, dir), tools: tools, password: rand.Text(), warn: warn, slow: 5 * time.Second}
 }
 
 func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
@@ -62,11 +66,15 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if err != nil {
 		return err
 	}
+	slow := time.AfterFunc(r.slow, func() {
+		r.warn("OpenCode's server is slow to start; still waiting for it, for a minute or so at most. Ctrl-C stops the start")
+	})
+	defer slow.Stop()
 	server, err := runtimeserver.Start(ctx, runtimeserver.Options{Name: "OpenCode server", Command: Serve(r.program), Env: env, Dir: r.dir, Log: log, Prefix: Prefix, Scheme: Scheme})
 	if err != nil {
 		return err
 	}
-	client := New(server.URL, r.password, server.Check)
+	client := New(server.URL, r.password, orEnded(server.Check, server.Done()))
 	if err := client.Ready(ctx); err != nil {
 		return server.Failed(err)
 	}
@@ -79,6 +87,22 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 		}
 	}, func() { r.mark("", launcher.MarkNone) })
 	return nil
+}
+
+// orEnded is check for a server that closes done. While one ends, its port has no owner
+// for a moment, and check would take it for a stranger's.
+func orEnded(check func() error, done <-chan struct{}) func() error {
+	return func() error {
+		err := check()
+		if err != nil {
+			select {
+			case <-done:
+				return check()
+			case <-time.After(time.Second):
+			}
+		}
+		return err
+	}
 }
 
 // mark is for the conversation session, or with "" for whichever runs.
