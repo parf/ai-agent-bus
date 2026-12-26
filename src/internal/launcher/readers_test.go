@@ -162,3 +162,25 @@ func TestNewBusToolsHaveTime(t *testing.T) {
 		t.Error("it waits for them after the program's end")
 	}
 }
+
+// A long rename keeps the bus tools from reading. They get their time after it.
+func TestReadersAfterALongRename(t *testing.T) {
+	defer func(was struct{ every, most time.Duration }) { readerTimes = was }(readerTimes)
+	readerTimes.every, readerTimes.most = 10*time.Millisecond, 2*time.Second
+	h := newOffice(t).hold("old", nil)
+	ctx, cancel := context.WithCancel(t.Context())
+	done, marked := make(chan struct{}), make(chan bool, 99)
+	go func() { h.watchReaders(ctx, nil, func(is bool) { marked <- is }); close(done) }()
+	if <-marked {
+		t.Error("marked at the start")
+	}
+	h.mu.Lock() // as Rename does
+	time.Sleep(readerTimes.most + 100*time.Millisecond)
+	h.mu.Unlock()
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	<-done
+	if len(marked) != 0 || len(h.lines()) != 0 {
+		t.Errorf("right after it: %q", h.lines())
+	}
+}

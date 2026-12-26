@@ -32,7 +32,11 @@ func (h *Held) watchReaders(ctx context.Context, start func(context.Context) err
 			return
 		case <-time.After(readerTimes.every):
 		}
+		from := time.Now()
 		h.mu.Lock()
+		if time.Since(from) >= readerTimes.every { // a rename: the bus tools read nothing meanwhile
+			since = time.Now()
+		}
 		name, holds, lost := h.name, len(h.held) > 0, h.env["AGENT_BUS_LOST"] == "1"
 		h.mu.Unlock()
 		if lost { // it is another session's, and the person knows
