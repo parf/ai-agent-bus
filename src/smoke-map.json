@@ -1045,7 +1045,7 @@
           "go",
           "test",
           "-count=1",
-          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestClaudesEnvironmentHasNoSecret|TestAFork|TestASessionsEnd|TestScriptsRunTheLauncherThatIsAskedFor|TestLocksAreSharedWithTodaysLauncher)$",
+          "-run=^(TestResumeWhileHeld|TestWhatBecomesOfAMessage|TestAResetOnATerminal|TestARename|TestARenameThatFails|TestACrashOnATerminal|TestAWholeSessionIsTakenOver|TestAStartWithoutABus|TestOnlyTheKeyOpensTheControlAddress|TestWhatTheEnvironmentSays|TestTheTokenInClaudesShell|TestAFork|TestASessionsEnd|TestScriptsRunTheLauncherThatIsAskedFor|TestLocksAreSharedWithTodaysLauncher)$",
           "./internal/launcher"
         ],
         "beside": true

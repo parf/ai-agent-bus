@@ -138,13 +138,18 @@ func (h *Held) known() string {
 func (h *Held) File() string { return filepath.Join(h.Dir, "bus-env.json") }
 
 // told are the entries of a session's file that its runtime's environment has too, for
-// every program in it to read. Whatever is not named here stays in the file, as its
-// secrets do.
+// every program in it to read. Whatever is not named here stays in the file, as the
+// launcher's own secrets do.
 var told = []string{
 	"AGENT_BUS_ADDR", "AGENT_BUS_BIGFILE_DIR", "AGENT_BUS_CONTROL_ADDR", "AGENT_BUS_CWD", "AGENT_BUS_DESCR", lightRelease, "AGENT_BUS_LOST",
 	"AGENT_BUS_MCP_ENTRY", "AGENT_BUS_NAME", "AGENT_BUS_PUSH", "AGENT_BUS_RESET_ACCOUNT", "AGENT_BUS_RUNTIME", "AGENT_BUS_SESSION_FILE",
 	"AGENT_BUS_SESSION_ID", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_TAKEOVER", "AGENT_BUS_TLS_FINGERPRINT",
 }
+
+// ownShell are the runtimes whose shell has their own environment. The session's token
+// is in it: a program with a client library reads no file. The shell of the others is
+// their server's, which knows only where the file is.
+var ownShell = []string{"claude", "agy"}
 
 // settings is what Claude's own environment says of the session. agent-bus in its
 // shell wants the address there as well as in the file.
@@ -153,7 +158,7 @@ func (h *Held) settings() []string {
 	defer h.mu.Unlock()
 	var out []string
 	for name, value := range h.env {
-		if slices.Contains(told, name) {
+		if slices.Contains(told, name) || name == "AGENT_BUS_TOKEN" && slices.Contains(ownShell, h.Bindings.runtime) {
 			out = append(out, name+"="+value)
 		}
 	}

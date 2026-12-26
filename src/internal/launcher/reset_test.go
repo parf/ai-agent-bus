@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -368,37 +370,75 @@ func TestAResetWhoseConversationIsNeverKnown(t *testing.T) {
 	}
 }
 
-// Claude's environment names the session as its file does, but for the secrets.
-func TestClaudesEnvironmentHasNoSecret(t *testing.T) {
-	h := newOffice(t).hold("old", nil)
-	for _, reset := range []bool{false, true} {
-		if reset {
-			if _, err := h.move(context.Background()); err != nil {
-				t.Fatal(err)
+// The runtime's environment names the session as its file does, but for the launcher's
+// own secrets. The session's token is there where a shell sees it.
+func TestWhatTheEnvironmentSays(t *testing.T) {
+	for runtime, token := range map[string]bool{"claude": true, "agy": true, "codex": false, "opencode": false} {
+		h, _ := newOffice(t).renamable()
+		h.Bindings.runtime = runtime
+		secrets := []string{"AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_RESET_PROOF"}
+		if !token {
+			secrets = append(secrets, "AGENT_BUS_TOKEN")
+		}
+		for _, after := range []string{"the start", "a reset", "a rename"} {
+			var err error
+			switch after {
+			case "a reset":
+				_, err = h.move(context.Background())
+			case "a rename":
+				h.running()
+				_, err = h.Rename("another")
+			}
+			if err != nil {
+				t.Fatal(runtime, after, err)
+			}
+			want := fileEnv(t, h.File())
+			if want["AGENT_BUS_TOKEN"] == "" {
+				t.Error("the file has no token")
+			}
+			for _, secret := range secrets {
+				if want[secret] == "" {
+					t.Error("the file has no", secret)
+				}
+				delete(want, secret)
+			}
+			h.env["AGENT_BUS_A_NEW_FIELD"], h.env[routeKey] = "x", "y"
+			got := map[string]string{}
+			for _, set := range h.settings() {
+				name, value, _ := strings.Cut(set, "=")
+				got[name] = value
+			}
+			delete(h.env, "AGENT_BUS_A_NEW_FIELD")
+			delete(h.env, routeKey)
+			if !maps.Equal(got, want) || got["AGENT_BUS_ADDR"] == "" || got["AGENT_BUS_SESSION_FILE"] != h.File() {
+				t.Errorf("%s after %s: got %q", runtime, after, keys(got))
 			}
 		}
-		want := fileEnv(t, h.File())
-		for _, secret := range []string{"AGENT_BUS_TOKEN", "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_RESET_PROOF"} {
-			if want[secret] == "" {
-				t.Error("the file has no", secret)
-			}
-			delete(want, secret)
-		}
-		got := map[string]string{}
-		for _, set := range h.settings() {
-			name, value, _ := strings.Cut(set, "=")
-			got[name] = value
-		}
-		h.env["AGENT_BUS_A_NEW_FIELD"], h.env[routeKey] = "x", "y"
-		for _, set := range h.settings() {
-			if strings.HasPrefix(set, "AGENT_BUS_A_NEW_FIELD=") || strings.HasPrefix(set, routeKey+"=") {
-				t.Error("it names", set)
-			}
-		}
-		delete(h.env, "AGENT_BUS_A_NEW_FIELD")
-		delete(h.env, routeKey)
-		if !maps.Equal(got, want) || got["AGENT_BUS_ADDR"] == "" || got["AGENT_BUS_SESSION_FILE"] != h.File() {
-			t.Errorf("got %q", keys(got))
+	}
+}
+
+// A program in Claude's shell speaks as the session, never as the person, and the
+// token goes nowhere else.
+func TestTheTokenInClaudesShell(t *testing.T) {
+	t.Parallel()
+	o := newOffice(t).whole(t)
+	s := o.open("go", `env > "$HOME/env"; `+ready("ready", "exec sleep 50"), "", "TERM=xterm", "AGENT_BUS_BIGFILE_DIR=/big")
+	s.up("up")
+	s.up("ready")
+	read := func(file string) string { text, _ := os.ReadFile(filepath.Join(s.home, file)); return string(text) }
+	env, token := read("env"), s.session()["AGENT_BUS_TOKEN"]
+	if token == "" || token == o.token || !strings.Contains(env, "AGENT_BUS_TOKEN="+token+"\n") || strings.Contains(env, o.token) {
+		t.Error("Claude does not have the session's token, or has the person's")
+	}
+	if !strings.Contains(env, "AGENT_BUS_BIGFILE_DIR=/big\n") {
+		t.Error("the folder for big files is not passed on")
+	}
+	if you, err := o.client(token).Who(t.Context()); you != mine || err != nil {
+		t.Errorf("the token is %q's, %v", you, err)
+	}
+	for what, text := range map[string]string{"Claude's arguments": read("args"), "screen": s.said(), "launcher's arguments": commandLine(s.cmd.Process.Pid)} {
+		if text == "" || strings.Contains(text, token) {
+			t.Error("the token is in the", what)
 		}
 	}
 }
