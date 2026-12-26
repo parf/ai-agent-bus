@@ -200,3 +200,21 @@ func TestAResetDoesNotWaitForAHangingCodex(t *testing.T) {
 		}
 	}
 }
+
+// The limit may run out just as settle is through. What it ends then is of no use any
+// more, and never what the next settle asks with.
+func TestALimitThatEndsLate(t *testing.T) {
+	defer func(was time.Duration) { settleWait = was }(settleWait)
+	settleWait = 0
+	r := &Runtime{woken: make(chan struct{}, 1), open: map[string]bool{}}
+	for i := range 2000 {
+		if _, err := r.New(t.Context(), ""); err != nil {
+			t.Fatal(err)
+		}
+		ctx, _ := r.patience()
+		time.Sleep(20 * time.Microsecond)
+		if ctx.Err() != nil {
+			t.Fatalf("after reset %d nothing can be asked any more", i+1)
+		}
+	}
+}

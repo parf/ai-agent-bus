@@ -145,8 +145,9 @@ func (r *Runtime) Sessions(ctx context.Context) ([]launcher.Session, error) {
 func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error) {
 	// What settle asks of a server that hangs holds up neither the end nor, for long,
 	// the reset. One that answers is waited for: a turn may run in what it goes along to.
-	ended := context.AfterFunc(ctx, r.hurry)
-	late := time.AfterFunc(settleWait, r.hurry)
+	_, hurry := r.patience()
+	ended := context.AfterFunc(ctx, hurry)
+	late := time.AfterFunc(settleWait, hurry)
 	r.steps.Lock()
 	defer r.steps.Unlock()
 	ended()
@@ -166,22 +167,14 @@ func (r *Runtime) New(ctx context.Context, old string) (launcher.Session, error)
 	return launcher.Session{ID: madeUp + rand.Text()}, nil
 }
 
-// patience is what settle asks with.
-func (r *Runtime) patience() context.Context {
+// patience is what settle asks with, and what ends it.
+func (r *Runtime) patience() (context.Context, context.CancelFunc) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.settling == nil {
 		r.settling, r.unsettle = context.WithCancel(context.Background())
 	}
-	return r.settling
-}
-
-// hurry ends what settle asks now, and what it would ask before New has steps.
-func (r *Runtime) hurry() {
-	r.patience()
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.unsettle()
+	return r.settling, r.unsettle
 }
 
 // turnTo makes id the session's conversation, "" when the terminal program has yet
@@ -512,7 +505,7 @@ func saysNo(err error) bool {
 func (r *Runtime) settle() bool {
 	r.steps.Lock()
 	defer r.steps.Unlock()
-	ctx := r.patience()
+	ctx, _ := r.patience()
 	if r.newest(ctx) != nil {
 		return false
 	}
