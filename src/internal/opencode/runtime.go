@@ -67,11 +67,7 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if err != nil {
 		return err
 	}
-	r.late = time.AfterFunc(r.slow, func() {
-		if ctx.Err() == nil {
-			r.warn("OpenCode's server is slow to start; still waiting for it, for a minute or so at most. Ctrl-C stops the start")
-		}
-	})
+	r.saySlow(ctx)
 	defer r.late.Stop()
 	server, err := runtimeserver.Start(ctx, runtimeserver.Options{Name: "OpenCode server", Command: Serve(r.program), Env: env, Dir: r.dir, Log: log, Prefix: Prefix, Scheme: Scheme})
 	if err != nil {
@@ -91,6 +87,15 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 		}
 	}, func() { r.mark("", launcher.MarkNone) })
 	return nil
+}
+
+// saySlow says what a slow start waits for, unless ctx has ended.
+func (r *Runtime) saySlow(ctx context.Context) {
+	r.late = time.AfterFunc(r.slow, func() {
+		if ctx.Err() == nil {
+			r.warn("OpenCode's server is slow to start; still waiting for it, for a minute or so at most. Ctrl-C stops the start")
+		}
+	})
 }
 
 // orEnded is check for a server that closes done. While one ends, its port has no owner

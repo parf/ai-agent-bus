@@ -225,17 +225,22 @@ func TestSlowStartSaysSo(t *testing.T) {
 
 // Nobody who has pressed Ctrl-C reads that they can.
 func TestAStoppedStartSaysNothing(t *testing.T) {
-	t.Setenv("STAND_IN", "late")
-	r, place := closed(t)
-	ctx, cancel := context.WithCancel(t.Context())
-	said := make(chan string, 9)
-	r.warn, r.slow = func(line string) { said <- line }, time.Hour
-	time.AfterFunc(50*time.Millisecond, func() { cancel(); r.late.Reset(0) })
-	if err := r.Open(ctx, place); err == nil {
-		t.Error("it opens")
-	}
-	if len(said) != 0 {
-		t.Errorf("it says %q", <-said)
+	for _, stops := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			said := 0
+			r := NewRuntime("", "", nil, nil, nil, func(string) { said++ })
+			r.saySlow(ctx)
+			if stops {
+				time.AfterFunc(time.Second, cancel)
+			}
+			time.Sleep(6 * time.Second)
+			synctest.Wait()
+			if (said == 0) != stops || said > 1 {
+				t.Errorf("stopped %v: it says %d lines", stops, said)
+			}
+		})
 	}
 }
 
