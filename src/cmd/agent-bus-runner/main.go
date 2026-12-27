@@ -21,7 +21,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"os"
 	"os/signal"
@@ -194,12 +196,12 @@ type runner struct {
 	readHost  string    // the hostname its reads state; empty states none
 	person    string    // the User that agent is — and so every agent it serves — owned by
 	realm     string
-	pairs     bool           // the daemon holds a name and its own-realm spelling as one record: asked at start
+	pairs     bool            // the daemon holds a name and its own-realm spelling as one record: asked at start
 	settled   map[string]bool // token files the daemon answered for and that stay where they are, until the next start
-	agents    string         // shared agent.d
-	bundled   string         // bundled agents; opt-in
-	identity  daemonProtocol // the daemon's identity, as read at each load; nil asks the bus
-	host      string         // runner/
+	agents    string          // shared agent.d
+	bundled   string          // bundled agents; opt-in
+	identity  daemonProtocol  // the daemon's identity, as read at each load; nil asks the bus
+	host      string          // runner/
 	say       io.Writer
 	bus       *client // as the runner's agent
 	addr      string  // where the bus is: a socket path, or an address
@@ -938,7 +940,40 @@ func (c *client) next(ctx context.Context, poll time.Duration, host string, shar
 // is taken, ordinary ones stay queued, and it may wait beside the agent's own
 // unfiltered reader (RT25).
 func (c *client) nextAsks(ctx context.Context, poll time.Duration) (protocol.Envelope, bool, error) {
-	return c.consume(ctx, poll, url.Values{"wait": {poll.String()}, "asks": {"only"}})
+	read, cancel := leaving(ctx)
+	defer cancel()
+	return c.consume(read, poll, url.Values{"wait": {poll.String()}, "asks": {"only"}})
+}
+
+// leaving is a context for one read that ends with ctx, but loses no message
+// the daemon has already handed over: at ctx's end it closes only the sending
+// half of the read's connection. The daemon sees the reader leave and hands it
+// nothing more; an answer on its way still arrives.
+func leaving(ctx context.Context) (context.Context, context.CancelFunc) {
+	read, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	var mu sync.Mutex
+	var conn net.Conn
+	leave := func() { // holds mu
+		if half, ok := conn.(interface{ CloseWrite() error }); ok {
+			half.CloseWrite()
+		} else if conn != nil {
+			cancel()
+		}
+	}
+	stop := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		leave()
+		time.AfterFunc(5*time.Second, cancel) // a daemon that does not answer
+	})
+	read = httptrace.WithClientTrace(read, &httptrace.ClientTrace{GotConn: func(got httptrace.GotConnInfo) {
+		mu.Lock()
+		defer mu.Unlock()
+		if conn = got.Conn; ctx.Err() != nil {
+			leave()
+		}
+	}})
+	return read, func() { stop(); cancel() }
 }
 
 // waiting waits up to poll until a message is queued that no reader was free

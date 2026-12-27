@@ -44,14 +44,54 @@ class OnDemand(unittest.TestCase):
             def __init__(self,**_):pass
             def __enter__(self):return self
             def __exit__(self,*_):return False
-            def serve(self,handler,*,workers,stop,drain_timeout):
-                handler(None) if not ticks else None
-                assert stop.wait(5)
+            def consume(self,*,wait):time.sleep(.02)
         handlers={n:signal.getsignal(n) for n in (signal.SIGTERM,signal.SIGINT)}
         self.addCleanup(lambda:[signal.signal(n,h) for n,h in handlers.items()])
-        with patch.dict(os.environ,{'AGENT_BUS_IDLE':'0.05'}),patch.object(rag,'Bus',FakeBus),patch.object(rag,'Agent',FakeAgent):
+        with patch.dict(os.environ,{'AGENT_BUS_IDLE':'0.05'}),patch.object(rag,'Bus',FakeBus),patch.object(rag,'Agent',FakeAgent),patch.object(rag,'POLL',.05):
             self.assertEqual(rag.main(),0)
         self.assertEqual(len(ticks),4)
+
+    def test_a_message_still_arriving_at_the_idle_time_or_a_poll_is_answered(self):
+        import signal,time
+        from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+        from unittest.mock import patch
+        import rag
+        body=json.dumps({'message_id':'m1','from':'#caller@h','to':'#rag@h','topic':'t','tag':'g','body':'x'*20000}).encode()
+        for idle,poll in ((.25,60),(1,.25)):   # the end, then a poll, falls into the read
+            sent=[];reads=[]
+            class Daemon(BaseHTTPRequestHandler):
+                def log_message(self,*_):pass
+                def answer(self,status,data=b'',split=False):
+                    self.send_response(status);self.send_header('Content-Length',str(len(data)));self.end_headers()
+                    if split:
+                        self.wfile.write(data[:8192]);self.wfile.flush();time.sleep(.45);data=data[8192:]
+                    self.wfile.write(data)
+                def do_GET(self):
+                    if self.path=='/identity':return self.answer(200,b'{"protocol":1,"protocol_min":1}')
+                    if self.path=='/status':return self.answer(200,b'{"you":"#rag@h"}')
+                    if not self.path.startswith('/consume'):return self.answer(404,b'{}')
+                    reads.append(1)
+                    if len(reads)==1:return self.answer(200,body,split=True)
+                    time.sleep(.05);self.answer(204)
+                def do_POST(self):
+                    value=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                    if value.get('receipt')!='ack':sent.append(value.get('body'))
+                    self.answer(200,b'{"message_id":"r1"}')
+            class FakeAgent:
+                def __init__(self,bus,cfg):pass
+                def handle(self,message):return 'read %d'%len(message.body)
+                def tick(self):return False
+            server=ThreadingHTTPServer(('127.0.0.1',0),Daemon);server.daemon_threads=True
+            threading.Thread(target=server.serve_forever,daemon=True).start()
+            handlers={n:signal.getsignal(n) for n in (signal.SIGTERM,signal.SIGINT)}
+            try:
+                env={'AGENT_BUS_IDLE':str(idle),'AGENT_BUS_ADDR':'http://127.0.0.1:%d'%server.server_port,'AGENT_BUS_NAME':'#rag@h','AGENT_BUS_TOKEN':'fixture-only'}
+                with self.subTest(idle=idle,poll=poll),patch.dict(os.environ,env),patch.object(rag,'Agent',FakeAgent),patch.object(rag,'POLL',poll):
+                    self.assertEqual(rag.main(),0)
+                    self.assertEqual(sent,['read 20000'])
+            finally:
+                for n,h in handlers.items():signal.signal(n,h)
+                server.shutdown();server.server_close()
 
 
 class Runtime(unittest.TestCase):

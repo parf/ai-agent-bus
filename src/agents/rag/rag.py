@@ -22,7 +22,6 @@ from rules import LARGE_DEADLINE,RagError,Unknown,Incomplete,config,dumps,loads,
 
 VERSION=json.loads((HERE/'agent.json').read_text())['version']
 POLL=60   # seconds between polls of unfinished bulk jobs
-DRAIN=LARGE_DEADLINE+30   # a pause for a poll waits for the message in hand, a large upsert included
 
 
 class Agent:
@@ -96,6 +95,18 @@ def update(body):
     return isinstance(value,dict) and 'method' not in value and {'job','seq','state'}<=set(value)
 
 
+def answer(agent,message):
+    try:message.ack()
+    except BusError:pass   # the message is taken already: its work must not wait for a receipt
+    try:
+        result=agent.handle(message)
+        if result is None:message.done()
+        else:message.reply(result)
+    except Exception as error:
+        # The type only: a message may carry the request or a private value.
+        print(json.dumps({'method':'answer','status':'error','error':type(error).__name__}),file=sys.stderr)
+
+
 def main():
     # Direct package help must work without an identity, key, or Configuration.
     result=dispatch(HERE,os.environ.get('AGENT_BUS_ASK'),handlers={'status':lambda:'unknown: RAG '+VERSION+' has not verified its collection'})
@@ -110,22 +121,17 @@ def main():
             agent=Agent(bus,cfg)
             # On demand: end after this long without work; the runner starts the agent when a message waits.
             idle,used=float(os.environ.get('AGENT_BUS_IDLE') or 'inf'),time.monotonic()
-            def handle(message):
-                nonlocal used
-                try:return agent.handle(message)
-                finally:used=time.monotonic()
+            polled,unfinished=used,False
             while not stop.is_set():
-                # Serve until the next poll is due (or a stop), then poll with no message in hand.
-                pause=threading.Event()
-                timer=threading.Timer(min(POLL,idle),pause.set);timer.daemon=True;timer.start()
-                def watch(pause=pause):
-                    while not pause.is_set():
-                        if stop.wait(.5):pause.set()
-                threading.Thread(target=watch,daemon=True).start()
-                try:bus.serve(handle,workers=1,stop=pause,drain_timeout=DRAIN)
-                finally:timer.cancel()
-                # serve handled everything it took, so nothing is in hand here.
-                if not stop.is_set() and not agent.tick() and time.monotonic()-used>=idle:break
+                # Never cut this read: a message already on its way would be lost.
+                message=bus.consume(wait=5)
+                if message is not None and not message.receipt and not message.re:
+                    answer(agent,message);used=time.monotonic()
+                # Bulk jobs are polled with no message in hand, and once more before the end.
+                ending=message is None and time.monotonic()-used>=idle
+                if time.monotonic()-polled>=POLL or ending and not unfinished:
+                    unfinished=agent.tick();polled=time.monotonic()
+                    if ending and not unfinished:break
         return 0
     except BusError:
         print('rag: bus unavailable',file=sys.stderr);return 1
