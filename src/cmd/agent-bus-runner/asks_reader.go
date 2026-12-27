@@ -17,8 +17,8 @@ import (
 // answers `status` from what the runner observes and the help asks from the
 // manifest, `unsupported: <ask>` for the rest, never runs the script and never
 // takes an ordinary message. Once a kept agent's process runs, the process is
-// the reader and the runner's goes (RD118: a running agent's status reaches
-// the script).
+// the reader and the runner's goes, after the read it holds (RD118: a running
+// agent's status reaches the script).
 
 // asker is one name's asks-only reader, stopped by its cancel.
 // asker is one asks-only reader. kept says it reads with a token from the
@@ -28,11 +28,10 @@ type asker struct {
 	kept   bool
 }
 
+// askPoll is how long one asks-only read is held. A process that starts does not
+// cancel it, since a cancelled read can lose the ask already on its way: for
+// this long the runner may still answer one beside the process.
 const askPoll = 2 * time.Second
-
-// askWait is how long one asks-only read is held: an agent that starts on
-// demand has no process for hours, and its start ends the read by its cancel.
-const askWait = 55 * time.Second
 
 // askChecks is how many times a reader asks a daemon that does not answer
 // whether its kept token is still its record's, askPoll apart and doubling.
@@ -70,10 +69,16 @@ func (r *runner) syncAskers(ctx context.Context) {
 	}
 	want := r.readerless()
 	for name, a := range r.askers {
-		if _, ok := want[name]; !ok {
-			a.cancel()
-			delete(r.askers, name)
+		if _, ok := want[name]; ok {
+			continue
 		}
+		if s := r.served[name]; s != nil && s.kept != nil {
+			if n, _ := s.kept.snapshot(); n > 0 {
+				continue // its process has started: askLoop ends after the read it holds
+			}
+		}
+		a.cancel()
+		delete(r.askers, name)
 	}
 	for name := range want {
 		if r.askers[name] != nil {
@@ -156,11 +161,14 @@ func (r *runner) askLoop(ctx context.Context, name string, self *asker, as *clie
 	for ctx.Err() == nil {
 		r.mu.Lock()
 		_, wanted := r.readerless()[name]
+		if !wanted && r.askers[name] == self {
+			delete(r.askers, name) // under the same lock, so syncAskers never counts on a reader that is ending
+		}
 		r.mu.Unlock()
 		if !wanted {
 			return
 		}
-		e, got, err := as.nextAsks(ctx, askWait)
+		e, got, err := as.nextAsks(ctx, askPoll)
 		if err != nil {
 			select {
 			case <-time.After(askPoll):
@@ -217,8 +225,8 @@ func (r *runner) answerReaderless(name string, as *client, e protocol.Envelope) 
 	case failed:
 		state = failedStatus(in)
 	case kept != nil:
-		if observed := r.observedStatus(kept); observed != "" {
-			state = observed
+		if state = r.observedStatus(kept); state == "" {
+			state = "ok: running"
 		}
 	}
 	if manifest.AnswersAsk(protocol.AskStatus) {

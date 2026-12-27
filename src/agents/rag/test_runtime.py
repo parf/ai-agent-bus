@@ -51,6 +51,16 @@ class OnDemand(unittest.TestCase):
             self.assertEqual(rag.main(),0)
         self.assertEqual(len(ticks),4)
 
+    def test_a_request_past_its_deadline_gets_no_receipt_and_no_answer(self):
+        import datetime
+        import rag
+        for seconds,want in ((-.1,[]),(60,['ack','reply'])):
+            sent=[];end=(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=seconds)).isoformat().replace('+00:00','Z')
+            message=SimpleNamespace(deadline=end,ask=None,roles=[],body='{"method":"capabilities"}',envelope={'deadline':end},
+                ack=lambda:sent.append('ack'),done=lambda:sent.append('done'),reply=lambda _:sent.append('reply'))
+            with contextlib.redirect_stderr(io.StringIO()):rag.answer(Agent(None,None),message)
+            self.assertEqual(sent,want)
+
     def test_a_message_still_arriving_at_the_idle_time_or_a_poll_is_answered(self):
         import signal,time
         from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer

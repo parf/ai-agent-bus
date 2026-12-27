@@ -124,7 +124,7 @@ func (k *keeper) loop() {
 			}
 			k.mu.Unlock()
 			if err == nil {
-				k.r.askersAgain() // the process is the reader now: the runner's asks-only read ends
+				k.r.askersAgain() // the process is the reader now: the runner's asks-only read is its last
 				k.r.event(k.s, levelNotice, "process started")
 			}
 		}

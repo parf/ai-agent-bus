@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """One kept, sandboxed app identity; one worker for record and cache changes, and bulk jobs polled between messages."""
+from datetime import datetime,timezone
 import json
 import os
 from pathlib import Path
@@ -95,7 +96,13 @@ def update(body):
     return isinstance(value,dict) and 'method' not in value and {'job','seq','state'}<=set(value)
 
 
+def expired(message):
+    end=message.deadline
+    return bool(end) and not end.startswith('0001-') and datetime.fromisoformat(end.replace('Z','+00:00'))<=datetime.now(timezone.utc)
+
+
 def answer(agent,message):
+    if expired(message):return   # nobody waits for the answer any more
     try:message.ack()
     except BusError:pass   # the message is taken already: its work must not wait for a receipt
     try:

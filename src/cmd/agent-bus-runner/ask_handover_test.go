@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"io"
+	"os/exec"
 	"strconv"
 	"testing"
 	"time"
@@ -10,50 +10,68 @@ import (
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
-// The runner ends its asks-only read when the agent's process starts. An ask
-// that comes at that instant is answered by the runner or left for the process.
-func TestAnAskAtTheEndOfTheRunnersReadIsNotLost(t *testing.T) {
-	r, b, _, tokens := configurationFixtureTokens(t, "itself", "exit 0\n", io.Discard)
-	if _, err := b.Register(protocol.Record{Name: "#asked@h", Kind: protocol.KindAgent, Owner: "owner@h"}); err != nil {
-		t.Fatal(err)
+// An ask that comes at the instant an agent's process starts is answered by the
+// runner, whose asks-only read ends then, or left for the process.
+func TestAnAskAtTheStartOfTheProcessIsNotLost(t *testing.T) {
+	r, b, _ := configurationFixture(t, "itself", "exec sleep 60\n")
+	r.mu.Lock()
+	s := r.served["#fixture@h"]
+	r.mu.Unlock()
+	s.kept.stop() // the test says when a process runs, and reads as that process
+	runs := func(yes bool) {
+		s.kept.mu.Lock()
+		clear(s.kept.running)
+		if yes {
+			s.kept.running[&exec.Cmd{}] = keptProcess{}
+		}
+		s.kept.mu.Unlock()
+		r.askersAgain()
 	}
-	token, err := tokens.Issue("#asked@h")
-	if err != nil {
-		t.Fatal(err)
+	defer runs(false)
+	take := func(name, topic, tag string, wait time.Duration) bool {
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		_, err := b.Consume(ctx, name, topic, tag, topic != "", false)
+		return err == nil
 	}
-	as := r.bus.as(token)
-	lost, taken := 0, 0
-	for i := range 1000 {
-		ctx, cancel := context.WithCancel(context.Background())
-		got := make(chan bool, 1)
-		go func() {
-			_, ok, _ := as.nextAsks(ctx, 5*time.Second)
-			got <- ok
-		}()
-		for {
-			if rec, _ := b.Lookup("owner@h", "#asked@h"); rec.Readers != nil && *rec.Readers > 0 {
+	byRunner, byProcess, lost := 0, 0, 0
+	for i := range 500 {
+		runs(false)
+		for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Microsecond) {
+			if rec, _ := b.Lookup("owner@h", "#fixture@h"); rec.Readers != nil && *rec.Readers > 0 {
 				break
 			}
-			time.Sleep(20 * time.Microsecond)
+			if time.Now().After(end) {
+				t.Fatalf("round %d: the runner does not read asks", i)
+			}
 		}
+		started := make(chan struct{})
 		go func() {
+			defer close(started)
 			time.Sleep(time.Duration(i%60) * 5 * time.Microsecond)
-			cancel()
+			runs(true)
 		}()
-		if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#asked@h", Topic: "t", Tag: strconv.Itoa(i), Ask: "status"}); err != nil {
+		tag := strconv.Itoa(i)
+		if _, err := b.Send(protocol.Envelope{From: "owner@h", To: "#fixture@h", Topic: "t", Tag: tag, Ask: "status"}); err != nil {
 			t.Fatal(err)
 		}
-		if <-got {
-			taken++
-			continue
+		<-started
+		for end := time.Now().Add(200 * time.Millisecond); ; {
+			if take("owner@h", "t", tag, 5*time.Millisecond) {
+				byRunner++
+				break
+			}
+			if take("#fixture@h", "", "", time.Millisecond) {
+				byProcess++
+				break
+			}
+			if time.Now().After(end) {
+				lost++
+				break
+			}
 		}
-		again, stop := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		if _, err := b.Consume(again, "#asked@h", "", "", false, false); err != nil {
-			lost++
-		}
-		stop()
 	}
-	t.Logf("taken by the runner %d, lost %d of 1000", taken, lost)
+	t.Logf("answered by the runner %d, left for the process %d, lost %d of 500", byRunner, byProcess, lost)
 	if lost > 0 {
 		t.Errorf("%d asks lost", lost)
 	}

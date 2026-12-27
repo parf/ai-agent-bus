@@ -373,9 +373,9 @@ func TestSlowMCPProbeDoesNotDelayStartOrReload(t *testing.T) {
 				r.reload()
 				close(applied)
 			}()
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // the runner's own read ends first
 			defer cancel()
-			e, got, err := as.next(ctx, 2*time.Second, "", false)
+			e, got, err := as.next(ctx, 5*time.Second, "", false)
 			if err != nil || !got || e.Ask != protocol.AskMCP {
 				t.Fatalf("slow agent did not receive the probe: got %t, ask %q, error %v", got, e.Ask, err)
 			}
