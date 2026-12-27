@@ -6,7 +6,6 @@
   "command": "./eventlog.py",
   "form": "args",
   "serves": "itself",
-  "start": "on-demand",
   "processes": 1,
   "deadline": "30s",
   "tags": [

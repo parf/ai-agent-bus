@@ -233,7 +233,8 @@ With `"start": "on-demand"`, the runner starts the agent's processes when a mess
 - 👀 While it is off, `status` says `on demand`, `agent-bus ls` still lists it, and the runner answers its help and status.
 - 🧩 The process ends itself: the runner gives it `AGENT_BUS_IDLE`, in seconds, and the agent's own code exits with 0 after that long without work. An agent whose code does not do that keeps running.
 - ⏰ Not for an agent that watches something or keeps a timer: while it is off, nothing runs.
-- 📦 `#ai`, `#bedrock`, `#voyage`, `#rag` and `#eventlog` start on demand. `#ai`, `#voyage` and `#rag` stay up while a batch job of theirs is unfinished. To keep one always on, write `{"start": null}` in its [override](#overriding-the-authors-options).
+- 🧠 Not for an agent that keeps something only in memory, as `#eventlog` does with notices and warnings: it is gone when the process ends.
+- 📦 `#ai`, `#bedrock`, `#voyage` and `#rag` start on demand. `#ai`, `#voyage` and `#rag` stay up while a batch job of theirs is unfinished. To keep one always on, write `{"start": null}` in its [override](#overriding-the-authors-options).
 
 ### Author stop responsibilities
 
