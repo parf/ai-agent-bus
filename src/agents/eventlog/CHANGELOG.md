@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.14
+
+Always runs again: it keeps notices and warnings in memory, and on demand it forgot them.
+
 ## 1.0.13
 
 Starts on demand: runs only while a message waits or it has work. A session's token goes to its own bus alone, also from a client library.

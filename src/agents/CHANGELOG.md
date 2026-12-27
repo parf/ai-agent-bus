@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.41 — 2026-12-27
+
+`#eventlog` always runs again.
+
 ## 1.0.40 — 2026-12-27
 
 Five agents start on demand, and a session token goes to its own bus alone.

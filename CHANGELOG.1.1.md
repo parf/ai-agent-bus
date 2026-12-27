@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.46 — 2026-12-27
+
+`#eventlog` always runs again: on demand it forgot its notices and warnings, which it keeps in memory, after five quiet minutes.
+
 ## 1.1.45 — 2026-12-27
 
 - An agent that serves itself can start on demand: `"start": "on-demand"` runs it only while a message waits or it has work; `#ai`, `#bedrock`, `#voyage`, `#rag` and `#eventlog` do so.
