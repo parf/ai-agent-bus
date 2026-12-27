@@ -6,6 +6,7 @@ from pathlib import Path
 import signal
 import sys
 import threading
+import time
 
 HERE=Path(__file__).resolve().parent
 SUPPORT=HERE/'support' if (HERE/'support').is_dir() else HERE.parents[1]
@@ -49,14 +50,17 @@ class Agent:
             except (RagError,BusError):self.core.health='failed: collection verification failed'
         return ('failed: '+self.problem if self.core is None else self.core.health)+' (RAG '+VERSION+')'
     def tick(self):
-        """Store the bulk jobs whose #voyage batch ended; between messages only, so the single worker stays single."""
-        if self.core is None:return
+        """Store the bulk jobs whose #voyage batch ended; between messages only, so the single worker stays single.
+        True while a job is unfinished, or may be."""
+        if self.core is None:return False
         try:
             self.core.budget=Budget(None,LARGE_DEADLINE);self.core.backend.begin(self.core.budget)
             self.core.bulk.tick()
+            return bool(self.core.bulk.pending())
         except Exception:
             # The job stays in the index and the next poll tries again; never log the exception, it may hold text.
             print(json.dumps({'method':'bulk_poll','status':'error'}),file=sys.stderr)
+            return True
     def handle(self,message):
         if update(message.body):return None   # a #voyage batch update for a bulk job: the poll reads the state itself
         result=dispatch(HERE,message.ask,handlers={'status':lambda:self.status(message.envelope)},roles=message.roles)
@@ -104,17 +108,24 @@ def main():
             try:cfg=bus.config
             except BusError:cfg=None
             agent=Agent(bus,cfg)
+            # On demand: end after this long without work; the runner starts the agent when a message waits.
+            idle,used=float(os.environ.get('AGENT_BUS_IDLE') or 'inf'),time.monotonic()
+            def handle(message):
+                nonlocal used
+                try:return agent.handle(message)
+                finally:used=time.monotonic()
             while not stop.is_set():
                 # Serve until the next poll is due (or a stop), then poll with no message in hand.
                 pause=threading.Event()
-                timer=threading.Timer(POLL,pause.set);timer.daemon=True;timer.start()
+                timer=threading.Timer(min(POLL,idle),pause.set);timer.daemon=True;timer.start()
                 def watch(pause=pause):
                     while not pause.is_set():
                         if stop.wait(.5):pause.set()
                 threading.Thread(target=watch,daemon=True).start()
-                try:bus.serve(agent.handle,workers=1,stop=pause,drain_timeout=DRAIN)
+                try:bus.serve(handle,workers=1,stop=pause,drain_timeout=DRAIN)
                 finally:timer.cancel()
-                if not stop.is_set():agent.tick()
+                # serve handled everything it took, so nothing is in hand here.
+                if not stop.is_set() and not agent.tick() and time.monotonic()-used>=idle:break
         return 0
     except BusError:
         print('rag: bus unavailable',file=sys.stderr);return 1

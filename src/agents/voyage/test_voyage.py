@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest.mock import patch
 import signal
@@ -212,6 +213,39 @@ class Voyage(unittest.TestCase):
             self.assertEqual(proxy.serve(Bus(), {}, KEY), 0)
         self.assertEqual(replies, [('a', json.dumps({'data': [{'embedding': [0.1, 0.2]}]}))])
         self.assertEqual(len(self.server.requests), 1)
+
+    def test_on_demand_it_ends_after_its_idle_time_unless_a_batch_job_is_open(self):
+        class Quiet(object):
+            def consume(self, *, wait, share):
+                self.reads = getattr(self, 'reads', 0) + 1
+                if self.reads > 200:
+                    os.kill(os.getpid(), signal.SIGTERM)  # it never ended by itself
+                time.sleep(.005)
+                return None
+
+        class Poller:
+            """Its one job is unfinished for the first five polls."""
+            polls, open = 0, True
+
+            def due(self, config):
+                return True
+
+            def poll(self, keep=None):
+                self.polls += 1
+                self.open = self.polls < 6
+
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        store, poller = types.SimpleNamespace(kv=None, locks=types.SimpleNamespace(try_acquire=lambda *a, **k: types.SimpleNamespace(release=lambda: None))), Poller()
+        for idle, reads in (('.001', 6), (None, 201)):
+            bus = Quiet(); bus.name = '#voyage@t'
+            bus.record = lambda name: store
+            poller.polls, poller.open = 0, True
+            with patch.dict(os.environ, {'AGENT_BUS_IDLE': idle} if idle else {}), patch.object(proxy, 'batches', return_value=poller):
+                if not idle:
+                    os.environ.pop('AGENT_BUS_IDLE', None)
+                self.assertEqual(proxy.serve(bus, {}, KEY), 0)
+            self.assertEqual(bus.reads, reads, idle)
 
     def test_package_serves_itself_through_its_bundled_client(self):
         scratch = HERE.parents[2] / 'tmp'

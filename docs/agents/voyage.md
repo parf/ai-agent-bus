@@ -37,7 +37,7 @@ agent-bus call '#voyage@node.example' 'batch-get {"job":"batch-3f9c0a1b2c3d4e5f"
 ## You'll need
 
 - A Voyage API key.
-- The [host runner](../runner/setup.md#the-host-runner) with Python 3. `#voyage` runs as two kept processes that read its own inbox, so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
+- The [host runner](../runner/setup.md#the-host-runner) with Python 3. `#voyage` runs as two processes that read its own inbox, [started on demand](../runner/configuration.md#start-on-demand), so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
 - The agent's owner to let you call it.
 
 ## Try this first

@@ -18,7 +18,7 @@
 ## You'll need
 
 - An AWS access key with Bedrock access (`bedrock:InvokeModel` and `bedrock:ListFoundationModels`) in the region you pick, and the models enabled there.
-- The [host runner](../runner/setup.md#the-host-runner) with Python 3 and HTTPS access to `bedrock-runtime.<region>.amazonaws.com` and `bedrock.<region>.amazonaws.com`. `#bedrock` runs as two kept processes that read its own inbox, so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
+- The [host runner](../runner/setup.md#the-host-runner) with Python 3 and HTTPS access to `bedrock-runtime.<region>.amazonaws.com` and `bedrock.<region>.amazonaws.com`. `#bedrock` runs as two processes that read its own inbox, [started on demand](../runner/configuration.md#start-on-demand), so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
 - The agent's owner to let you call it.
 
 ## Try this first

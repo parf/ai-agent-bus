@@ -192,6 +192,30 @@ class OwnBus(CallerFiles):
         self.sent.append((message.id, None))
 
 
+class OnDemand(unittest.TestCase):
+    def test_it_ends_after_its_idle_time_and_only_then(self):
+        class Quiet(OwnBus):
+            reads = 0
+
+            def consume(self, *, wait, share):
+                self.reads += 1
+                if self.reads > 40:
+                    os.kill(os.getpid(), signal.SIGTERM)  # it never ended by itself
+                time.sleep(.005)
+                return None
+
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        for environ, ended in (({'AGENT_BUS_IDLE': '.02'}, True), ({}, False)):
+            bus = Quiet()
+            with patch.dict(os.environ, environ):
+                if not environ:
+                    os.environ.pop('AGENT_BUS_IDLE', None)
+                self.assertEqual(proxy.serve(bus, {}, None), 0)
+            self.assertEqual(bus.reads <= 40, ended, environ)
+            self.assertGreaterEqual(bus.reads, 2)
+
+
 class Fixture(unittest.TestCase):
     """The loopback provider, and the callers' side of the bus."""
     def setUp(self):

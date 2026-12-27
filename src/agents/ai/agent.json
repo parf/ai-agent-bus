@@ -5,6 +5,7 @@
   "released": "2026-12-25",
   "command": "./ai.py",
   "serves": "itself",
+  "start": "on-demand",
   "form": "json",
   "processes": 2,
   "deadline": "90s",

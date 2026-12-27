@@ -57,6 +57,7 @@ Replace the name with the one from your listing. The answer includes each agent'
 | `state` | Means |
 |---|---|
 | `idle` | served, nothing running |
+| `on demand` | served, off until a message waits ([start on demand](configuration.md#start-on-demand)) |
 | `running` | one or more processes working; `processes.running` counts them |
 | `refused` | not served; `reason` says why, in words |
 | `unconfigured` | the agent exited 78; fix its configuration and use `reload` ([not configured](#not-configured)) |
@@ -368,7 +369,7 @@ Optional observations describe the runner and the admitted settings, without rea
 - **`jsonl`, kept:** each process is started once and given one message per line on its stdin, the `json` form's message JSON, up to `in_flight` at once (default 1). It writes one answer line per message, in any order: a JSON object with the `message_id` it answers and its `body`; an empty or absent body sends done. A line naming no message it holds is logged and dropped.
   - **Pool:** `processes` `min..max` starts `min`, adds one while a message waits, up to `max`, and stops a process above `min` with `SIGTERM` after `idle` (default 5 minutes) without a message.
   - **Failure:** a process past the agent's `deadline` on a message is killed; one that exits loses the messages it held, logged; either is started again with backoff. A change of its package, env, sandbox, limits, `processes` or `in_flight` restarts the pool at `reload`; any other setting change is `SIGHUP`.
-- **Self-serving agents** ([agents that serve themselves](configuration.md#agents-that-serve-themselves)) are kept running: restarted with backoff when they exit, a killed one included, which `last_exit.signal` names; sent `SIGHUP` when their settings change and `SIGTERM` when they stop.
+- **Self-serving agents** ([agents that serve themselves](configuration.md#agents-that-serve-themselves)) are kept running, or [started on demand](configuration.md#start-on-demand): restarted with backoff when they exit, a killed one included, which `last_exit.signal` names; sent `SIGHUP` when their settings change and `SIGTERM` when they stop.
 - **A message leaves the bus only when a process slot is free,** so a busy agent holds nothing back from an idle one, and work not yet taken stays queued if the runner stops.
 - **The unit's first stop signal goes only to the runner** (`KillMode=mixed`), so it can drain agents itself.
 - **A stopping runner starts nothing new:** an install or reload under way finishes publishing first and its agents are stopped with the rest; one published after that is served at the next start.

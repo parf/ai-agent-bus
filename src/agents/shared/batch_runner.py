@@ -93,6 +93,7 @@ class Runner:
         self.store, self.provider, self.send, self.log, self.now = store, provider, send, log, now
         self.jobs = Jobs(store.kv, log, now)
         self.last_poll = 0.0
+        self.open = True  # a job may be unfinished: a whole poll that sees none says otherwise; a caller sets it again
         self.started = None  # the job the last start() answered for, to ack once that answer is sent
 
     def _lock(self, name):
@@ -219,6 +220,7 @@ class Runner:
         """Poll every running job this process can lock; a job submitting in another process is left alone.
         `keep`, when given, runs before each job: it renews whatever lets this process poll, and an error stops the tick."""
         self.last_poll = self.now()
+        unfinished = False
         for entry in self.store.kv.list().get("json", []):
             name = entry.get("name")
             if not isinstance(name, str) or not re.fullmatch(JOB_NAME, name):
@@ -232,6 +234,7 @@ class Runner:
                 continue
             if listed is None or listed["state"] not in ("submitting", RUNNING):
                 continue  # final: nothing to poll, so no lock either
+            unfinished = True
             if not listed.get("acked") and self.now() - listed["created"] <= LOCK_TTL:
                 continue  # its first state may not have reached the caller yet: no update may overtake it
             if keep is not None:
@@ -251,6 +254,7 @@ class Runner:
                     self._poll_one(job)
             finally:
                 self._release(lease)
+        self.open = unfinished
 
     def _expire(self, job):
         """A week after the job finished: its result pages go, and its state says so. Safe to repeat."""

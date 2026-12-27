@@ -35,7 +35,7 @@ func statusLine(st statusAnswer) string {
 		} else {
 			kept++
 		}
-		up := (a.State == "running" || onDemand && a.State == "idle") && a.Processes != nil && a.Processes.Running >= a.Processes.Min
+		up := (a.State == "running" || onDemand && (a.State == "idle" || a.State == "on demand")) && a.Processes != nil && a.Processes.Running >= a.Processes.Min
 		if up {
 			healthy++
 			if !onDemand {

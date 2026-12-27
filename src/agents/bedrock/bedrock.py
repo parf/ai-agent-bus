@@ -418,8 +418,12 @@ def serve(bus, config, credentials):
     # SIGHUP means the Configuration changed: finish, exit, and the runner starts a process with the new one.
     for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(number, lambda *_: stopping.append(True))
+    # On demand: end after this long without work; the runner starts the agent when a message waits.
+    idle, used = float(os.environ.get('AGENT_BUS_IDLE') or 'inf'), time.monotonic()
     while not stopping:
         message = bus.consume(wait=5, share=True)
+        if message is None and time.monotonic() - used >= idle:
+            return 0
         if message is None or message.receipt or message.re:
             continue
         try:
@@ -436,6 +440,7 @@ def serve(bus, config, credentials):
                 message.done()
         except BusError:
             print('bedrock: answer delivery failed', file=sys.stderr)
+        used = time.monotonic()
     return 0
 
 

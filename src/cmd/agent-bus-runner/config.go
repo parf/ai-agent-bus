@@ -148,6 +148,12 @@ func (a agentFile) check() (span, error) {
 	default:
 		return span{}, fmt.Errorf("agent.json: serves %q is not runner or itself", a.Serves)
 	}
+	if a.Start != "" && a.Start != "on-demand" {
+		return span{}, fmt.Errorf("agent.json: start %q is not on-demand", a.Start)
+	}
+	if a.Start != "" && a.Serves != "itself" {
+		return span{}, errors.New("agent.json: start on-demand goes with serves itself; any other agent starts for each message already")
+	}
 	for _, d := range []struct{ field, v string }{{"deadline", a.Deadline}, {"idle", a.Idle}} {
 		if d.v == "" {
 			continue

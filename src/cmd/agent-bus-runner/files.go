@@ -254,7 +254,7 @@ func checkAgents(b []byte) error {
 // The author's options a host may override, in runner/<agent>[/<instance>]/agent.json
 // (Plans/R1.0-Release/runner-config.md#overriding-a-shipped-file). The rest
 // is what the code is.
-var overridable = map[string]bool{"processes": true, "idle": true, "deadline": true, "depends": true}
+var overridable = map[string]bool{"processes": true, "idle": true, "deadline": true, "depends": true, "start": true}
 
 // parseOverride reads an override of agent.json: a JSON Merge Patch naming
 // only what a host may change.
@@ -265,7 +265,7 @@ func parseOverride(name string, b []byte) (map[string]json.RawMessage, error) {
 	}
 	for k, v := range patch {
 		if !overridable[k] {
-			return nil, fmt.Errorf("%s: %s may not be overridden; a host overrides processes, idle, deadline and depends", name, k)
+			return nil, fmt.Errorf("%s: %s may not be overridden; a host overrides processes, idle, deadline, depends and start", name, k)
 		}
 		if string(v) == "null" {
 			continue
@@ -282,6 +282,11 @@ func parseOverride(name string, b []byte) (map[string]json.RawMessage, error) {
 			}
 			if t, err := time.ParseDuration(s); err != nil || t <= 0 {
 				return nil, fmt.Errorf("%s: %s %q is not a positive duration such as 30s", name, k, s)
+			}
+		case "start":
+			var s string
+			if json.Unmarshal(v, &s) != nil || s != "on-demand" {
+				return nil, fmt.Errorf("%s: start is \"on-demand\", or null to keep the agent running", name)
 			}
 		case "depends":
 			var l []string

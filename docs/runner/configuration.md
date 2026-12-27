@@ -94,6 +94,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | `description` | Nonempty text registered on the bus; missing or blank refuses the package by name |
 | `form` | `args` passes the body as an argument; `json` (default) passes one envelope on stdin; `jsonl` keeps a process and sends one envelope per line ([lifecycle](operations.md#technical-details)) |
 | `serves` | `runner` (default): a script per message; `itself`: kept processes that read their own inbox ([below](#agents-that-serve-themselves)) |
+| `start` | `on-demand`, only with `"serves": "itself"`: the agent runs only while it has work ([below](#start-on-demand)). Without it, the agent always runs |
 | `version`, `released` | Own version and the UTC day it was released (`YYYY-MM-DD`), shown in help. A bundled agent carries both ([helper version](../agents/README.md#helper-version)); any other agent without them shows none |
 | `license`, `author`, `homepage` | License (SPDX), author and documentation link shown in help |
 | `docs` | Link to the agent's guide, shown in help as `Docs:` and in `help-json` |
@@ -103,7 +104,7 @@ The [isolation rules](security.md#isolation-today) define which code and support
 | `asks` | Array of extra asks, for example `["help-json","status"]`. Omit it or use `[]` for help only ([package help](#package-help)) |
 | `processes` | A count or `min..max`, default `0..1`. Per-message scripts use the maximum; `jsonl` pools use both bounds. An agent that serves itself takes a fixed count |
 | `in_flight` | Concurrent messages per `jsonl` process; default 1 |
-| `idle` | How long an extra idle `jsonl` process waits before shrinking the pool; default 5 minutes |
+| `idle` | How long an extra idle `jsonl` process waits before shrinking the pool, or an agent that [starts on demand](#start-on-demand) stays without work before it ends; default 5 minutes |
 | `deadline` | Longest run, such as `30s`; this or the caller's deadline, whichever comes first, ends it. For an agent that serves itself: how long a stop waits before killing, default `10s` |
 | `tags` | Labels, joined with inventory tags and the automatic `runner` label ([tag rules](../03-records.md#tags)) |
 | `roles` | Roles the agent understands, registered on its record; grants no caller any role |
@@ -222,6 +223,18 @@ The [isolation rules](security.md#isolation-today) define which code and support
 
 </details>
 
+### Start on demand
+
+With `"start": "on-demand"`, the runner starts the agent's processes when a message waits, and they end after `idle` without work.
+
+- 📨 No message is lost: a process ends only with nothing in hand, and a message that comes meanwhile waits in the inbox and starts the agent again. The first message after a pause also waits for the start.
+- 🔢 `processes` is the count while it runs. When every running process is busy and a message waits, the runner starts those that have ended.
+- 🚀 The agent also starts with the runner, after a `reload` that changes it, after a bus restart and after a crash; then it ends when idle.
+- 👀 While it is off, `status` says `on demand`, `agent-bus ls` still lists it, and the runner answers its help and status.
+- 🧩 The process ends itself: the runner gives it `AGENT_BUS_IDLE`, in seconds, and the agent's own code exits with 0 after that long without work. An agent whose code does not do that keeps running.
+- ⏰ Not for an agent that watches something or keeps a timer: while it is off, nothing runs.
+- 📦 `#ai`, `#bedrock`, `#voyage`, `#rag` and `#eventlog` start on demand. `#ai`, `#voyage` and `#rag` stay up while a batch job of theirs is unfinished. To keep one always on, write `{"start": null}` in its [override](#overriding-the-authors-options).
+
 ### Author stop responsibilities
 
 - When stopping, the agent stops intake, finishes or cancels bounded work, preserves progress and closes resources inside its client's documented stop/drain behavior ([client references](../../src/clients/README.md#what-you-get)). Use that behavior rather than a second independent drain loop.
@@ -263,7 +276,7 @@ Disable a package and give an instance its own name; merge these into your exist
 
 | May override | May not |
 |---|---|
-| `processes`, `idle`, `deadline`, `depends` | Everything else: `command`, `form`, `serves` and the rest describe what the code is |
+| `processes`, `idle`, `deadline`, `depends`, `start` | Everything else: `command`, `form`, `serves` and the rest describe what the code is |
 
 Give the agent three processes and two minutes per run:
 

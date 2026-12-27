@@ -584,6 +584,39 @@ class Proxy(Fixture):
                 code, bus = self.serve([{'message_id': 'a', 'body': 'hello'}, {'message_id': 'b', 'body': 'never read'}])
             self.assertEqual((code, bus.replies, len(bus.queue)), (0, [('a', 'answered')], 1), number)
 
+    def test_on_demand_it_ends_after_its_idle_time_unless_a_batch_job_is_open(self):
+        class Quiet(FakeBus):
+            def consume(self, *, wait, share):
+                self.reads = getattr(self, 'reads', 0) + 1
+                if self.reads > 200:
+                    os.kill(os.getpid(), signal.SIGTERM)  # it never ended by itself
+                time.sleep(.005)
+                return None
+
+        class Poller:
+            """Its one job is unfinished for the first five polls."""
+            polls, open = 0, True
+
+            def due(self, config):
+                return True
+
+            def poll(self, keep=None):
+                self.polls += 1
+                self.open = self.polls < 6
+
+        handlers = {n: signal.getsignal(n) for n in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.addCleanup(lambda: [signal.signal(n, h) for n, h in handlers.items()])
+        store, poller = types.SimpleNamespace(kv=None, locks=types.SimpleNamespace(try_acquire=lambda *a, **k: types.SimpleNamespace(release=lambda: None))), Poller()
+        for idle, reads in (('.001', 6), (None, 201)):
+            bus = Quiet([])
+            bus.record = lambda name: store
+            poller.polls, poller.open = 0, True
+            with patch.dict(os.environ, {'AGENT_BUS_IDLE': idle} if idle else {}), patch.object(proxy, 'batches', return_value=poller):
+                if not idle:
+                    os.environ.pop('AGENT_BUS_IDLE', None)
+                self.assertEqual(proxy.serve(bus, {}, KEY, None), 0)
+            self.assertEqual(bus.reads, reads, idle)
+
     def test_a_method_the_provider_lacks_is_refused_by_name(self):
         for method, body in [('models', 'models'), ('models', 'models --images'), ('model', 'model openai/gpt-4'), ('balance', 'balance'),
                              ('key', 'key'), ('embed', 'embed "hello"')]:

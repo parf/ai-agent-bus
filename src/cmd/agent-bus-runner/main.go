@@ -493,6 +493,9 @@ func (r *runner) status() statusAnswer {
 				a.State = "running"
 				if running == 0 {
 					a.State = "starting"
+					if s.kept.idling() {
+						a.State = "on demand"
+					}
 				}
 			} else if ok {
 				running = int(s.busy.Load())
@@ -502,6 +505,9 @@ func (r *runner) status() statusAnswer {
 				}
 			}
 			a.Processes = &processes{Running: running, Min: in.Span.Min, Max: in.Span.Max}
+			if in.Agent.Start != "" {
+				a.Processes.Min = 0
+			}
 		}
 		st.Agents = append(st.Agents, a)
 	}
@@ -608,7 +614,7 @@ The calls below are for the runner's Owner and Maintainers only.
   sha256, size and variable names, never values; other files give content. A file is
   agent.d/<agent>/agent.json or env.dist (the author's, read only),
   runner/agents.json, or runner/<agent>[/<instance>]/env or agent.json (an
-  override of processes, idle, deadline and depends).
+  override of processes, idle, deadline, depends and start).
   Example: agent-bus call '` + r.name + `' 'read runner/mail/work/env'
 - write <file>
   The rest of the message, after its first line, replaces one of the host's
@@ -933,6 +939,23 @@ func (c *client) next(ctx context.Context, poll time.Duration, host string, shar
 // unfiltered reader (RT25).
 func (c *client) nextAsks(ctx context.Context, poll time.Duration) (protocol.Envelope, bool, error) {
 	return c.consume(ctx, poll, url.Values{"wait": {poll.String()}, "asks": {"only"}})
+}
+
+// waiting waits up to poll until a message is queued that no reader was free
+// to take, and leaves it there.
+func (c *client) waiting(ctx context.Context, poll time.Duration) (bool, error) {
+	read, cancel := context.WithTimeout(ctx, poll+15*time.Second)
+	defer cancel()
+	out, code, err := c.do(read, "GET", "/consume", url.Values{"wait": {poll.String()}, "take": {"none"}}, nil)
+	switch {
+	case err != nil:
+		return false, err
+	case code >= 500:
+		return false, errors.New(strings.TrimSpace(string(out)))
+	}
+	// A refusal counts as a message: started for nothing, the agent goes idle
+	// again; left stopped, it would answer nobody.
+	return code != http.StatusNoContent, nil
 }
 
 func (c *client) consume(ctx context.Context, poll time.Duration, q url.Values) (protocol.Envelope, bool, error) {

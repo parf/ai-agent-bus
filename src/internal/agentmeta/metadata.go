@@ -199,6 +199,7 @@ type Manifest struct {
 	Command     string              `json:"command,omitempty"`
 	Form        string              `json:"form,omitempty"`
 	Serves      string              `json:"serves,omitempty"`
+	Start       string              `json:"start,omitempty"`
 	Processes   json.RawMessage     `json:"processes,omitempty"`
 	InFlight    int                 `json:"in_flight,omitempty"`
 	Deadline    string              `json:"deadline,omitempty"`

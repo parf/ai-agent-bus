@@ -428,7 +428,7 @@ func (r *runner) serve(ctx context.Context) {
 			// it (№Q161), as does a changed installed package digest.
 			cmd := command(r.codeDir(*in), in.Agent.Command)
 			changed := s.kept != nil && (r.codeDir(*in) != s.dir || in.Digest != s.in.Digest || cmd != s.cmd || strings.Join(env, "\x00") != strings.Join(s.env, "\x00") || strings.Join(p.secretEnv, "\x00") != strings.Join(s.secretEnv, "\x00") ||
-				jailChanged(s, *in, box))
+				jailChanged(s, *in, box) || in.Agent.Start != s.in.Agent.Start)
 			// Any other change of its settings, the host's overrides included,
 			// is told to the running processes by SIGHUP.
 			hangup := s.kept != nil && !changed && settingsChanged(s.in, *in)
@@ -1486,6 +1486,9 @@ func (r *runner) observedStatus(s *served) string {
 	}
 	if s.kept != nil {
 		if n, _ := s.kept.snapshot(); n == 0 {
+			if s.kept.idling() {
+				return "ok: on demand, starts when a message waits"
+			}
 			for _, in := range r.installed {
 				if in.Key == s.in.Key && in.LastExit != nil && in.LastExit.Code != 0 {
 					return "failed: kept process exited"

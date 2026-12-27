@@ -58,6 +58,7 @@ type keeper struct {
 	mu      sync.Mutex
 	running map[*exec.Cmd]keptProcess // successful starts and their actual launch jails
 	groups  map[*cgroup.Group]bool    // groups actually used, retained for retirement cleanup
+	wake    chan struct{}             // open while a process is stopped for idleness; closed when a message waits
 }
 
 // keep starts an agent's processes and returns its keeper.
@@ -102,7 +103,7 @@ func (k *keeper) loop() {
 	defer k.wg.Done()
 	wait := backoffFirst
 	for k.ctx.Err() == nil {
-		began, hups := time.Now(), k.hups.Load()
+		began, ended, hups := time.Now(), time.Time{}, k.hups.Load()
 		cmd, j, err := k.command()
 		var sock *boundSocket
 		if err == nil {
@@ -146,6 +147,7 @@ func (k *keeper) loop() {
 				}()
 			}
 			err = cmd.Wait()
+			ended = time.Now()
 			if exited != nil {
 				// The watcher ends before this process's turn does, so stop,
 				// which waits for the loops, outlives every watcher too.
@@ -164,8 +166,13 @@ func (k *keeper) loop() {
 			}
 		}
 		k.r.recordExit(k.s, k, cmd)
-		// Asked to end, or restarted because it did not handle SIGHUP, is not a failure.
-		k.r.exitEvent(k.s, cmd, k.ctx.Err() != nil || k.hups.Load() != hups)
+		// It ended by itself, idle: exit 0, asked by nobody, after at least its
+		// idle time. A sooner one is restarted with backoff, as any other exit.
+		idle := k.idle()
+		wentIdle := idle > 0 && !ended.IsZero() && err == nil && k.ctx.Err() == nil && k.hups.Load() == hups &&
+			(sock == nil || !sock.replaced.Load()) && ended.Sub(began) >= idle
+		// Asked to end, idle, or restarted because it did not handle SIGHUP, is not a failure.
+		k.r.exitEvent(k.s, cmd, k.ctx.Err() != nil || k.hups.Load() != hups || wentIdle)
 		if reason, unconfigured := configurationExit(cmd, err); unconfigured && k.ctx.Err() == nil {
 			k.r.notConfigured(k.s, k, reason)
 			return
@@ -175,6 +182,12 @@ func (k *keeper) loop() {
 		}
 		if k.ctx.Err() != nil {
 			return
+		}
+		if wentIdle {
+			k.r.event(k.s, levelNotice, "process ended, idle")
+			k.untilMessage()
+			wait = backoffFirst
+			continue
 		}
 		if time.Since(began) >= stable {
 			wait = backoffFirst
@@ -196,6 +209,67 @@ func (k *keeper) loop() {
 			wait = backoffMost
 		}
 	}
+}
+
+// idle is how long the agent's processes run without work before they end by
+// themselves, or 0 for an agent that always runs.
+func (k *keeper) idle() time.Duration {
+	a := k.r.launchSettings(k.s).agent
+	if a.Start == "" {
+		return 0
+	}
+	if d, err := time.ParseDuration(a.Idle); err == nil && d > 0 {
+		return d
+	}
+	return idleDefault
+}
+
+// idling is whether a process ended for idleness and no message waits.
+func (k *keeper) idling() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.wake != nil
+}
+
+// lookWait is how long one look at the inbox is held.
+const lookWait = 55 * time.Second
+
+// untilMessage returns when a message waits that no process was free to take,
+// or the agent stops. However many processes have ended, one look waits for
+// them all, and all start again. A message that came while the process was
+// ending is still queued: it had taken nothing, so the look returns at once.
+func (k *keeper) untilMessage() {
+	k.mu.Lock()
+	wake := k.wake
+	if wake == nil {
+		wake = make(chan struct{})
+		k.wake = wake
+		k.wg.Add(1)
+		go k.look(wake)
+	}
+	k.mu.Unlock()
+	k.r.askersAgain()
+	<-wake
+}
+
+func (k *keeper) look(wake chan struct{}) {
+	defer k.wg.Done()
+	for k.ctx.Err() == nil {
+		waits, err := k.s.bus.waiting(k.ctx, lookWait)
+		if waits {
+			break
+		}
+		if err != nil {
+			select {
+			case <-time.After(2 * time.Second):
+			case <-k.ctx.Done():
+			}
+		}
+	}
+	k.mu.Lock()
+	k.wake = nil
+	k.mu.Unlock()
+	close(wake)
 }
 
 // command is one process of the agent, confined as a script is, with the bus
@@ -242,6 +316,9 @@ func (k *keeper) command() (*exec.Cmd, *jail, error) {
 	base := []string{"PATH=/usr/local/bin:/usr/bin:/bin", "HOME=" + s.work, "LANG=C.UTF-8"}
 	cmd.Env = mergeEnv(base, env, []string{
 		"AGENT_BUS_NAME=" + s.name, "AGENT_BUS_TOKEN=" + k.token, "AGENT_BUS_ADDR=" + addr, "AGENT_BUS_WORK=" + s.work})
+	if idle := k.idle(); idle > 0 {
+		cmd.Env = mergeEnv(cmd.Env, []string{"AGENT_BUS_IDLE=" + strconv.FormatFloat(idle.Seconds(), 'f', -1, 64)})
+	}
 	private := append(append([]string{}, launch.secretEnv...), "AGENT_BUS_TOKEN="+k.token)
 	cmd.Stdout = secretStderr(prefixed{k.r.say, s.name + ": "}, private)
 	cmd.Stderr = k.r.stderrOf(s, private)
@@ -303,8 +380,9 @@ func (k *keeper) deadline() time.Duration {
 // The socket's directory is not mounted instead: it also holds the account
 // sockets, and the runner account's would hand the agent the runner's identity.
 type boundSocket struct {
-	path string
-	id   socketID
+	path     string
+	id       socketID
+	replaced atomic.Bool // the process was stopped for a new socket
 }
 
 // socketID tells one socket file from the next at the same path: its device,
@@ -367,6 +445,7 @@ func (k *keeper) watchSocket(cmd *exec.Cmd, j *jail, sock *boundSocket, exited <
 			continue
 		}
 		fmt.Fprintf(k.r.say, "%s: %s: the bus socket was replaced; restarting it\n", k.r.name, k.s.name)
+		sock.replaced.Store(true)
 		k.signalOne(cmd, j, syscall.SIGTERM)
 		select {
 		case <-exited:

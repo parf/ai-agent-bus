@@ -30,6 +30,10 @@ type asker struct {
 
 const askPoll = 2 * time.Second
 
+// askWait is how long one asks-only read is held: an agent that starts on
+// demand has no process for hours, and its start ends the read by its cancel.
+const askWait = 55 * time.Second
+
 // askChecks is how many times a reader asks a daemon that does not answer
 // whether its kept token is still its record's, askPoll apart and doubling.
 const askChecks = 5
@@ -156,7 +160,7 @@ func (r *runner) askLoop(ctx context.Context, name string, self *asker, as *clie
 		if !wanted {
 			return
 		}
-		e, got, err := as.nextAsks(ctx, askPoll)
+		e, got, err := as.nextAsks(ctx, askWait)
 		if err != nil {
 			select {
 			case <-time.After(askPoll):

@@ -244,6 +244,7 @@ func (b *Bus) release(name string, h *hold) {
 		}
 		w := in.unfilteredWaiter()
 		if w == nil {
+			in.wakeLooks(now)
 			return
 		}
 		in.queue = take(in.queue, i)

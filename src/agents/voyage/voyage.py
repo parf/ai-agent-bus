@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import signal
 import sys
+import time
 import urllib.parse
 
 from collections.abc import Mapping
@@ -227,6 +228,8 @@ def serve(bus, config, key):
         signal.signal(number, lambda *_: stopping.append(True))
     store = bus.record(bus.name)
     poller = None
+    # On demand: end after this long without work; the runner starts the agent when a message waits.
+    idle, used = float(os.environ.get('AGENT_BUS_IDLE') or 'inf'), time.monotonic()
     while not stopping:
         # Between messages, at most once per batch_poll, and only if the other process is not polling already.
         try:
@@ -237,6 +240,8 @@ def serve(bus, config, key):
         except Exception:
             print('voyage: batch poll failed', file=sys.stderr)
         message = bus.consume(wait=5, share=True)
+        if message is None and time.monotonic() - used >= idle and not (poller and poller.open):
+            return 0
         if message is None or message.receipt or message.re:
             continue
         AFTER_REPLY.clear()
@@ -261,6 +266,9 @@ def serve(bus, config, key):
                 AFTER_REPLY.pop(0)()
             except Exception:
                 print('voyage: batch ack failed; the job is polled once its lease time has passed', file=sys.stderr)
+        used = time.monotonic()
+        if poller:
+            poller.open = True  # this message may have started a job: the next poll tells
     return 0
 
 

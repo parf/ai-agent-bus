@@ -11,6 +11,7 @@ import re
 import secrets
 import signal
 import sys
+import time
 import tempfile
 import urllib.parse
 
@@ -990,6 +991,8 @@ def serve(bus, config, key, work):
         signal.signal(number, lambda *_: stopping.append(True))
     store = bus.record(bus.name)
     poller = None
+    # On demand: end after this long without work; the runner starts the agent when a message waits.
+    idle, used = float(os.environ.get("AGENT_BUS_IDLE") or "inf"), time.monotonic()
     while not stopping:
         # Between messages: poll the running batch jobs this process can lock, at most once per batch_poll.
         try:
@@ -1000,6 +1003,8 @@ def serve(bus, config, key, work):
         except Exception:
             print("ai: batch poll failed", file=sys.stderr)
         message = bus.consume(wait=5, share=True)
+        if message is None and time.monotonic() - used >= idle and not (poller and poller.open):
+            return 0
         if message is None or message.receipt or message.re:
             continue
         AFTER_REPLY.clear()
@@ -1024,6 +1029,9 @@ def serve(bus, config, key, work):
                 AFTER_REPLY.pop(0)()
             except Exception:
                 print("ai: batch ack failed; the job is polled once its lease time has passed", file=sys.stderr)
+        used = time.monotonic()
+        if poller:
+            poller.open = True  # this message may have started a job: the next poll tells
     return 0
 
 

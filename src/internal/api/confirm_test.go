@@ -31,11 +31,19 @@ func TestConsumeConfirm(t *testing.T) {
 			t.Errorf("confirm with %s: %d %s, want a 400 naming it", bad, code, body)
 		}
 	}
-	if code, body, _ := get("/consume?wait=0s&take=none"); code != http.StatusBadRequest {
-		t.Errorf("take=none without confirm: %d %s", code, body)
+	for _, bad := range []string{"&topic=t", "&tag=g", "&share=1", "&asks=only", "&original_to=%23svc@h"} {
+		if code, body, _ := get("/consume?wait=0s&take=none" + bad); code != http.StatusBadRequest || !strings.Contains(body, "take") {
+			t.Errorf("take=none with %s: %d %s, want a 400 naming it", bad, code, body)
+		}
+	}
+	if code, body, _ := get("/consume?wait=0s&take=none"); code != http.StatusNoContent {
+		t.Errorf("take=none on an empty inbox: %d %s", code, body)
 	}
 	if _, err := c.bus.Send(protocol.Envelope{From: "admin@h", To: "#svc@h", Body: "one"}); err != nil {
 		t.Fatal(err)
+	}
+	if code, body, _ := get("/consume?wait=0s&take=none"); code != http.StatusOK || strings.TrimSpace(body) != `{"queued":1}` {
+		t.Errorf("take=none with a message queued: %d %s", code, body)
 	}
 	var got protocol.Envelope
 	code, body, h := get("/consume?wait=0s&confirm=")

@@ -106,7 +106,7 @@ Set `region` in an instance's Configuration, for example `#ai/bedrock`, and it s
 ## You'll need
 
 - An account with an AI provider that speaks the common OpenAI format, such as OpenRouter: its key and a model name.
-- A bus runner with Python 3 and network access. `#ai` runs as two kept processes that read its own inbox, so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
+- A bus runner with Python 3 and network access. `#ai` runs as two processes that read its own inbox, [started on demand](../runner/configuration.md#start-on-demand), so the runner needs its token ([self-serving credential handoff](create-agent-prompt.md#self-serving-credential-handoff)).
 
 ## Try this first
 

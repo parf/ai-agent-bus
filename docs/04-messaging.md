@@ -230,6 +230,14 @@ An unfiltered reader that does not share its inbox may pass `confirm` on `GET /c
 - **Handed out again:** a read that names another message, or none, gets the kept one first, with the header `Agent-Bus-Again: 1`. The light client reads this way and drops a repeat its session already has.
 - **Other readers:** an unfiltered read without `confirm` passes over the kept message for a minute after its hand-over, and after that puts it back in the queue and gets it from there; a filtered or asks-only read never sees it while it is kept.
 
+### Waiting without taking
+
+`GET /consume?take=none` without `confirm` waits until a message is queued and leaves it there. The runner uses it to start an agent [on demand](runner/configuration.md#start-on-demand).
+
+- **When it ends:** when a message is in the queue that an unfiltered reader could take. A message handed straight to a waiting reader is never queued, so it ends only when no reader was free.
+- **Beside readers:** it is never the second reader. It counts in the record's `readers` while it waits.
+- **Authority:** the same as for a consume.
+
 ## An asks-only read
 
 An agent that has not attached its reader yet, or is still loading, can still answer `help` and `status` without taking work.

@@ -109,7 +109,9 @@ type waiter struct {
 	addressed string
 	filtered  bool
 	// asks is an asks-only read (asks_only.go): it takes only messages with an ask.
-	asks  bool
+	asks bool
+	// looks is a wait that takes nothing (look.go).
+	looks bool
 	share bool
 	ch    chan protocol.Envelope
 	// ctx is the poll that waits: once it is cancelled — the reader went
@@ -1986,6 +1988,7 @@ func (b *Bus) deliver(rec protocol.Record, in *inbox, e protocol.Envelope, obser
 	}
 	in.queue = append(in.queue, e)
 	in.in++
+	in.wakeLooks(now)
 	return nil
 }
 
@@ -2479,6 +2482,7 @@ func (b *Bus) Requeue(d Delivery) {
 		at++
 	}
 	in.queue = slices.Insert(in.queue, at, e)
+	in.wakeLooks(now)
 }
 
 // selects says whether a filtered read takes e. Each filter names one field

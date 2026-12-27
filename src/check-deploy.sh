@@ -85,7 +85,7 @@ def problems():
             found.append(f'{rn}: status failed: {e}'); continue
         for a in st.get('agents',[]):
             if not a.get('enabled'): continue
-            if a.get('state') not in ('running','idle'):
+            if a.get('state') not in ('running','idle','on demand'):
                 found.append(f"{a['name']} (on {rn}): {a.get('state')}"+(f": {a['reason']}" if a.get('reason') else ''))
             else: read(a['name'],'on '+rn)
     for n,unit in standalone().items(): read(n,unit)

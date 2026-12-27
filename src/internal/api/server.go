@@ -1058,7 +1058,7 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		asksOnly = true
 	}
 	// `confirm` is a reader that confirms: its value is the message its
-	// session has, and `take=none` confirms that alone
+	// session has, and `take=none` beside it confirms that alone
 	// (docs/04-messaging.md#confirmed-hand-over). It is for the one
 	// unfiltered reader that does not share, and refused on any other read.
 	if q.Has("confirm") && (filtered || asksOnly || q.Has("share") || q.Has("original_to")) {
@@ -1067,9 +1067,13 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		return
 	}
 	if q.Has("take") {
-		if q.Get("take") != "none" || !q.Has("confirm") {
+		if q.Get("take") != "none" || filtered || asksOnly || q.Has("share") || q.Has("original_to") {
 			s.bus.RecordRefusal(inbox)
-			s.reply(w, nil, fmt.Errorf("%w: take=none goes with confirm, and take has no other value", core.ErrBadName))
+			s.reply(w, nil, fmt.Errorf("%w: take has no value but none, and does not go with topic, tag, original_to, share or asks", core.ErrBadName))
+			return
+		}
+		if !q.Has("confirm") {
+			s.look(w, r, caller, inbox, wait)
 			return
 		}
 		if err := s.bus.Confirm(caller.String(), inbox, q.Get("confirm")); err != nil {
@@ -1128,6 +1132,23 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 		w.Header().Set(AgainHeader, "1")
 	}
 	s.reply(w, delivery.Envelope, err)
+}
+
+// look answers `take=none` without `confirm`: it waits until a message is
+// queued, says how many are, and leaves them there
+// (docs/04-messaging.md#waiting-without-taking).
+func (s *Server) look(w http.ResponseWriter, r *http.Request, caller protocol.Name, inbox string, wait time.Duration) {
+	ctx, cancel := context.WithTimeout(r.Context(), wait)
+	defer cancel()
+	n, err := s.bus.Look(core.WithAlive(ctx, func() bool { return !peerGone(r) }), caller.String(), inbox)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		s.bus.RecordRefusal(inbox)
+	}
+	s.reply(w, map[string]int{"queued": n}, err)
 }
 
 // AgainHeader marks a message that its confirming reader was handed before.

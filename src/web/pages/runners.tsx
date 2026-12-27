@@ -136,7 +136,7 @@ function alertsCard(agents: readonly AgentRow[], loadError: string | undefined, 
   </Card>;
 }
 
-const STATE_TONE: Record<string, string> = { idle: "ok", running: "accent", refused: "bad", unconfigured: "warn", disabled: "muted", stopped: "warn" };
+const STATE_TONE: Record<string, string> = { idle: "ok", "on demand": "ok", running: "accent", refused: "bad", unconfigured: "warn", disabled: "muted", stopped: "warn" };
 
 /** Whether an agent's row has settled after an action (RW17): not mid-install,
  *  not short of the processes it keeps, not still draining after a stop. */
@@ -224,7 +224,7 @@ export function versionOrder(a: string, b: string): number {
 }
 
 /** The states in the order a reader looks for trouble. */
-const STATE_ORDER = ["refused", "unconfigured", "stopped", "installing", "running", "idle", "disabled"];
+const STATE_ORDER = ["refused", "unconfigured", "stopped", "installing", "running", "idle", "on demand", "disabled"];
 
 /** One runner's page: what it answered, or why it did not, and what may be asked of it.
  *  `done` is a success the runner answered; `warning` an outcome the visitor must not read as one. */
@@ -564,7 +564,7 @@ async function settingsPage(ctx: Ctx, rec: Rec, key: string, note?: { done?: str
   const what: Record<string, string> = {
     "agents.json": "which agents run here: names, tags, sandbox, limits",
     "env": "KEY=value per line; holds secrets",
-    "agent.json": "overrides processes, deadline, idle, depends",
+    "agent.json": "overrides processes, deadline, idle, depends, start",
   };
   const answer = seen && "answer" in seen ? seen.answer : undefined;
   const row = answer?.agents?.find(a => a.key === key);

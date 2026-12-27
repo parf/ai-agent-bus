@@ -29,6 +29,31 @@ from test_rag import CFG
 from test_retrieval import RetrievalStore
 
 
+class OnDemand(unittest.TestCase):
+    def test_it_ends_after_its_idle_time_unless_a_bulk_job_is_unfinished(self):
+        import signal
+        from unittest.mock import patch
+        import rag
+        ticks=[]
+        class FakeAgent:
+            def __init__(self,bus,cfg):pass
+            def handle(self,message):return 'ok'
+            def tick(self):ticks.append(1);return len(ticks)<4   # its one job ends before the fourth
+        class FakeBus:
+            config=None
+            def __init__(self,**_):pass
+            def __enter__(self):return self
+            def __exit__(self,*_):return False
+            def serve(self,handler,*,workers,stop,drain_timeout):
+                handler(None) if not ticks else None
+                assert stop.wait(5)
+        handlers={n:signal.getsignal(n) for n in (signal.SIGTERM,signal.SIGINT)}
+        self.addCleanup(lambda:[signal.signal(n,h) for n,h in handlers.items()])
+        with patch.dict(os.environ,{'AGENT_BUS_IDLE':'0.05'}),patch.object(rag,'Bus',FakeBus),patch.object(rag,'Agent',FakeAgent):
+            self.assertEqual(rag.main(),0)
+        self.assertEqual(len(ticks),4)
+
+
 class Runtime(unittest.TestCase):
     def test_asks_bypass_core_and_secrets_and_exported_package(self):
         with tempfile.TemporaryDirectory() as directory:

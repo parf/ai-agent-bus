@@ -225,6 +225,17 @@ test("no runner: the empty state, and a runner tag or a look-alike name does not
   expect(rows(t, "runner")).toEqual([]);
 });
 
+test("an agent that starts on demand and is off is shown as fine, in the runner's own words", async () => {
+  responseAgents = [{ name: "#hello@test", key: "hello", enabled: true, state: "on demand", serves: "itself", processes: { running: 0, min: 0, max: 2 } }];
+  try {
+    const s = await signIn(owner);
+    expect(await (await req(`/runner?name=${encodeURIComponent(A)}`, s)).text()).toContain('<span class="pill tone-ok">on demand</span>');
+    const state = await (await req(`/runner-agent-state?name=${encodeURIComponent(A)}&key=hello`, s)).text();
+    expect(state).toContain('<span class="pill tone-ok">on demand</span>');
+    expect(state).toContain("data-settled");
+  } finally { responseAgents = undefined; }
+});
+
 test("a limit the runner does not report is not shown, never as zero", async () => {
   responseAgents = [{ name: "#hello@test", key: "hello", enabled: true, state: "idle", serves: "runner", sandbox: "on", limits: { memory_bytes: 512 << 20, processes: 64 } }];
   try {
@@ -756,7 +767,7 @@ test("settings show the author's files read only and the host's in forms, absent
   expect(t).toContain("/var/lib/agent-bus/runner/runner/hello/env");
   expect(t).toContain("#f-secret");
   expect(t).toMatch(/<form method="post" action="\/runner-file" class="runner-file" data-file="runner\/hello\/env">.*?<textarea name="content"[^>]*>\n<\/textarea>/s);
-  expect(t).toMatch(/<form method="post" action="\/runner-file" class="runner-file" data-file="runner\/hello\/agent.json"><h3 class="file-head"><code>runner\/hello\/agent.json<\/code> <span class="muted">— overrides processes, deadline, idle, depends · absent<\/span><span data-sample>/); // one line: file, what, absent, sample
+  expect(t).toMatch(/<form method="post" action="\/runner-file" class="runner-file" data-file="runner\/hello\/agent.json"><h3 class="file-head"><code>runner\/hello\/agent.json<\/code> <span class="muted">— overrides processes, deadline, idle, depends, start · absent<\/span><span data-sample>/); // one line: file, what, absent, sample
   const none = await (await req(`/runner-settings?name=${encodeURIComponent(A)}&key=plain`, await signIn(owner))).text();
   expect(none).toContain('<div class="runner-file" data-file="agent.d/plain/env.dist"><h3 class="file-head"><code>agent.d/plain/env.dist</code> <span class="muted">— absent</span></h3></div>');
   const inv = await (await req(`/runner-settings?name=${encodeURIComponent(A)}`, await signIn(owner))).text();

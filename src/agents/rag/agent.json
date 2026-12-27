@@ -6,6 +6,7 @@
   "command": "./rag.py",
   "form": "args",
   "serves": "itself",
+  "start": "on-demand",
   "processes": 1,
   "license": "LicenseRef-PolyForm-Strict-1.0.0",
   "author": "Sergey Porfiriev",

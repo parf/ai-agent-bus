@@ -36,5 +36,5 @@ func CheckAsks(v string) error {
 // takes is whether a waiter would take e: its topic, tag and address filter,
 // and, for an asks-only read, an ask.
 func (w *waiter) takes(e protocol.Envelope) bool {
-	return selects(w.topic, w.tag, w.addressed, e) && (!w.asks || e.Ask != "")
+	return !w.looks && selects(w.topic, w.tag, w.addressed, e) && (!w.asks || e.Ask != "")
 }
