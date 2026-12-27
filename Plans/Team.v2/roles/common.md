@@ -144,6 +144,7 @@ pair programming is needed for simple tasks"). The worker runs the check that fi
 
 Simple means all of these: small and clear, easy to undo, a test or one look shows that it works, and nothing in it
 is on the [review triggers](#review-triggers) list or in a ⚠️ subsystem. Not sure, or it grew on the way: not simple.
+An [architectural step](#review-triggers) is never simple.
 
 `#ab-ceo` does small plan and QUESTIONS edits. A lead may write a trivial docs or status change itself (a close-out
 note, a TODO flip, a typo, a link) on a branch and send it to the gate, without a worker. Code goes to a worker.
@@ -166,9 +167,21 @@ change, wherever its files are, that touches:
 - store migrations or anything destructive;
 - a substantial architecture change.
 
+Every architectural step gets a review before it is built, however small it looks (owner, 2026-12-26): a new component,
+service, table or dependency, a changed contract between parts, a choice that is hard to undo.
+
 Anything else that is not [simple](#simple-tasks-go-direct) needs one reader. An author never counts as a reader.
 
 A reader is a fresh session, reports and does not edit. The author checks each finding and may reject it with a reason.
+
+Simplicity comes first in every review, of a plan or of code (owner, 2026-12-26). The reader asks:
+
+- Was this asked for? A feature, option, setting or fallback that nobody asked for is a finding: remove it.
+- Is there a simpler way: less code, fewer parts, something that already exists?
+- Is it built for a need that does not exist yet: an extra layer, a general solution for one case?
+
+Overengineering and unasked features are real findings and can block the change. A reader does not ask for extras,
+extra tests or protection against cases that cannot happen either.
 
 | Step | Worker | Reader |
 |---|---|---|
