@@ -113,6 +113,7 @@ func (r *runner) recheckAskers() {
 
 // askLoop reads asks for one name until it is not wanted any more.
 func (r *runner) askLoop(ctx context.Context, name string, self *asker, as *client) {
+	defer self.cancel() // its context stays with the runner's until then
 	defer func() {
 		r.mu.Lock()
 		if r.askers[name] == self {
