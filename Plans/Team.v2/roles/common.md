@@ -49,7 +49,7 @@ Owner, 2026-11-06 ([TD7](../DECISIONS.md#TD7)):
 | Rule | Means |
 |---|---|
 | Findings | A task is a bug the owner or a user would hit, a security gap, or a MED+ finding. Be sceptical: reject a finding with no real impact, saying why. LOW and polish findings go to one list in the plan and are fixed only when their file is touched anyway |
-| Reads | A ⚠️ subsystem of [the subsystem map](../../subsystems.md) (authority, tokens, storage, parsers, runner, install) keeps two readers and a mutant; everything else gets one reader and no mutant. QA reads ⚠️ changes only |
+| Reads | A ⚠️ subsystem of [the subsystem map](../../subsystems.md) (authority, tokens, storage, parsers, runner, install) keeps two readers and a mutant; everything else gets one reader and no mutant, a [simple task](#simple-tasks-go-direct) none. QA reads ⚠️ changes only |
 | Bookkeeping | The issue and TODO update rides in the landing commit; no separate close-out commit or gate |
 | Flaky checks | A check that goes green only on a rerun is quarantined at once (skipped, with a J-item to fix it), never rerun silently |
 | Batches | Small and medium tasks land together in one branch and one gate; one version bump per deploy ([TD6](../DECISIONS.md#TD6)) |
@@ -139,9 +139,14 @@ is idle. This is workload coordination, not purchases or account changes.
 
 ## Simple tasks go direct
 
-A simple task does not pass through every role. `#ab-ceo` does small plan and QUESTIONS edits. A lead may
-write a trivial docs or status change itself (a close-out note, a TODO flip, a typo, a link) on a branch and
-send it to the gate, without a worker. Code always goes to a worker.
+A simple task, code included, is done by one worker alone, with no planner and no reader (owner, 2026-12-26: "NO
+pair programming is needed for simple tasks"). The worker runs the check that fits and sends the branch to the gate.
+
+Simple means all of these: small and clear, easy to undo, a test or one look shows that it works, and nothing in it
+is on the [review triggers](#review-triggers) list or in a ⚠️ subsystem. Not sure, or it grew on the way: not simple.
+
+`#ab-ceo` does small plan and QUESTIONS edits. A lead may write a trivial docs or status change itself (a close-out
+note, a TODO flip, a typo, a link) on a branch and send it to the gate, without a worker. Code goes to a worker.
 
 ## Area affinity
 
@@ -161,7 +166,18 @@ change, wherever its files are, that touches:
 - store migrations or anything destructive;
 - a substantial architecture change.
 
-Anything else needs one reader. An author never counts as a reader.
+Anything else that is not [simple](#simple-tasks-go-direct) needs one reader. An author never counts as a reader.
+
+A reader is a fresh session, reports and does not edit. The author checks each finding and may reject it with a reason.
+
+| Step | Worker | Reader |
+|---|---|---|
+| Plan of a large task | Opus 5.6 or Fable 5.2, high | GPT-6.3 Astra, medium or high |
+| Code | Opus 5.6, medium | GPT-6.2 Sol, medium or high |
+| Code written by GPT | GPT-6.2 Sol, medium | Opus 5.6, medium |
+| Two readers required | Opus 5.6, high | Opus 5.6 medium and Astra high |
+
+Without quota in the other model family, a fresh session of the same model reads. No review runs at `xhigh` or `max`.
 
 The author runs a changed agent's whole suite once before asking for readers; a reader runs what they need for their
 own doubts. When a shared file changed, the author does this for each agent whose behaviour the change can alter. Run
