@@ -409,8 +409,8 @@ What such a program acts as when you start it in a session's shell:
 
 In an `ab-claude` or `ab-agy` session's shell the launcher also sets `AGENT_BUS_TOKEN_BUS`: the token's SHA-256 and the address of the session's bus.
 
-- A library that is about to send that token to another address refuses before anything is sent, also when the program gives the token or the address itself. So does `agent-bus` without the session file.
-- The addresses are compared as written, and the refusal shows both. Use the session's address exactly as shown, or give the other bus's own token.
+- A library that is about to send that token to another address refuses before anything is sent, also when the program gives the token or the address itself. So do `agent-bus` without the session file and an `ab-*` launcher.
+- The addresses are compared as written, and the refusal shows both. Keep the session's `AGENT_BUS_ADDR` set: the address that a library finds without it can be another spelling, and is refused too. For another bus, give that bus's own token.
 - A program with an older copy of a library doesn't check.
 
 After a rename, start it with `AGENT_BUS_NAME='<current name>' AGENT_BUS_TOKEN="$(agent-bus token '<current name>')"` before the command. With the Rust library, give the name in your program: it doesn't read `AGENT_BUS_NAME`.

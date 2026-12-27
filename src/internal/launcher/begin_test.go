@@ -1,11 +1,15 @@
 package launcher
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/parf/ai-agent-bus/internal/busclient"
 )
 
 const night, morning = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
@@ -82,4 +86,25 @@ func TestANewSessionsID(t *testing.T) {
 		}
 		seen[id] = true
 	}
+}
+
+// A session's token goes to its own bus alone, and another bus's token to that bus.
+func TestAStartWithASessionsTokenOnAnotherBus(t *testing.T) {
+	asked := 0
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer other.Close()
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	t.Setenv("AGENT_BUS_TLS_FINGERPRINT", "")
+	t.Setenv("AGENT_BUS_TOKEN_BUS", busclient.TokenBus("session-token", "/run/session.sock"))
+	t.Setenv("AGENT_BUS_TOKEN", "session-token")
+	if _, err := NewClaim("claude", other.URL, t.TempDir()); err == nil || !strings.Contains(err.Error(), `"/run/session.sock", not for "`+other.URL) || strings.Contains(err.Error(), "session-token") || asked != 0 {
+		t.Error(err, asked)
+	}
+	t.Setenv("AGENT_BUS_TOKEN", "other-token")
+	c, err := NewClaim("claude", other.URL, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Owner.Close()
+	c.Locks.Close()
 }

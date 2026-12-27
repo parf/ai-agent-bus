@@ -1398,7 +1398,7 @@ async function refusedStart(env: Record<string, string>, records: [string, Recor
     });
     const code = await within(proc.exited, 20_000);
     if (code === undefined) proc.kill("SIGKILL");
-    return { code, stderr: await new Response(proc.stderr).text(), writes: [...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p)) };
+    return { code, stderr: await new Response(proc.stderr).text(), writes: [...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p)), asked: bus.seen.length };
   } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
 }
 
@@ -1407,6 +1407,15 @@ test("an Ask AI start without the runner's bus name is refused before any bus wr
   expect(r.code).toBe(1);
   expect(r.stderr).toContain("an Ask AI start needs its bus name");
   expect(r.writes).toEqual([]);
+}, 30_000);
+
+test("a start with a session's token is refused on another bus, and one with another token goes on", async () => {
+  const session = (token: string) => ({ AGENT_BUS_NAME: "", ...tokenBus({ AGENT_BUS_TOKEN: token, AGENT_BUS_ADDR: "/run/session.sock" }) });
+  const refused = await refusedStart(session(callerToken));
+  expect(refused.stderr).toContain('this token is for the session\'s bus "/run/session.sock", not for "http://127.0.0.1:');
+  expect(refused.stderr).not.toContain(callerToken);
+  expect(refused).toMatchObject({ code: 1, asked: 0 });
+  expect((await refusedStart(session("another"))).stderr).toContain("an Ask AI start needs its bus name");
 }, 30_000);
 
 test("an Ask AI start is refused by name while the person's Ask AI session is live (T-96)", async () => {

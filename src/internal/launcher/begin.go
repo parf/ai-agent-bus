@@ -14,6 +14,9 @@ import (
 // and the working directory say. The caller closes its Owner and, unless Run got
 // that far, its Locks. Ready and Start are still missing.
 func NewClaim(runtime, addr, home string) (*Claim, error) {
+	if err := busclient.CheckTokenBus(os.Getenv(busclient.TokenBusKey), os.Getenv("AGENT_BUS_TOKEN"), addr); err != nil {
+		return nil, err
+	}
 	here, err := os.Getwd()
 	if err != nil {
 		return nil, err

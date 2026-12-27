@@ -32,7 +32,7 @@ import { loopbackDirect } from "../agents/shared/loopback.ts";
 import { LIGHT_ENV, lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, resumeByID, claudeTitle, sameBase, type Session } from "./sessions.ts";
-import { localAddress, runtimeBinary, tokenBus } from "./local.ts";
+import { checkTokenBus, localAddress, runtimeBinary, tokenBus } from "./local.ts";
 import { accountOf, cleanLabel, Terminal } from "./terminal.ts";
 import { skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
 import { quietClaudeEnv, withLaunchSettings } from "./claude-launch.ts";
@@ -361,6 +361,7 @@ ${COPYRIGHT}`);
   terminal = new Terminal(runtime, cwd, account);
   const address = localAddress(process.env);
   if (address) process.env.AGENT_BUS_ADDR = address;
+  checkTokenBus(process.env);
   // Read before the bus environment is cleared below.
   const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
   // ab-claude starts without questions, in the selected account; Ask AI keeps its own handling.

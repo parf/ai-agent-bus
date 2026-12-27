@@ -39,6 +39,13 @@ export function tokenBus({ AGENT_BUS_TOKEN: token, AGENT_BUS_ADDR: addr }: Recor
   return token && addr ? { AGENT_BUS_TOKEN_BUS: `${createHash("sha256").update(token).digest("hex")} ${addr}` } : {};
 }
 
+/** Refuses a session's token at another address than its bus's, as the client libraries do. */
+export function checkTokenBus(env: NodeJS.ProcessEnv): void {
+  const bus = env.AGENT_BUS_TOKEN_BUS?.replace(/^\S+ /, ""), addr = env.AGENT_BUS_ADDR;
+  if (!bus || !addr || bus === addr || tokenBus({ ...env, AGENT_BUS_ADDR: bus }).AGENT_BUS_TOKEN_BUS !== env.AGENT_BUS_TOKEN_BUS) return;
+  throw new Error(`this token is for the session's bus "${bus}", not for "${addr}"; nothing was sent. Use the session's address exactly as shown, or give the other bus's own token`);
+}
+
 // Claude keeps a directory's local MCP servers under the project it counts the
 // directory in, which is the enclosing Git repository when there is one: a
 // server added in /rd/tmp inside the repository /rd is written under "/rd".
