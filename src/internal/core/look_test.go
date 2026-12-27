@@ -11,17 +11,12 @@ import (
 func TestLookWaitsAndTakesNothing(t *testing.T) {
 	b := newBusWith(t, "#svc@h", "#other@h", "#peer@h")
 	send := func() { t.Helper(); sends(t, b, "#svc@h", "x") }
-	type result struct {
-		n   int
-		err error
-	}
-	look := func(wait time.Duration) chan result {
-		out := make(chan result, 1)
+	look := func(wait time.Duration) chan error {
+		out := make(chan error, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		go func() {
 			defer cancel()
-			n, err := b.Look(ctx, "#svc@h", "#svc@h")
-			out <- result{n, err}
+			out <- b.Look(ctx, "#svc@h", "#svc@h")
 		}()
 		return out
 	}
@@ -40,7 +35,7 @@ func TestLookWaitsAndTakesNothing(t *testing.T) {
 		t.Fatalf("never %d waits on the inbox", n)
 	}
 
-	if _, err := b.Look(context.Background(), "#other@h", "#svc@h"); !errors.Is(err, ErrNotAllow) && !errors.Is(err, ErrNotOwner) {
+	if err := b.Look(context.Background(), "#other@h", "#svc@h"); !errors.Is(err, ErrNotAllow) && !errors.Is(err, ErrNotOwner) {
 		t.Fatalf("another agent's look: %v, want the refusal a consume gets", err)
 	}
 
@@ -57,19 +52,19 @@ func TestLookWaitsAndTakesNothing(t *testing.T) {
 	if err := <-read; err != nil {
 		t.Fatal(err)
 	}
-	if r := <-first; !errors.Is(r.err, context.DeadlineExceeded) {
-		t.Fatalf("a look beside a free reader: %+v, want its deadline", r)
+	if err := <-first; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a look beside a free reader: %v, want its deadline", err)
 	}
 
 	// With no reader it ends, and the message is still there.
 	second := look(5 * time.Second)
 	waiting(1)
 	send()
-	if r := <-second; r.err != nil || r.n != 1 {
-		t.Fatalf("a look with a message queued: %+v", r)
+	if err := <-second; err != nil {
+		t.Fatalf("a look with a message queued: %v", err)
 	}
-	if r := <-look(5 * time.Second); r.err != nil || r.n != 1 {
-		t.Fatalf("a look begun after the message: %+v, want it at once", r)
+	if err := <-look(5 * time.Second); err != nil {
+		t.Fatalf("a look begun after the message: %v, want it at once", err)
 	}
 	if e, err := b.Consume(context.Background(), "#svc@h", "", "", false, false); err != nil || e.Body != "x" {
 		t.Fatalf("the message after the looks: %+v %v", e, err)

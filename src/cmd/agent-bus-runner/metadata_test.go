@@ -139,6 +139,16 @@ func TestRunnerNoAsksAndStatusPrecedence(t *testing.T) {
 	if state := r.observedStatus(probe); state != "failed: kept process exited" {
 		t.Fatal(state)
 	}
+	// One process ended idle, another crashed after it: the crash is said.
+	probe.kept.wake = make(chan struct{})
+	if state := r.observedStatus(probe); state != "failed: kept process exited" {
+		t.Fatal(state)
+	}
+	r.installed[0].LastExit = &exitStatus{}
+	if state := r.observedStatus(probe); !strings.HasPrefix(state, "ok: on demand") {
+		t.Fatal(state)
+	}
+	probe.kept.wake = nil
 	r.installed[0].LastExit = nil
 	if state := r.observedStatus(probe); !strings.HasPrefix(state, "starting:") {
 		t.Fatal(state)

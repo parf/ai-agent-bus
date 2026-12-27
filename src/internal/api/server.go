@@ -1135,20 +1135,22 @@ func (s *Server) consume(w http.ResponseWriter, r *http.Request, caller protocol
 }
 
 // look answers `take=none` without `confirm`: it waits until a message is
-// queued, says how many are, and leaves them there
+// queued, answers 200 with no body, and leaves it there
 // (docs/04-messaging.md#waiting-without-taking).
 func (s *Server) look(w http.ResponseWriter, r *http.Request, caller protocol.Name, inbox string, wait time.Duration) {
 	ctx, cancel := context.WithTimeout(r.Context(), wait)
 	defer cancel()
-	n, err := s.bus.Look(core.WithAlive(ctx, func() bool { return !peerGone(r) }), caller.String(), inbox)
+	err := s.bus.Look(core.WithAlive(ctx, func() bool { return !peerGone(r) }), caller.String(), inbox)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	if err != nil {
 		s.bus.RecordRefusal(inbox)
+		s.reply(w, nil, err)
+		return
 	}
-	s.reply(w, map[string]int{"queued": n}, err)
+	w.WriteHeader(http.StatusOK)
 }
 
 // AgainHeader marks a message that its confirming reader was handed before.

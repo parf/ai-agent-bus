@@ -1486,13 +1486,13 @@ func (r *runner) observedStatus(s *served) string {
 	}
 	if s.kept != nil {
 		if n, _ := s.kept.snapshot(); n == 0 {
-			if s.kept.idling() {
-				return "ok: on demand, starts when a message waits"
-			}
 			for _, in := range r.installed {
 				if in.Key == s.in.Key && in.LastExit != nil && in.LastExit.Code != 0 {
 					return "failed: kept process exited"
 				}
+			}
+			if s.kept.idling() {
+				return "ok: on demand, starts when a message waits"
 			}
 			return "starting: waiting for reader"
 		}

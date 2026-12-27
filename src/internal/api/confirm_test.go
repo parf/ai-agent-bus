@@ -42,7 +42,7 @@ func TestConsumeConfirm(t *testing.T) {
 	if _, err := c.bus.Send(protocol.Envelope{From: "admin@h", To: "#svc@h", Body: "one"}); err != nil {
 		t.Fatal(err)
 	}
-	if code, body, _ := get("/consume?wait=0s&take=none"); code != http.StatusOK || strings.TrimSpace(body) != `{"queued":1}` {
+	if code, body, _ := get("/consume?wait=0s&take=none"); code != http.StatusOK || body != "" {
 		t.Errorf("take=none with a message queued: %d %s", code, body)
 	}
 	var got protocol.Envelope
