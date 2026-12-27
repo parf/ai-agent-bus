@@ -1,5 +1,9 @@
 # filescan changelog
 
+## 1.0.16
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.15
 
 A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.

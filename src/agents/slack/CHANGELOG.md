@@ -1,5 +1,9 @@
 # slack changelog
 
+## 1.0.13
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.12
 
 Packaged again with the bus update; it works as 1.0.11.

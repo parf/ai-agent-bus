@@ -3,6 +3,13 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.45 — 2026-12-27
+
+- An agent that serves itself can start on demand: `"start": "on-demand"` runs it only while a message waits or it has work; `#ai`, `#bedrock`, `#voyage`, `#rag` and `#eventlog` do so.
+- A session's token goes to its own bus alone, also from the launchers and the client libraries.
+- A call whose answer the caller's own full inbox refused says so, and how to empty the inbox.
+- The daemon comes up by itself however late its network address is.
+
 ## 1.1.44 — 2026-12-26
 
 Second published 1.1 changeset: 1.1.25–1.1.44, squashed. It has five security fixes; the security note on the release page says who is affected and what to do.

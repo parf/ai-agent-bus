@@ -1,5 +1,9 @@
 # webhook changelog
 
+## 1.0.11
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.10
 
 What a route hands to its `target` is marked as relayed: `#ai`, `#bedrock`, `#imap` and `#rag` open no bigfile it names. Send such a request to the agent directly.

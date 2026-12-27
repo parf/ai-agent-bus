@@ -1,5 +1,9 @@
 # nc-talk changelog
 
+## 1.0.6
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.5
 
 `read` says when the last 500 entries of a conversation hold no message from a person, instead of "no messages".

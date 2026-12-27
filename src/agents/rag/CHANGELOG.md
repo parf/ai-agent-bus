@@ -1,5 +1,9 @@
 # RAG changelog
 
+## 0.4.18
+
+Starts on demand: runs only while a message waits or it has work. Skips a request past its deadline. A session's token goes to its own bus alone, also from a client library.
+
 ## 0.4.17
 
 A request is carried out even when its sender can't be told, and the log says so. A request that got no answer may have been carried out: check before you send it again.

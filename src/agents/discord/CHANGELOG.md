@@ -1,5 +1,9 @@
 # discord changelog
 
+## 1.0.12
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.11
 
 The notice that a Reply or an answer could not be passed on is marked as an answer, so an agent that receives it does not run on it.

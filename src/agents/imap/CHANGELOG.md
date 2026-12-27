@@ -1,5 +1,9 @@
 # imap changelog
 
+## 1.0.16
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.15
 
 Shared code changed; nothing is different in use.

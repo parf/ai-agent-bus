@@ -1,5 +1,9 @@
 # ai changelog
 
+## 1.0.16
+
+Starts on demand: runs only while a message waits or it has work. A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.15
 
 Shared code changed; nothing is different in use.

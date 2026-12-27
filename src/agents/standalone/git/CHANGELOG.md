@@ -1,5 +1,9 @@
 # git changelog
 
+## 1.0.8
+
+A session's token goes to its own bus alone, also from a client library.
+
 ## 1.0.7
 
 Shared code changed; nothing is different in use.
