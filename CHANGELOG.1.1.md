@@ -5,14 +5,15 @@ The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-1
 
 ## 1.1.46 — 2026-12-27
 
-`#eventlog` always runs again: on demand it forgot its notices and warnings, which it keeps in memory, after five quiet minutes.
+Third published 1.1 changeset: 1.1.45–1.1.46, squashed.
 
-## 1.1.45 — 2026-12-27
-
-- An agent that serves itself can start on demand: `"start": "on-demand"` runs it only while a message waits or it has work; `#ai`, `#bedrock`, `#voyage`, `#rag` and `#eventlog` do so.
-- A session's token goes to its own bus alone, also from the launchers and the client libraries.
-- A call whose answer the caller's own full inbox refused says so, and how to empty the inbox.
-- The daemon comes up by itself however late its network address is.
+| Area | Change |
+|---|---|
+| Runner | An agent that serves itself can [start on demand](docs/runner/configuration.md#start-on-demand): with `"start": "on-demand"` it runs only while a message waits or it has work. `#ai`, `#bedrock`, `#voyage` and `#rag` do so; `{"start": null}` in the host's override keeps one always on |
+| Logins | A session's login goes to the session's own bus alone: the client libraries, the `ab-*` launchers and `agent-bus` without the session file [refuse to send it to another address](docs/06-launchers.md#a-program-with-a-client-library) |
+| Calls | A call whose answer the caller's own full inbox refused ends at once, says that the answer is lost and how to empty the inbox |
+| Daemon | At boot it keeps trying until its network address is there, such as a VPN's |
+| `#rag` | Skips a request that is past its deadline |
 
 ## 1.1.44 — 2026-12-26
 
