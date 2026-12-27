@@ -200,11 +200,13 @@ Proposals to prioritize after the minimum. RT11 RW10–RW17, moved by Q299, and 
   - Details: the runner's `status` reports the `prlimit` open-files value it applies, in its `limits` with the others; promoted from FUTURE (owner OK, 2026-12-09). No behaviour change.
   - Acceptance: a sandboxed agent's status `limits` carries `files`, the value the runner applies, and the runner page shows it beside memory and processes; with the sandbox off there are no limits. A mutant that drops the field fails the runner test, and one that drops it from the page fails the web test.
 
-- ⏳ RW4 Keep the runner's last observation and show it as stale when status fails (low priority)
+- 🚫 RW4 Keep the runner's last observation and show it as stale when status fails (low priority)
+  - Not doing (owner 12-26: no hardening after 1.1.44; reopened only if a user really hits it).
   - Owner, 2026-11-02 (Q311): "ideally just ignore; our values are ~ good enough for most cases". Moved from R1; today a failed status shows the runner with its agents "not known".
   - Details: the web face keeps nothing between requests, so this needs a small cache; the full text and tests are in [the R1 checklist](../R1.0-Release/runner/web-face.md#minimum-checklist).
 
-- ⏳ RW8 Mark which settings are saved but not yet applied (low priority)
+- 🚫 RW8 Mark which settings are saved but not yet applied (low priority)
+  - Not doing (owner 12-26: no hardening after 1.1.44; reopened only if a user really hits it).
   - Owner, 2026-11-02 (Q311): "ideally just ignore; our values are ~ good enough for most cases". Moved from R1; today the page explains that a saved change takes effect at the next runner reload.
   - Details: needs a per-setting comparison between the record and the running process; the full text and tests are in [the R1 checklist](../R1.0-Release/runner/web-face.md#minimum-checklist).
 

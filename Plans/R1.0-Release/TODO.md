@@ -117,7 +117,7 @@ Plan for discussion of the note above: [shorter prompts](short-prompts.md#propos
   - Built on `ab-w2a/RT21`, with #ab-w2c's RT8 Python, TypeScript and Go slices: an unmarked message carrying the call's own message ID is work for a free serving worker, drained like other taken work; PHP, serving one message at a time, runs its handler in the call and refuses outside `serve()`. Shared `self-call.json` runs in all six adapters, direct and through another reply inbox; red on the old code in each
   - Mutants, 2026-10-30: the own-request check off in each client compiled and failed its self-call checks on assertions (Python 5, TypeScript 4, Go 3, Rust 2, Java 4, PHP 5)
 
-- ✅ J27 Lock waiters are served in arrival order ([issue](../issues/2026-10/2026-10-30.md#locks)) — **0.9.185**, `de98f55d`; deployed 2026-10-30 ([result](DONE.md#j27-lock-waiters-in-arrival-order))
+- ✅ J27 Lock waiters are served in arrival order ([issue](../issues/done/2026-10/2026-10-30.md#locks)) — **0.9.185**, `de98f55d`; deployed 2026-10-30 ([result](DONE.md#j27-lock-waiters-in-arrival-order))
 
 - RT19 Moved to [R1.1](../R1.2/TODO.md#runner-extensions) by owner decision (Q299), 2026-11-01.
 

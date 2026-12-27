@@ -136,7 +136,7 @@ Owner, 2026-10-30: runner backups moved from R1 ([backups](backups.md#scope)). B
 - ✅ T-78 slice 5 makes the launcher the only Ask AI path (`3984e5990`): `AGENT_BUS_ASK_AI_LAUNCHER` is gone from `src/` and `docs/`. Slice 5b removed the Linux confined start, its native adapter and Codex relay, and the dedicated profiles with their provisioning and guide (`3d0fcfee0`, `d72cb3008`), and the macOS dedicated-profile start (`f9379e5af`).
 
 - ✅ T-78 slice 5c: Ask AI acts as the person, with the person's full admin rights: only `--addr` is denied, and a destructive step waits for their yes in the chat (RD228, `8200c861b`). The admin MCP gets the person's token in the MCP holder's environment alone, only while the unit's own account holds its port (`140a2fe57`). Codex and OpenCode start with no bus identity (J178, `db1fb5e4f`), and since B6 they get the admin MCP too.
-  - Acceptance: the T-78 closing acceptance on this node (2026-12-03 20:49) answered as parf through the admin MCP and the stripped CLI. Open follow-ups: [J179](../issues/2026-12/2026-12-03.md) (the admin bearer on a loopback port) and [J181](../issues/2026-12/2026-12-03.md) (stuck `starting`).
+  - Acceptance: the T-78 closing acceptance on this node (2026-12-03 20:49) answered as parf through the admin MCP and the stripped CLI. Open follow-ups: [J179](../issues/done/2026-12/2026-12-03.md#launchers) (the admin bearer on a loopback port) and [J181](../issues/done/2026-12/2026-12-03.md#launchers) (stuck `starting`).
 
 ## Admin MCP
 
