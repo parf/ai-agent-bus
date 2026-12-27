@@ -705,3 +705,13 @@
   > 💬 👤parf (in chat to #ab-ceo, 2026-12-22) local connectors of unix sockets
   >
   > 💬👾 → A small local connector per session, talking to the backend over the Unix socket. No network port.
+
+<a id="Q486"></a>
+
+- ✅ Q486 Do we still want M.14, runner hardening, at all
+  - Settled by: the owner
+  > ✅ 💡👾 Drop it: nobody has met a problem with any of the three points, and the agents on this node are the owner's own.
+  >
+  > 💬 👤parf (in the file, 2026-12-26) agree; (in chat to #ab-ceo) "drop them"
+  >
+  > 💬👾 → All five points of M.14 and Q276 to Q280 are closed. Nothing was built, so nothing changes.

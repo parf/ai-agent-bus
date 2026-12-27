@@ -117,4 +117,4 @@ Owner choices for RT19, in one place with the plan (owner, 2026-11-06: "create d
   - ( ) Now, as an exception, after №Q361–№Q364 are answered ⭐
   > 💡👾 Later: this node has one owner account, so the starter works today.
 
-Not blocking: [Q276–Q278](QUESTIONS.md#runner-hardening), the runner-hardening questions moving to R1.2; the secret-file hiding here rests on one account per agent.
+The secret-file hiding here rests on one account per agent.

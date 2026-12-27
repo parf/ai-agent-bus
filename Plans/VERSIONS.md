@@ -61,7 +61,7 @@ Bundled integrations and the composed RAG app have their own [scope](R1.0-Releas
 | Additional storage backends | Select MySQL or PostgreSQL as an alternative to SQLite | [Backends](R1.2/storage.md#backends) |
 | Richer operations | Health, load history, deployment controls and record origin extend the MVP's current-state view | [Dashboard extensions](R1.2/discovery.md#dashboard-extensions), [reload](R1.2/operations.md#reload) |
 | Peer registry | Peer nodes can exchange registry records | [Peer registry](R1.2/registry.md#registry-sync) |
-| Runner hardening | Deferred runner safety and isolation work | [Hardening proposal](R1.2/runner-hardening.md#runner-hardening-proposal), moved from R1.1 |
+| Runner hardening | Dropped on 2026-12-26 | [M.14](R1.2/runner-hardening.md#runner-hardening) |
 | Additional chat integrations | Discord and Google Chat; Google Chat requires a corporate Workspace account | [Discord](R1.2/discord.md#discord-agent-b27a), [Google Chat](R1.2/google-chat.md#google-chat-agent-b27b) |
 | **Bundled useful agents** | Teams can deploy existing tools instead of first writing every integration themselves | [Catalogue](R1.2/services.md#the-catalogue) |
 | An ordinary extension path | Bundled tools exercise the same interface available to independently written agents | [Catalogue contract](R1.2/services.md#rules-they-all-obey) |

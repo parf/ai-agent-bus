@@ -65,9 +65,7 @@ Google Chat ([B.27b](TODO.md#objective), [plan](google-chat.md#proposed-methods-
 
 ## Runner hardening
 
-Moved from R1.1 with M.14 (owner, 2026-11-06): 5 open questions in [runner hardening](runner-hardening.md#questions) (№Q276–Q280).
-
-Moved to R1.2 with M.14: 5 open questions in [runner hardening](../R1.2/runner-hardening.md#questions) (№Q276–Q280).
+None: M.14 is dropped and №Q276–Q280 with it ([№Q486](resolved.md#Q486)).
 
 > 💬 👤parf (in chat to #ab-ceo, 2026-11-06 ~10:45): "Runner hardening => postpone to R.1.2"
 
