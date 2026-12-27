@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -32,6 +33,7 @@ type hold struct {
 	requestID, destination string
 	selfAsk                bool
 	sentAt                 time.Time
+	full                   int // messages in the caller's inbox when it refused the answer; 0 if it did not
 }
 
 // reserve makes the reservation a send with a wait asks for, when it names
@@ -129,6 +131,35 @@ func (in *inbox) held(e protocol.Envelope, now time.Time) bool {
 		}
 	}
 	return false
+}
+
+// refusedReply notes that a full inbox refused the answer its caller waits for.
+// It happens only between that caller's reads: a waiting one is handed the
+// answer past the queue. Caller holds b.mu.
+func (in *inbox) refusedReply(e protocol.Envelope, now time.Time) {
+	if e.Receipt == protocol.ReceiptAck {
+		return
+	}
+	for _, h := range in.holds {
+		if h.holds(e, now) {
+			h.full = len(in.queue)
+		}
+	}
+}
+
+// replyRefused is how many messages filled the inbox when it refused the answer
+// on this topic and tag, or 0. Caller holds b.mu.
+func (in *inbox) replyRefused(topic, tag string, now time.Time) int {
+	for _, h := range in.holds {
+		if h.full > 0 && h.topic == topic && h.tag == tag && now.Before(h.until) {
+			return h.full
+		}
+	}
+	return 0
+}
+
+func ownInboxFull(name string, n int) error {
+	return fmt.Errorf("%w, and it is your own: %s held %d, so the answer to your call was refused. Consume or clear its messages; the work may have been done, so check before you send it again", ErrFull, name, n)
 }
 
 // served ends the reservation e answers, when a filtered reader takes it: the

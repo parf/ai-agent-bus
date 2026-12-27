@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -272,5 +274,52 @@ func TestAnswerWarningOnlyDirectRequests(t *testing.T) {
 		if got := answerRoute(protocol.SendResult{Envelope: e}); got != "" {
 			t.Errorf("unexpected route %q for %+v", got, e)
 		}
+	}
+}
+
+// An answer that comes before the call reads meets the caller's full inbox.
+func TestCallSaysThatItsOwnInboxIsFull(t *testing.T) {
+	b := core.New()
+	tokens, err := auth.Load(memory.NewTokens())
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon := api.New(b, tokens, "owner@h")
+	defer daemon.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		daemon.Handler().ServeHTTP(w, r)
+		if r.URL.Path != "/send" {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		asked, err := b.Consume(ctx, "#peer@h", "", "", false, false)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if _, err := b.Send(protocol.Envelope{From: "#peer@h", To: "#ask@h", Topic: asked.Topic, Tag: asked.Tag, Body: "answer"}); !errors.Is(err, core.ErrFull) {
+			t.Errorf("the answer to a full inbox: %v", err)
+		}
+	}))
+	defer server.Close()
+	for _, rec := range []protocol.Record{
+		{Name: "#ask@h", Kind: protocol.KindAgent, Owner: "owner@h", Allow: []string{"#peer@h"}, Bound: 1},
+		{Name: "#peer@h", Kind: protocol.KindAgent, Owner: "owner@h", Allow: []string{"#ask@h"}},
+	} {
+		if _, err := b.Register(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := b.Send(protocol.Envelope{From: "#peer@h", To: "#ask@h", Body: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	token, err := tokens.Issue("#ask@h")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stderr, err := cliStdin(t, server.URL, token, "", "call", "#peer@h", "question", "--wait", "2s")
+	if err == nil || !strings.Contains(stderr, "and it is your own: #ask@h held 1, so the answer to your call was refused. Consume or clear its messages") {
+		t.Fatalf("%v: %s", err, stderr)
 	}
 }
