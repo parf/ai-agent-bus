@@ -69,9 +69,26 @@ class Package(unittest.TestCase):
         self.assertFalse(list(self.work.glob('upgrade.new.*')))
         self.assertFalse(list(self.work.glob('upgrade.old.*')))
 
+    def source_without_other_agents(self):
+        """This tree by links, where packaging any other agent does nothing."""
+        source = self.work / 'source'
+        agents = source / 'src/agents'
+        agents.mkdir(parents=True)
+        for name in ('LICENSE.md', 'licenses', 'src/clients', 'src/internal'):
+            (source / name).symlink_to(ROOT / name)
+        for entry in (ROOT / 'src/agents').iterdir():
+            if (entry / 'package.sh').is_file():
+                (agents / entry.name).mkdir()
+                (agents / entry.name / 'package.sh').symlink_to(shutil.which('true'))
+            elif entry.name != 'package.sh':
+                (agents / entry.name).symlink_to(entry)
+        shutil.copy2(ROOT / 'src/agents/package.sh', agents)
+        return agents
+
     def test_shipped_repackager_replaces_tree_from_release(self):
         release = self.work / 'release'
-        export = subprocess.run([str(ROOT / 'src/agents/package.sh'), str(release)],
+        # Packaging every agent starts over 500 programs in a row, which ran into the limit on a busy host.
+        export = subprocess.run([str(self.source_without_other_agents() / 'package.sh'), str(release)],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(export.returncode, 0, export.stderr)
         script = release / 'agents/standalone/tmux-sessions/package.sh'
