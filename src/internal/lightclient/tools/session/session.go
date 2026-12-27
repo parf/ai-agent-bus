@@ -234,6 +234,8 @@ func (t *tools) call(ctx context.Context, a mcp.Args) (mcp.Result, error) {
 		switch {
 		case errors.As(err, &no) && no.Kind == "no_readers":
 			return late(no.Text+". The message is still queued", "still be done")
+		case errors.As(err, &no) && no.Kind == "full":
+			return mcp.Say(no.Text), nil // the session's own inbox refused the answer: none comes later
 		case err != nil:
 			return late("the wait failed ("+err.Error()+")", "have been done")
 		case m == nil || m.Receipt == protocol.ReceiptAck:

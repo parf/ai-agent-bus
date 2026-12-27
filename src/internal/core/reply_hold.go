@@ -158,9 +158,19 @@ func (in *inbox) replyRefused(topic, tag string, now time.Time) int {
 	return 0
 }
 
-func ownInboxFull(name string, n int) error {
-	return fmt.Errorf("%w, and it is your own: %s held %d, so the answer to your call was refused. Consume or clear its messages; the work may have been done, so check before you send it again", ErrFull, name, n)
+// ownInboxFull is ErrFull for the caller whose own inbox refused the answer:
+// it holds n messages.
+type ownInboxFull struct {
+	name string
+	n    int
 }
+
+func (e ownInboxFull) Error() string {
+	return fmt.Sprintf("the answer came, but your own inbox %[1]s is full (%[2]d messages), so it was refused and is lost. "+
+		"The request may have been carried out, so check before you send it again. "+
+		"Empty the inbox first: agent-bus consume --inbox='%[1]s' --follow (Ctrl-C once nothing more comes)", e.name, e.n)
+}
+func (ownInboxFull) Unwrap() error { return ErrFull }
 
 // served ends the reservation e answers, when a filtered reader takes it: the
 // first message that is not a receipt is the answer, and what follows on the

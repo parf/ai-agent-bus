@@ -319,7 +319,9 @@ func TestCallSaysThatItsOwnInboxIsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, stderr, err := cliStdin(t, server.URL, token, "", "call", "#peer@h", "question", "--wait", "2s")
-	if err == nil || !strings.Contains(stderr, "and it is your own: #ask@h held 1, so the answer to your call was refused. Consume or clear its messages") {
+	const lost = "the answer came, but your own inbox #ask@h is full (1 messages), so it was refused and is lost. The request may have been carried out, so check before you send it again. " +
+		"Empty the inbox first: agent-bus consume --inbox='#ask@h' --follow"
+	if err == nil || !strings.Contains(stderr, lost) {
 		t.Fatalf("%v: %s", err, stderr)
 	}
 }

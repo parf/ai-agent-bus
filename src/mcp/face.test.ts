@@ -960,6 +960,17 @@ both("an ab_call with no answer in time says it was accepted and how to collect 
   expect(consumes.length).toBeGreaterThan(0);
 });
 
+both("an ab_call whose answer the session's own full inbox refused says just that, and promises no late one", async () => {
+  const lost = "the answer came, but your own inbox #face@test is full (1000 messages), so it was refused and is lost.";
+  const { call } = await face((_req, url) => {
+    if (url.pathname === "/send") return Response.json({ message_id: "s1", from: "#face@test", to: "#peer@test", at: "2026-11-17T00:00:00Z" });
+    if (url.pathname === "/consume") return Response.json({ error: lost, kind: "full" }, { status: 429 });
+    return new Response("no", { status: 404 });
+  });
+  const got = await call("ab_call", { to: "#peer@test", text: "q" });
+  expect(got.text).toBe(lost);
+});
+
 both("ab_send answer warning follows acceptance and clears on a grant", async () => {
   const paths: string[] = [];
   let permit = false;

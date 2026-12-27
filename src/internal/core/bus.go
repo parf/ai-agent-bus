@@ -2353,7 +2353,7 @@ func (b *Bus) ConsumeAddressed(ctx context.Context, caller, name, topic, tag, ad
 	if filtered && caller == name {
 		if n := in.replyRefused(topic, tag, now); n > 0 {
 			b.unlock()
-			return Delivery{}, ownInboxFull(name, n)
+			return Delivery{}, ownInboxFull{name, n}
 		}
 	}
 	// A reader that cancelled is no reader: its waiter must not make this one

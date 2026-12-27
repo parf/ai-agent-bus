@@ -566,6 +566,7 @@ const callTool = async (req: { params: { name: string; arguments?: Record<string
           }
         } catch (err) {
           if (err instanceof BusError && err.kind === "no_readers") return late(`${err.message}. The message is still queued`, "still be done");
+          if (err instanceof BusError && err.kind === "full") return text(err.message); // this session's own inbox refused the answer: none comes later
           return late(extra.signal?.aborted ? "the call was cancelled" : `the wait failed (${err instanceof Error ? err.message : err})`);
         }
       }
