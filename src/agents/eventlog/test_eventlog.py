@@ -366,17 +366,6 @@ sys.exit(result)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual((result.stdout,result.stderr),('',''))
 
-    def test_on_demand_it_ends_by_itself_after_its_idle_time_and_a_late_message_stays(self):
-        self.agent.close()
-        env={key:value for key,value in os.environ.items() if not key.startswith(('AGENT_BUS_','AB_ROLE_','PYTHON'))}
-        env.update(AGENT_BUS_ADDR=self.info['addr'],AGENT_BUS_NAME=self.worker.name,AGENT_BUS_TOKEN=self.info['tokens'][self.worker.name],AGENT_BUS_WORK=self.temp.name,AGENT_BUS_IDLE='0.5')
-        run=lambda:subprocess.run([sys.executable,'-B',str(HERE/'eventlog.py')],env=env,cwd=self.temp.name,capture_output=True,text=True,timeout=8)
-        ended=run();self.assertEqual((ended.returncode,ended.stderr),(0,''))
-        self.owner.send(self.worker.name,'write deploys alert late',topic='t',tag='late')
-        ended=run();self.assertEqual((ended.returncode,ended.stderr),(0,''))
-        answer=self.owner.consume(topic='t',tag='late',wait=2)
-        self.assertEqual(json.loads(answer.body)['entry']['text'],'late')
-
     def test_kept_entry_uses_bus_config_work_directory_and_clean_shutdown(self):
         self.agent.close()
         env={key:value for key,value in os.environ.items() if not key.startswith(('AGENT_BUS_','AB_ROLE_','PYTHON'))}

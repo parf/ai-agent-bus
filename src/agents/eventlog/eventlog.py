@@ -267,19 +267,15 @@ def run():
         with Bus(timeout=2) as bus:
             cfg = bus.record(bus.name).config
             agent = Agent(bus,cfg,os.environ.get('AGENT_BUS_WORK') or os.getcwd())
-            # On demand: end after this long without work; the runner starts the agent when a message waits.
-            idle,used = float(os.environ.get('AGENT_BUS_IDLE') or 'inf'),time.monotonic()
             while not stopping:
                 try: message = bus.consume(wait=1)
                 except BUS_LOSS: raise
                 except BusError:
                     print('eventlog: bus unavailable',file=sys.stderr);time.sleep(.2);continue
-                if message is None and time.monotonic()-used>=idle: return 0
                 if message is None or message.receipt or message.re: continue
                 answer = agent.handle(message)
                 try: message.reply(answer)
                 except BusError: print('eventlog: answer delivery failed',file=sys.stderr)
-                used = time.monotonic()
             return 0
     except BUS_LOSS:
         print('eventlog: bus unavailable',file=sys.stderr);return 1
