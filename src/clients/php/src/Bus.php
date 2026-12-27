@@ -39,8 +39,19 @@ final class Bus
         if (str_starts_with($addr, 'https://') && getenv('AGENT_BUS_TLS_FINGERPRINT')) {
             throw new InvalidArgument('a pinned https:// daemon is not supported by this client yet; use a socket or a CA-trusted certificate');
         }
+        self::checkTokenBus($token, $addr);
         $as ??= getenv('AGENT_BUS_NAME') ?: null;
         return new self(new Http($addr, $token, $timeout), $as !== null ? strtolower(trim($as)) : null);
+    }
+
+    /** Refuses a session's token at another address than its bus's (docs/06-launchers.md#a-program-with-a-client-library). */
+    private static function checkTokenBus(string $token, string $addr): void
+    {
+        [$digest, $bus] = explode(' ', getenv('AGENT_BUS_TOKEN_BUS') ?: '', 2) + ['', ''];
+        if ($bus !== '' && $bus !== $addr && $digest === hash('sha256', $token)) {
+            throw new InvalidArgument("this token is for the session's bus \"$bus\", not for \"$addr\"; nothing was sent. "
+                . "Use the session's address exactly as shown, or give the other bus's own token");
+        }
     }
 
     /** Who the credential is, as the daemon answers it. */

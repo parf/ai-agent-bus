@@ -366,7 +366,7 @@ export function askAIPersonToken(env: NodeJS.ProcessEnv, addr: string | undefine
   const clean: NodeJS.ProcessEnv = { ...env, AGENT_BUS_ADDR: addr };
   // `agent-bus token` reads an SSH forced command as its request: never inherit one.
   delete clean.SSH_ORIGINAL_COMMAND;
-  delete clean.AGENT_BUS_TOKEN; delete clean.AGENT_BUS_SESSION_FILE; delete clean.AGENT_BUS_NAME;
+  delete clean.AGENT_BUS_TOKEN; delete clean.AGENT_BUS_TOKEN_BUS; delete clean.AGENT_BUS_SESSION_FILE; delete clean.AGENT_BUS_NAME;
   const r = spawnSync(cli, ["token"], { env: clean, encoding: "utf8", timeout: 6000 });
   const token = r.status === 0 ? r.stdout.trim() : "";
   return token && !/\s/.test(token) ? token : undefined;

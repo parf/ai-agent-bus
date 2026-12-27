@@ -160,6 +160,9 @@ func (h *Held) settings() []string {
 	for name, value := range h.env {
 		if slices.Contains(told, name) || name == "AGENT_BUS_TOKEN" && slices.Contains(ownShell, h.Bindings.runtime) {
 			out = append(out, name+"="+value)
+			if name == "AGENT_BUS_TOKEN" {
+				out = append(out, busclient.TokenBusKey+"="+busclient.TokenBus(value, h.env["AGENT_BUS_ADDR"]))
+			}
 		}
 	}
 	slices.Sort(out)

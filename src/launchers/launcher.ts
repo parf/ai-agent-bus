@@ -32,7 +32,7 @@ import { loopbackDirect } from "../agents/shared/loopback.ts";
 import { LIGHT_ENV, lightClient, missingFace } from "./light.ts";
 import { version, versionOutput, COPYRIGHT } from "../mcp/version.ts";
 import { Bindings, claudeSessions, claudeStart, resumeByID, claudeTitle, sameBase, type Session } from "./sessions.ts";
-import { localAddress, runtimeBinary } from "./local.ts";
+import { localAddress, runtimeBinary, tokenBus } from "./local.ts";
 import { accountOf, cleanLabel, Terminal } from "./terminal.ts";
 import { skipAutoModeNotice, trustClaudeFolder } from "./claude-trust.ts";
 import { quietClaudeEnv, withLaunchSettings } from "./claude-launch.ts";
@@ -1327,7 +1327,7 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }), () => name, async () => {
+  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tokenBus(faceEnv), ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }), () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {

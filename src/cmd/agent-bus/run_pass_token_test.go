@@ -76,6 +76,7 @@ func TestRunScriptHoldsTheAgentsOwnTokenOnlyWithPassToken(t *testing.T) {
 	bus := newSecretBus(t, "#sec@h")
 	t.Setenv("AGENT_BUS_TOKEN", "launcher-token-sentinel")
 	t.Setenv("AGENT_BUS_SESSION_FILE", "/launcher/session.json")
+	t.Setenv("AGENT_BUS_TOKEN_BUS", "inherited")
 	t.Setenv("AB_ROLE_EVIL", "1")
 	t.Setenv("AGENT_BUS_CONFIG", `{"inherited":1}`)
 	bus.secret.Store("DB_PASS=db-secret\nAGENT_BUS_TOKEN=forged-token\nAGENT_BUS_SESSION_FILE=/forged/session.json\nAB_ROLE_FORGED=1\n")

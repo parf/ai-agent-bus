@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/busclient"
 )
 
 // A test run from a launcher session's shell would otherwise hand every CLI it
@@ -610,5 +611,26 @@ func TestASessionThatLostItsNameActsNoMoreUnderIt(t *testing.T) {
 	defer toSession.Unlock()
 	if len(toSession.tokens) == 0 {
 		t.Error("without the mark nothing reached the session's bus")
+	}
+}
+
+// Without the session's file, its token still goes to its own bus alone, and
+// another bus's token to that bus.
+func TestASessionsTokenGoesToItsOwnBusAlone(t *testing.T) {
+	for token, refused := range map[string]bool{"session-token": true, "other-token": false} {
+		other, seen := countingServer(t)
+		cmd := exec.Command(os.Args[0], "-test.run=^TestSessionFileMainFixture$")
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "AGENT_BUS_") {
+				cmd.Env = append(cmd.Env, kv)
+			}
+		}
+		cmd.Env = append(cmd.Env, "AB_SESSION_FILE_FIXTURE=1", "AB_SESSION_FILE_ARGS=--addr="+other.URL+"\x1fstatus",
+			"AGENT_BUS_ADDR=/run/session.sock", "AGENT_BUS_TOKEN="+token, "AGENT_BUS_TOKEN_BUS="+busclient.TokenBus("session-token", "/run/session.sock"))
+		out, _ := cmd.CombinedOutput()
+		said := strings.Contains(string(out), `the session's bus "/run/session.sock", not for "`+other.URL+`"`)
+		if said != refused || refused != (len(seen.tokens) == 0) || strings.Contains(string(out), "session-token") {
+			t.Errorf("%s: %d requests\n%s", token, len(seen.tokens), out)
+		}
 	}
 }

@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import hashlib
 import logging
 import os
 import threading
@@ -28,6 +29,14 @@ def _relayed(options):
     if not isinstance(relayed, bool):
         raise InvalidArgument("relayed is True or False")
     return {"relayed": True} if relayed else {}
+
+
+def _check_token_bus(token, addr):
+    """Refuse a session's token at another address than its bus's (docs/06-launchers.md#a-program-with-a-client-library)."""
+    digest, _, bus = os.environ.get("AGENT_BUS_TOKEN_BUS", "").partition(" ")
+    if bus and bus != addr and digest == hashlib.sha256(token.encode()).hexdigest():
+        raise InvalidArgument(f'this token is for the session\'s bus "{bus}", not for "{addr}"; nothing was sent. '
+                              "Use the session's address exactly as shown, or give the other bus's own token")
 
 
 @dataclass
@@ -71,6 +80,7 @@ class Bus:
         self._expected = (name if name is not None else os.environ.get("AGENT_BUS_NAME", "")).strip().lower()
         token = os.environ.get("AGENT_BUS_TOKEN", "") if token is None else token
         addr = addr or os.environ.get("AGENT_BUS_ADDR") or discover_socket(token)
+        _check_token_bus(token, addr)
         self._transport = Transport(addr, token, timeout,
             fingerprint if fingerprint is not None else os.environ.get("AGENT_BUS_TLS_FINGERPRINT"))
         self._pid = os.getpid()

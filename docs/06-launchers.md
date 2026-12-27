@@ -369,7 +369,7 @@ In a session's shell `agent-bus` has the same name as the session's bus tools: i
 - For a one-off call as your User: `env -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_TOKEN agent-bus …`. If the session reaches its bus over the shared socket or a network address, put `AGENT_BUS_TOKEN=<your token>` before `env` and leave out `-u AGENT_BUS_TOKEN`. An `AGENT_BUS_ADDR` that you have set still says which bus it reaches; if you pin that bus's certificate, set its `AGENT_BUS_TLS_FINGERPRINT` too.
 - A program with a client library that shall act as **you** needs `-u AGENT_BUS_NAME` as well: it expects the caller to have that name. For one that shall act as the **session**, see [below](#a-program-with-a-client-library).
 - For a one-off call on another bus: `AGENT_BUS_TOKEN=<its token> env -u AGENT_BUS_SESSION_FILE agent-bus --addr=<bus> …`. Over HTTPS, set that bus's own `AGENT_BUS_TLS_FINGERPRINT` there too.
-- Always give another bus its own login, as in that line, or for a program of your own with `env -u AGENT_BUS_NAME AGENT_BUS_TOKEN=<its token> AGENT_BUS_ADDR=<bus> <program>`: without one, the session's login is sent there.
+- Always give another bus its own login, as in that line, or for a program of your own with `env -u AGENT_BUS_NAME AGENT_BUS_TOKEN=<its token> AGENT_BUS_ADDR=<bus> <program>`. For the session's login, `agent-bus` and the client libraries refuse another bus ([below](#a-program-with-a-client-library)).
 - A refusal for lack of rights says which name the call was made in. No refusal of `agent-bus` there prints a command for acting as you: that is for you to decide.
 - An [Ask AI](user/ask-ai.md#what-it-can-do-and-what-that-means) session in Codex or OpenCode acts as you, and so does its shell.
 - A launcher started in a Codex or OpenCode session's shell is yours: it gets a session of its own. That works on your account's own socket; on any other address it asks for a token.
@@ -406,6 +406,12 @@ What such a program acts as when you start it in a session's shell:
 |---|---|
 | `ab-codex`, `ab-opencode` | You, on your account's own socket. On any other address it needs a token |
 | `ab-claude`, `ab-agy` | The session, until a rename. Then the library refuses, until a [reset](#reset) or a restart after a crash starts the AI program again |
+
+In an `ab-claude` or `ab-agy` session's shell the launcher also sets `AGENT_BUS_TOKEN_BUS`: the token's SHA-256 and the address of the session's bus.
+
+- A library that is about to send that token to another address refuses before anything is sent, also when the program gives the token or the address itself. So does `agent-bus` without the session file.
+- The addresses are compared as written, and the refusal shows both. Use the session's address exactly as shown, or give the other bus's own token.
+- A program with an older copy of a library doesn't check.
 
 After a rename, start it with `AGENT_BUS_NAME='<current name>' AGENT_BUS_TOKEN="$(agent-bus token '<current name>')"` before the command. With the Rust library, give the name in your program: it doesn't read `AGENT_BUS_NAME`.
 

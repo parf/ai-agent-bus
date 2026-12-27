@@ -8,8 +8,11 @@ import agentbus.Options.Connect;
 import agentbus.Options.Consume;
 import agentbus.Options.Send;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -62,11 +65,27 @@ public final class Bus implements AutoCloseable {
 
     /** A client. With an expected name, this asks the daemon who the credential is and refuses somebody else. */
     public static Bus connect(Connect o) {
+        checkTokenBus(o.token(), o.addr());
         Bus b = new Bus(new Http(o.addr(), o.token(), o.timeout(), o.pin().orElse(null)), o.expectName());
         if (o.expectName().isPresent()) b.name();
         return b;
     }
 
+    /** Refuses a session's token at another address than its bus's (docs/06-launchers.md#a-program-with-a-client-library). */
+    private static void checkTokenBus(String token, String addr) {
+        String[] set = System.getenv().getOrDefault("AGENT_BUS_TOKEN_BUS", "").split(" ", 2);
+        if (set.length < 2 || set[1].isEmpty() || set[1].equals(addr) || !set[0].equals(sha256(token))) return;
+        throw new IllegalArgumentException("this token is for the session's bus \"" + set[1] + "\", not for \"" + addr
+                + "\"; nothing was sent. Use the session's address exactly as shown, or give the other bus's own token");
+    }
+
+    private static String sha256(String s) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     /** Who the credential is, as the daemon answers it. */
     public String name() { return who(t.timeout()); }

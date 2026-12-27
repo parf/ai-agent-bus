@@ -453,3 +453,35 @@ func TestSN1LookupRefusalIsAMismatchAndADaemonFailureIsNot(t *testing.T) {
 		}
 	}
 }
+
+func TestASessionsTokenGoesToItsOwnBusAlone(t *testing.T) {
+	var asked atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		protocolFixtureHandler(func(w http.ResponseWriter, _ *http.Request) { statusReply(w) })(w, r)
+	}))
+	defer other.Close()
+	t.Setenv("AGENT_BUS_TOKEN_BUS", fmt.Sprintf("%x /run/session.sock", sha256.Sum256([]byte("session-token"))))
+	t.Setenv("AGENT_BUS_NAME", "")
+	t.Setenv("AGENT_BUS_ADDR", other.URL)
+	t.Setenv("AGENT_BUS_TOKEN", "session-token")
+	for _, o := range []Options{{}, {Addr: other.URL, Token: "session-token"}} {
+		b, err := Dial(o)
+		if err == nil {
+			b.Status(context.Background())
+			b.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "/run/session.sock") || !strings.Contains(err.Error(), other.URL) || strings.Contains(err.Error(), "session-token") || asked.Load() != 0 {
+			t.Fatalf("%v, %d requests", err, asked.Load())
+		}
+	}
+	t.Setenv("AGENT_BUS_TOKEN", "other-token")
+	b, err := Dial(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if s, err := b.Status(context.Background()); err != nil || s.You != "#me" {
+		t.Fatal(s, err)
+	}
+}

@@ -188,6 +188,30 @@ section('identity', function () use ($addr, $ownerToken, $owner) {
     check('a bad token is Unauthenticated', $e instanceof Unauthenticated, $e ? get_class($e) . ' ' . $e->getMessage() : 'none');
 });
 
+section('a session\'s token and another bus', function () use ($ownerToken, $owner) {
+    $other = stream_socket_server('tcp://127.0.0.1:0');
+    $addr = 'http://' . stream_socket_get_name($other, false);
+    $asked = function () use ($other): bool { $r = [$other]; $w = $e = null; return stream_select($r, $w, $e, 0) > 0; };
+    $names = ['AGENT_BUS_ADDR', 'AGENT_BUS_TOKEN', 'AGENT_BUS_NAME', 'AGENT_BUS_TOKEN_BUS'];
+    $before = array_map('getenv', array_combine($names, $names));
+    try {
+        putenv("AGENT_BUS_ADDR=$addr"); putenv('AGENT_BUS_TOKEN=session-token'); putenv('AGENT_BUS_NAME');
+        putenv('AGENT_BUS_TOKEN_BUS=' . hash('sha256', 'session-token') . ' /run/session.sock');
+        foreach ([[], [$addr, 'session-token']] as $given) {
+            $e = thrown(fn() => Bus::connect(...$given, timeout: 0.3)->status());
+            $said = $e ? $e->getMessage() : 'none';
+            check('the refusal names both addresses and no token', $e instanceof InvalidArgument && str_contains($said, '/run/session.sock')
+                && str_contains($said, $addr) && !str_contains($said, 'session-token'), $said);
+            check('the other bus receives nothing', !$asked());
+        }
+        putenv('AGENT_BUS_ADDR=' . getenv('AB_TEST_TCP')); putenv("AGENT_BUS_TOKEN=$ownerToken");
+        check('another bus is reached with its own token', Bus::connect()->status()['you'] === $owner);
+    } finally {
+        foreach ($before as $n => $v) { putenv($v === false ? $n : "$n=$v"); }
+        fclose($other);
+    }
+});
+
 section('a proxy in the environment', function () use ($ownerToken, $owner) {
     $proxy = stream_socket_server('tcp://127.0.0.1:0');
     $asked = function () use ($proxy): bool { $r = [$proxy]; $w = $e = null; return stream_select($r, $w, $e, 0) > 0; };

@@ -1,5 +1,5 @@
 import { checkProtocol } from './protocol.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Transport, BusError, type BinaryOptions, type Operation, budget, remaining, duration, noWait, discoverSocket, IdentityMismatch, UnexpectedAnswer, BusTimeout, BusClosed, ReaderInUse, DrainTimeout, abortError } from './transport.js';
 import { Message, bindings, type Envelope } from './message.js';
 import { RecordHandle, type Schedule } from './record.js';
@@ -25,6 +25,13 @@ function held(path: string, wait: unknown): number {
   while (rest) { const m = /^(\d+(?:\.\d*)?)(ms|us|µs|ns|h|m|s)/.exec(rest); if (!m) return 0; total += Number(m[1]) * units[m[2]!]!; rest = rest.slice(m[0].length); }
   return total > 0 && total <= 60_000 ? total : 0;
 }
+/** Refuses a session's token at another address than its bus's (docs/06-launchers.md#a-program-with-a-client-library). */
+function checkTokenBus(token: string, addr: string): void {
+  const [, digest, bus] = /^(\S+) (.+)$/.exec(process.env.AGENT_BUS_TOKEN_BUS ?? '') ?? [];
+  if (bus && bus !== addr && digest === createHash('sha256').update(token).digest('hex')) {
+    throw new TypeError(`this token is for the session's bus "${bus}", not for "${addr}"; nothing was sent. Use the session's address exactly as shown, or give the other bus's own token`);
+  }
+}
 type Pending = { inbox: string; topic: string; tag: string; sent?: string; early: Message[]; request?: Message; acked: boolean; settled?: boolean; finish: (outcome: CallOutcome) => void; fail: (error: unknown) => void; onAck?: (message: Message) => void; deadline: number };
 type Serving = { handler: (message: Message) => string | null | Promise<string | null>; options: ServeOptions; inbox: string; workers: number; active: Set<Promise<void>>; accepting: boolean; polling: number; error?: unknown; reading?: AbortController; wake?: () => void; stopped?: () => void };
 const pause = (ms = 10) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -47,7 +54,9 @@ export class Bus {
     const token = options.token ?? process.env.AGENT_BUS_TOKEN ?? '';
     this.timeout = options.timeout ?? 30_000; budget(this.timeout);
     this.expected = (options.expectName ?? process.env.AGENT_BUS_NAME)?.trim().toLowerCase();
-    this.transport = new Transport(options.addr ?? process.env.AGENT_BUS_ADDR ?? discoverSocket(token), token, options.fingerprint ?? process.env.AGENT_BUS_TLS_FINGERPRINT);
+    const addr = options.addr ?? process.env.AGENT_BUS_ADDR ?? discoverSocket(token);
+    checkTokenBus(token, addr);
+    this.transport = new Transport(addr, token, options.fingerprint ?? process.env.AGENT_BUS_TLS_FINGERPRINT);
   }
   check(): void { if (this.closed) throw new BusClosed(); }
   private async ensureIdentity(deadline: number, signal?: AbortSignal): Promise<void> {

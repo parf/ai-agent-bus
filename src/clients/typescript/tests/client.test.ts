@@ -764,3 +764,20 @@ async function exampleEventSubscription(agent:InstanceType<typeof Bus>,owner:Ins
 test('native event subscription example copies once and cancels',async()=>{
  expect(await exampleEventSubscription(bus('#caller@fixture'),bus('owner@fixture'))).toBe('listed: 1 subscription; copy: alert disk full; receipt: none for a notice; cancelled: no further copies');
 },15000);
+
+test("a session's token goes to its own bus alone, and another bus's token to that bus",async()=>{
+ let asked=0; const server=createServer((req,res)=>{asked++;res.end(req.url==='/identity'?'{"protocol":1,"protocol_min":1}':'{"you":"#me"}');}); servers.push(server);
+ await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const other=`http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+ const names=['AGENT_BUS_ADDR','AGENT_BUS_TOKEN','AGENT_BUS_NAME','AGENT_BUS_TOKEN_BUS'], before=names.map(name=>process.env[name]);
+ try {
+  delete process.env.AGENT_BUS_NAME; process.env.AGENT_BUS_ADDR=other; process.env.AGENT_BUS_TOKEN='session-token';
+  process.env.AGENT_BUS_TOKEN_BUS=`${createHash('sha256').update('session-token').digest('hex')} /run/session.sock`;
+  for(const given of [{},{addr:other,token:'session-token'}]) {
+   const error=await (async()=>{const b=Bus.connect(given);buses.push(b);await b.status();})().then(()=>undefined,e=>e as Error);
+   expect(error?.message).toContain('/run/session.sock'); expect(error?.message).toContain(other); expect(error?.message).not.toContain('session-token');
+  }
+  expect(asked).toBe(0);
+  process.env.AGENT_BUS_TOKEN='other-token'; const b=Bus.connect(); buses.push(b); expect((await b.status()).you).toBe('#me');
+ } finally { names.forEach((name,i)=>{if(before[i]===undefined) delete process.env[name]; else process.env[name]=before[i];}); }
+});

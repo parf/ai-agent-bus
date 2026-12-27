@@ -2,7 +2,9 @@ package launcher
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -420,6 +422,9 @@ func TestWhatTheEnvironmentSays(t *testing.T) {
 					t.Error("the file has no", secret)
 				}
 				delete(want, secret)
+			}
+			if token {
+				want["AGENT_BUS_TOKEN_BUS"] = fmt.Sprintf("%x %s", sha256.Sum256([]byte(want["AGENT_BUS_TOKEN"])), want["AGENT_BUS_ADDR"])
 			}
 			h.env["AGENT_BUS_A_NEW_FIELD"], h.env[routeKey] = "x", "y"
 			got := map[string]string{}

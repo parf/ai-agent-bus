@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -31,6 +32,11 @@ export function localAddress(env: NodeJS.ProcessEnv, systemDir = installedRuntim
   return dirs.map(dir => join(dir, filename)).find(path => {
     try { return statSync(path).isSocket(); } catch { return false; }
   });
+}
+
+/** The bus that a session's token is for, which the client libraries check (docs/06-launchers.md#a-program-with-a-client-library). */
+export function tokenBus({ AGENT_BUS_TOKEN: token, AGENT_BUS_ADDR: addr }: Record<string, string | undefined>): Record<string, string> {
+  return token && addr ? { AGENT_BUS_TOKEN_BUS: `${createHash("sha256").update(token).digest("hex")} ${addr}` } : {};
 }
 
 // Claude keeps a directory's local MCP servers under the project it counts the

@@ -264,6 +264,9 @@ func Dial(o Options) (*Bus, error) {
 	if o.Addr == "" {
 		o.Addr = defaultSocket(o.Token != "")
 	}
+	if err := checkTokenBus(o.Token, o.Addr); err != nil {
+		return nil, err
+	}
 	t := &http.Transport{ExpectContinueTimeout: 2 * time.Second, DisableKeepAlives: true, ForceAttemptHTTP2: false, TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}, DialContext: (&net.Dialer{Timeout: o.Timeout}).DialContext}
 	base := strings.TrimRight(o.Addr, "/")
 	if strings.HasPrefix(base, "unix:") || strings.HasPrefix(base, "/") {
@@ -302,6 +305,16 @@ func Dial(o Options) (*Bus, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Bus{client: &http.Client{Transport: t, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, transport: t, base: base, token: o.Token, expected: o.ExpectedName, nameFromEnv: nameFromEnv, prefix: "call-" + random() + "-", timeout: o.Timeout, ctx: ctx, cancel: cancel, pending: map[string]*pending{}}
 	return b, nil
+}
+
+// checkTokenBus refuses a session's token at another address than its bus's
+// (docs/06-launchers.md#a-program-with-a-client-library).
+func checkTokenBus(token, addr string) error {
+	digest, bus, _ := strings.Cut(os.Getenv("AGENT_BUS_TOKEN_BUS"), " ")
+	if sum := sha256.Sum256([]byte(token)); bus == "" || bus == addr || digest != hex.EncodeToString(sum[:]) {
+		return nil
+	}
+	return fmt.Errorf("this token is for the session's bus %q, not for %q; nothing was sent. Use the session's address exactly as shown, or give the other bus's own token", bus, addr)
 }
 func defaultSocket(token bool) string {
 	u, _ := user.Current()

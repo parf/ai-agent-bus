@@ -8,6 +8,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { lines } from "../mcp/rpc.ts";
 import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools, askAITabLabel } from "./ask-ai.ts";
+import { tokenBus } from "./local.ts";
 import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
 import { askAISession } from "../mcp/session-marks.ts";
 
@@ -159,7 +160,7 @@ import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
 
 const callerToken = "caller-token-must-not-reach-the-session";
 // The face environment ab-claude hands a session (launcher.ts faceEnv), and nothing else of the bus's.
-const sessionKeys = new Set(["AGENT_BUS_SESSION_ID", "AGENT_BUS_NAME", "AGENT_BUS_TOKEN", "AGENT_BUS_RUNTIME", "AGENT_BUS_DESCR",
+const sessionKeys = new Set(["AGENT_BUS_TOKEN_BUS", "AGENT_BUS_SESSION_ID", "AGENT_BUS_NAME", "AGENT_BUS_TOKEN", "AGENT_BUS_RUNTIME", "AGENT_BUS_DESCR",
   "AGENT_BUS_CWD", "AGENT_BUS_PUSH", "AGENT_BUS_ADDR", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_MCP_ENTRY", "AGENT_BUS_CONTROL_ADDR",
   "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_ASK_AI_BRIDGE"]);
 
@@ -294,6 +295,7 @@ test("ab-claude's Ask AI start reaches the runner's bridge through the real laun
     expect(env.AGENT_BUS_ADMIN_TOKEN).toBeUndefined();
     expect(env.AGENT_BUS_ASK_AI_BRIDGE).toBe(bridge);
     expect(env.AGENT_BUS_TOKEN).not.toBe(callerToken);
+    expect(env.AGENT_BUS_TOKEN_BUS).toBe(tokenBus(env).AGENT_BUS_TOKEN_BUS!);
     expect(env.AGENT_BUS_SESSION_ID).toBe(session);
     expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
     expect(Object.keys(env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);

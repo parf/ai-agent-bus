@@ -318,3 +318,51 @@ async fn loopback_is_direct_whatever_proxy_the_environment_names() {
         "another host was not asked through the proxy"
     );
 }
+
+#[tokio::test]
+async fn a_sessions_token_goes_to_its_own_bus_alone() {
+    const CHILD: &str = "AB_TOKEN_BUS_CHILD";
+    if let Ok(refused) = std::env::var(CHILD) {
+        let other = std::env::var("AGENT_BUS_ADDR").unwrap();
+        let token = std::env::var("AGENT_BUS_TOKEN").unwrap();
+        for given in [false, true] {
+            let mut builder = Bus::builder("#worker");
+            if given {
+                builder = builder.transport(&other).credential(&token);
+            }
+            match builder.connect().await {
+                Err(BusError::Validation(said)) if refused == "yes" => {
+                    assert!(said.contains("/run/session.sock") && said.contains(&other), "{said}");
+                    assert!(!said.contains(&token));
+                }
+                got => assert!(refused == "no" && got.is_ok(), "{got:?}"),
+            }
+        }
+        return;
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let other = format!("http://{}", listener.local_addr().unwrap());
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    tokio::spawn(async move {
+        while let Ok((socket, _)) = listener.accept().await {
+            tokio::spawn(status(socket, seen.clone()));
+        }
+    });
+    // The stand-in bus takes token-secret alone.
+    for (session, refused) in [("token-secret", "yes"), ("session-token", "no")] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "a_sessions_token_goes_to_its_own_bus_alone"])
+            .env(CHILD, refused)
+            .env("AGENT_BUS_ADDR", &other)
+            .env("AGENT_BUS_TOKEN", "token-secret")
+            .env(
+                "AGENT_BUS_TOKEN_BUS",
+                format!("{:x} /run/session.sock", Sha256::digest(session)),
+            );
+        let ran = tokio::task::spawn_blocking(move || child.output().unwrap()).await.unwrap();
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stdout));
+        assert_eq!(count.load(Ordering::SeqCst) == 0, refused == "yes");
+    }
+}

@@ -886,5 +886,47 @@ class TransportChecks(unittest.TestCase):
         self.assertEqual(requests, ["dummy-sensitive"])
 
 
+class TokenBus(unittest.TestCase):
+    def setUp(self):
+        self.asked = asked = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                asked.append(self.path)
+                body = b'{"protocol":1,"protocol_min":1}' if self.path == "/identity" else b'{"you":"#me"}'
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.other = f"http://127.0.0.1:{server.server_port}"
+
+    def environment(self, token):
+        digest = hashlib.sha256(b"session-token").hexdigest()
+        return patch.dict(os.environ, {"AGENT_BUS_ADDR": self.other, "AGENT_BUS_TOKEN": token, "AGENT_BUS_NAME": "",
+                                       "AGENT_BUS_TOKEN_BUS": digest + " /run/session.sock"})
+
+    def test_a_sessions_token_is_not_sent_to_another_bus(self):
+        with self.environment("session-token"):
+            for given in ({}, {"addr": self.other, "token": "session-token"}):
+                with self.assertRaises(InvalidArgument) as refused:
+                    Bus(**given).status()
+                self.assertIn("/run/session.sock", str(refused.exception))
+                self.assertIn(self.other, str(refused.exception))
+                self.assertNotIn("session-token", str(refused.exception))
+        self.assertEqual(self.asked, [])
+
+    def test_another_buss_own_token_is_sent(self):
+        with self.environment("other-token"):
+            self.assertEqual(Bus().status()["you"], "#me")
+
+
 if __name__ == "__main__":
     unittest.main()

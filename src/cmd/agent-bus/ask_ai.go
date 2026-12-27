@@ -15,6 +15,7 @@ import (
 
 	"github.com/parf/ai-agent-bus/internal/api"
 	"github.com/parf/ai-agent-bus/internal/askai"
+	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/protocol"
 )
 
@@ -248,7 +249,7 @@ func askAICall(ctx context.Context, person, runner, action string, wait time.Dur
 }
 
 // sessionIdentityKeys carry a launcher session's identity, never the login's.
-var sessionIdentityKeys = []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", "AGENT_BUS_NAME"}
+var sessionIdentityKeys = []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_TOKEN", busclient.TokenBusKey, "AGENT_BUS_NAME"}
 
 // droppedSession says that this process was started in a session's shell,
 // after dropSessionIdentity has removed every other trace of it.

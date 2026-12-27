@@ -325,6 +325,11 @@ public final class BusTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length > 0 && args[0].equals("connect")) {
+            Bus b = Bus.connect(args.length > 1 ? Connect.of(args[1], args[2]) : Connect.env());
+            System.out.println(b.status().get("you"));
+            return;
+        }
         if (args.length > 0) filter = args[0];
         owner("POST", "/user", Json.write(Map.of("name", "bob@localhost", "create", true)));
         Bus me = Bus.connect(Connect.of(ADDR, TOKEN).expectName(OWNER).timeout(Duration.ofSeconds(10)));
@@ -333,6 +338,33 @@ public final class BusTest {
         }
         me.register(Map.of("kind", "queue", "name", "j-replies@localhost", "allow", List.of(OWNER, "#j-svc@localhost", "#j-caller@localhost")));
         me.register(Map.of("kind", "pubsub", "name", "j-news@localhost", "allow", List.of("*"), "subs", List.of("#j-other@localhost")));
+
+        section("a session's token and another bus", () -> {
+            String hash = java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest("session-token".getBytes(StandardCharsets.UTF_8)));
+            Function<List<String>, String> child = a -> {
+                List<String> command = new ArrayList<>(List.of("java", "-cp", System.getProperty("java.class.path"), "agentbus.BusTest", "connect"));
+                command.addAll(a.subList(2, a.size()));
+                ProcessBuilder pb = new ProcessBuilder(command).redirectErrorStream(true);
+                pb.environment().putAll(Map.of("AGENT_BUS_ADDR", a.get(0), "AGENT_BUS_TOKEN", a.get(1), "AGENT_BUS_TOKEN_BUS", hash + " /run/session.sock"));
+                pb.environment().remove("AGENT_BUS_NAME");
+                try { return new String(pb.start().getInputStream().readAllBytes(), StandardCharsets.UTF_8); }
+                catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+            };
+            AtomicInteger asked = new AtomicInteger();
+            com.sun.net.httpserver.HttpServer other = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            other.createContext("/", x -> { asked.incrementAndGet(); x.sendResponseHeaders(500, -1); x.close(); });
+            other.start();
+            try {
+                String addr = "http://127.0.0.1:" + other.getAddress().getPort();
+                for (List<String> a : List.of(List.of(addr, "session-token"), List.of(addr, "x", addr, "session-token"))) {
+                    String said = child.apply(a);
+                    check("the refusal names both addresses and no token", said.contains("the session's bus \"/run/session.sock\", not for \"" + addr + "\"") && !said.contains("session-token"), said);
+                }
+                check("the other bus receives nothing", asked.get() == 0, asked);
+            } finally { other.stop(0); }
+            String you = child.apply(List.of(TCP, TOKEN)).strip();
+            check("another bus is reached with its own token", you.equals(OWNER), you);
+        });
 
         section("identity", () -> {
             check("the caller is who the credential says", me.name().equals(OWNER), me.name());

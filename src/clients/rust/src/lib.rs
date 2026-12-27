@@ -7,6 +7,7 @@ mod tls;
 use reqwest::{Client, Method};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fmt,
@@ -352,6 +353,23 @@ impl fmt::Debug for Bus {
             .finish_non_exhaustive()
     }
 }
+/// Refuses a session's token at another address than its bus's
+/// (docs/06-launchers.md#a-program-with-a-client-library).
+fn check_token_bus(token: &str, addr: &str) -> Result<()> {
+    let set = std::env::var("AGENT_BUS_TOKEN_BUS").unwrap_or_default();
+    match set.split_once(' ') {
+        Some((digest, bus))
+            if !bus.is_empty()
+                && bus != addr
+                && digest == format!("{:x}", Sha256::digest(token.as_bytes())) =>
+        {
+            Err(BusError::Validation(format!(
+                "this token is for the session's bus \"{bus}\", not for \"{addr}\"; nothing was sent. Use the session's address exactly as shown, or give the other bus's own token"
+            )))
+        }
+        _ => Ok(()),
+    }
+}
 impl BusBuilder {
     pub fn transport(mut self, address: impl Into<String>) -> Self {
         self.addr = Some(address.into());
@@ -388,6 +406,10 @@ impl BusBuilder {
         let addr = self.addr.clone().unwrap_or_else(|| {
             default_socket(self.token.as_deref().is_some_and(|t| !t.is_empty()))
         });
+        check_token_bus(
+            self.token.as_deref().unwrap_or_default(),
+            &self.socket.as_ref().map_or(addr.clone(), |p| p.display().to_string()),
+        )?;
         let socket = self.socket.or_else(|| {
             if addr.starts_with('/') {
                 Some(PathBuf::from(&addr))
