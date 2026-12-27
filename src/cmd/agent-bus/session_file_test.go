@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -632,5 +634,63 @@ func TestASessionsTokenGoesToItsOwnBusAlone(t *testing.T) {
 		if said != refused || refused != (len(seen.tokens) == 0) || strings.Contains(string(out), "session-token") {
 			t.Errorf("%s: %d requests\n%s", token, len(seen.tokens), out)
 		}
+	}
+}
+
+// The bus that was found and checked is the one that is called, also when
+// another look would find another; and none found is said at once.
+func TestTheCheckedBusIsTheOneCalled(t *testing.T) {
+	base, err := filepath.EvalSymlinks("/tmp") // a socket's path is short on a Mac
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve := func() (string, *atomic.Int32) {
+		dir, err := os.MkdirTemp(base, "ab-session-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		calls := &atomic.Int32{}
+		if err := os.Mkdir(filepath.Join(dir, "agent-bus"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		listener, err := net.Listen("unix", filepath.Join(dir, "agent-bus", "bus.sock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+		server.Listener = listener
+		server.Start()
+		t.Cleanup(server.Close)
+		return dir, calls
+	}
+	old := cliAddress
+	t.Cleanup(func() { cliAddress = old })
+	cliAddress = ""
+	own, ownCalls := serve()
+	other, otherCalls := serve()
+	for _, key := range []string{"AGENT_BUS_SESSION_FILE", "AGENT_BUS_ADDR"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("AGENT_BUS_TOKEN", "session-token")
+	t.Setenv(busclient.TokenBusKey, busclient.TokenBus("session-token", filepath.Join(own, "agent-bus", "bus.sock")))
+	t.Setenv("XDG_RUNTIME_DIR", own)
+	if err := loadSessionFile(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", other) // the next look finds this one
+	client, url := connect()
+	if resp, err := client.Get(url + "/identity"); err != nil {
+		t.Error(err)
+	} else {
+		resp.Body.Close()
+	}
+	if ownCalls.Load() != 1 || otherCalls.Load() != 0 {
+		t.Errorf("the checked bus had %d calls, the other %d", ownCalls.Load(), otherCalls.Load())
+	}
+	cliAddress = ""
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	if err := loadSessionFile(); !errors.Is(err, api.ErrNoSocket) {
+		t.Error("no bus found:", err)
 	}
 }

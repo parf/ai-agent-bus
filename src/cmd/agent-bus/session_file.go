@@ -39,15 +39,16 @@ const (
 func loadSessionFile() error {
 	path := os.Getenv("AGENT_BUS_SESSION_FILE")
 	if path == "" {
-		set := os.Getenv(busclient.TokenBusKey)
-		if set == "" {
+		set, token := os.Getenv(busclient.TokenBusKey), os.Getenv("AGENT_BUS_TOKEN")
+		if set == "" || token == "" {
 			return nil
 		}
 		addr, err := addressIn(clientEnv)
 		if err != nil {
-			return nil // the call itself says so
+			return err
 		}
-		return busclient.CheckTokenBus(set, os.Getenv("AGENT_BUS_TOKEN"), addr)
+		cliAddress = addr // the one checked here is the one called
+		return busclient.CheckTokenBus(set, token, addr)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

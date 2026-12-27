@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { accountName, installedRuntimeDir, socketDirs } from "../mcp/bus.ts";
+import { accountName, installedRuntimeDir, socketDirs, triedSockets } from "../mcp/bus.ts";
 
 // Shell functions are invisible to Bun.which. Prefer OpenCode's user wrapper
 // so a system binary earlier in PATH does not bypass its runtime settings.
@@ -42,7 +42,8 @@ export function tokenBus({ AGENT_BUS_TOKEN: token, AGENT_BUS_ADDR: addr }: Recor
 /** Refuses a session's token at another address than its bus's, as the client libraries do. */
 export function checkTokenBus(env: NodeJS.ProcessEnv): void {
   const bus = env.AGENT_BUS_TOKEN_BUS?.replace(/^\S+ /, ""), addr = env.AGENT_BUS_ADDR;
-  if (!bus || !addr || bus === addr || tokenBus({ ...env, AGENT_BUS_ADDR: bus }).AGENT_BUS_TOKEN_BUS !== env.AGENT_BUS_TOKEN_BUS) return;
+  if (!bus || bus === addr || tokenBus({ ...env, AGENT_BUS_ADDR: bus }).AGENT_BUS_TOKEN_BUS !== env.AGENT_BUS_TOKEN_BUS) return;
+  if (!addr) throw new Error(`no daemon found; tried: ${triedSockets(socketDirs(env))}`);
   throw new Error(`this token is for the session's bus "${bus}", not for "${addr}"; nothing was sent. Use the session's address exactly as shown, or give the other bus's own token`);
 }
 

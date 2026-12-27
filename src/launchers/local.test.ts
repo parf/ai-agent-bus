@@ -4,13 +4,17 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Bus, BusError, clientSocket, DARWIN_SYSTEM_RUNTIME_DIR, defaultSocket, runningFromUserInstall, runtimeTags, socketDirs, SYSTEM_RUNTIME_DIR, triedSockets } from "../mcp/bus.ts";
-import { channelRegistered, gitRoot, localAddress, runtimeBinary, tokenBus } from "./local.ts";
+import { channelRegistered, checkTokenBus, gitRoot, localAddress, runtimeBinary, tokenBus } from "./local.ts";
 import { missingFace } from "./light.ts";
 
 test("a session's token goes with the address of its bus, and no token with none", () => {
   expect(tokenBus({ AGENT_BUS_TOKEN: "abc", AGENT_BUS_ADDR: "/run/bus.sock" })).toEqual({
     AGENT_BUS_TOKEN_BUS: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad /run/bus.sock" });
   expect(tokenBus({ AGENT_BUS_ADDR: "/run/bus.sock" })).toEqual({});
+  // No bus found: said at once, since another look could find another bus.
+  const AGENT_BUS_TOKEN = "abc", bus = tokenBus({ AGENT_BUS_TOKEN, AGENT_BUS_ADDR: "/run/bus.sock" });
+  expect(() => checkTokenBus({ AGENT_BUS_TOKEN, ...bus })).toThrow("no daemon found; tried: ");
+  expect(() => checkTokenBus({ AGENT_BUS_TOKEN: "another", ...bus })).not.toThrow();
 });
 
 test("OpenCode uses the user wrapper ahead of PATH, with explicit executable overrides authoritative", () => {
