@@ -17,8 +17,8 @@ func TestRecordBackupDirectoryIsPrivateAndCreatedOnUpgrade(t *testing.T) {
 		t.Fatal(e)
 	}
 	unit, e := os.ReadFile(path)
-	if e != nil || string(unit) != "[Service]\nReadWritePaths="+backup.DefaultDirectory+"\n" {
-		t.Fatal("daemon mount namespace cannot write backups")
+	if e != nil || string(unit) != "[Unit]\nStartLimitIntervalSec=0\n\n[Service]\nReadWritePaths="+backup.DefaultDirectory+"\n" {
+		t.Fatalf("the daemon must have no start limit and be able to write backups, but its drop-in is %q (%v)", unit, e)
 	}
 	found := false
 	for _, d := range dirs {

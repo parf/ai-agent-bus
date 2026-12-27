@@ -139,6 +139,7 @@ Replace the angle-bracket placeholders before running the command. `account list
 |---|---|
 | anything | ✅ `journalctl -u agent-busd -n 50` first. It says why |
 | refuses the address | `--addr` is not `host:port`, or the port is taken |
+| `cannot assign requested address` | the address in `--addr` is not on this host. One that comes up later, such as a VPN's at boot, needs nothing: the bus tries again every 2 seconds until it is there |
 | the dashboard did not start | `journalctl -u agent-bus-web`; check the reported bind, permission or installed-program error |
 | a user has no socket | `agent-bus-admin account list`; add the mapping and restart the bus |
 | recent messages missing after a restart | it did not stop cleanly, so what arrived since the last save was never written |

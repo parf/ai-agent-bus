@@ -117,10 +117,11 @@ for p in "${launchers[@]}"; do
     fi
 done
 
-# The daemon's strict mount namespace needs this new sibling writable too.
+# The daemon's strict mount namespace needs this new sibling writable too, and
+# the daemon has no start limit (src/cmd/agent-bus-setup/record_backup.go).
 install -d -m 0700 -o agent-busd -g agent-busd /var/lib/agent-bus/record-backups
 install -d -m 0755 /etc/systemd/system/agent-busd.service.d
-printf '[Service]\nReadWritePaths=/var/lib/agent-bus/record-backups\n' > /etc/systemd/system/agent-busd.service.d/record-backups.conf
+printf '[Unit]\nStartLimitIntervalSec=0\n\n[Service]\nReadWritePaths=/var/lib/agent-bus/record-backups\n' > /etc/systemd/system/agent-busd.service.d/record-backups.conf
 chmod 0644 /etc/systemd/system/agent-busd.service.d/record-backups.conf
 systemctl daemon-reload
 

@@ -21,7 +21,10 @@ func recordBackupDirectory() error {
 	return installRecordBackupAccess(filepath.Join(filepath.Dir(unitPath), "agent-busd.service.d", "record-backups.conf"))
 }
 
-const recordBackupAccess = "[Service]\nReadWritePaths=" + backup.DefaultDirectory + "\n"
+// No start limit either: at boot the daemon's address may appear after it does,
+// and every start of a unit that wants the daemon counts towards the limit.
+// It is here because an upgrade writes this file and leaves the unit alone.
+const recordBackupAccess = "[Unit]\nStartLimitIntervalSec=0\n\n[Service]\nReadWritePaths=" + backup.DefaultDirectory + "\n"
 
 func installRecordBackupAccess(path string) error {
 	if e := os.MkdirAll(filepath.Dir(path), 0755); e != nil {
