@@ -50,7 +50,7 @@ Selection, quarantine, agent shards and host limits: [testing](.claude/docs/test
 ### Mutation first, then belief
 
 - A green check proves nothing until it has been seen to fail; a mutant must compile and fail on an assertion. Reproduce review findings before accepting them.
-- A new check, or a fix in a ⚠️ subsystem, gets a mutant; any other behaviour fix fails before and passes after ([proof table and shapes](.claude/docs/testing.md#mutation-first-then-belief)).
+- Only a change to access, secrets or what can lose data gets a mutant; any other behaviour fix gets one normal test that fails before and passes after ([proof table and shapes](.claude/docs/testing.md#mutation-first-then-belief)).
 - `src/smoke.sh` is read by byte offset while it runs — never edit it mid-run.
 
 ## Writing conventions

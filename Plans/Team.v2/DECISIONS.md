@@ -54,3 +54,9 @@
   - Why: owner: "Agent Bus мы тоже должны перевести на новую схему. Заархивируй старую и сделай новую", and "мы запускаем только CEO и CTO, они друг друга смотрят … а воркеров они должны сами запускать"
   - Rule: CEO and DIR start roles by name; a finished role leaves by itself when either allows it. Replaces the `#tmux-sessions/ab-dvp` part of [TD9](#TD9); that instance is no longer used
   - Home: [shared rules § Starting and leaving](roles/common.md#starting-and-leaving), [team directory](../../.ai-team/README.md)
+
+- ✅ TD12 <a id="TD12"></a>Simple tasks without a pair, two readers and mutants only for access, secrets and loss of data, no hardening
+  - Date: 2026-12-26
+  - Why: owner: "NO pair programming is needed for simple tasks", "we have huge problems with useless time spending on useless stuff and implementing guards noone need"
+  - Rule: replaces the reads and findings rows of [TD7](#TD7)
+  - Home: [shared rules § Simple tasks go direct](roles/common.md#simple-tasks-go-direct), [§ Review triggers](roles/common.md#review-triggers)

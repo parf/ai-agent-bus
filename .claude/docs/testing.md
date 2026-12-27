@@ -145,8 +145,8 @@ A check that goes green only on the gate's rerun is quarantined in the `quaranti
 
 | Change | Proof it can fail |
 |---|---|
-| A new check, or a fix in a ⚠️ subsystem of [the subsystem map](../../Plans/subsystems.md) (authority, tokens, storage, parsers, runner, install) | a mutant: break the fix, watch the named check fail on an assertion, restore |
-| Any other behaviour fix | the check fails on the code before the fix and passes after; no mutant |
+| A change to [access, secrets or what can lose data](../../Plans/Team.v2/roles/common.md#review-triggers) | a mutant: break the fix, watch the named check fail on an assertion, restore |
+| Any other behaviour fix | one normal test: it fails on the code before the fix and passes after; no mutant |
 | Docs, text or Configuration only | none |
 
 A mutant runs only the test that owns its check, never a whole gate; the landing's light set on the final tree follows.

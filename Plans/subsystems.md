@@ -2,7 +2,7 @@
 
 📌 **TL;DR:** The map [/find-issues](../.claude/skills/find-issues/SKILL.md) reviews by: each path prefix
 belongs to one subsystem, the first matching row wins, and the Check column is what that subsystem's
-reviewer looks hardest at. ⚠️ marks a scary one, which gets two reviewers. A letter is never changed or
+reviewer looks hardest at. ⚠️ marks a scary one, where a reviewer looks hardest; [the list](Team.v2/roles/common.md#review-triggers) says what gets two. A letter is never changed or
 reused; a subsystem whose paths are gone loses its row. Built from
 [src/MODULES.md § modules](../src/MODULES.md#modules) on 2026-10-17.
 

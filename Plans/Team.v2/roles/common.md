@@ -42,14 +42,15 @@ Smoke lock identity: [CLAUDE.md § Verification](../../../CLAUDE.md#verification
 
 ## Less overhead
 
+- **No hardening** (owner, 2026-12-26): after 1.1.44 only bugs that the owner or a user really hit are fixed. No guards, limits or tests against cases nobody has met.
 - **Before giving out or starting any work, ask: does the user or the release need this? If not, it is not started** (owner, 2026-12-26). No plan pages, rehearsals, second readings or tools for small jobs. Independent pieces run at the same time; tests run once, at the end.
 
 Owner, 2026-11-06 ([TD7](../DECISIONS.md#TD7)):
 
 | Rule | Means |
 |---|---|
-| Findings | A task is a bug the owner or a user would hit, a security gap, or a MED+ finding. Be sceptical: reject a finding with no real impact, saying why. LOW and polish findings go to one list in the plan and are fixed only when their file is touched anyway |
-| Reads | A ⚠️ subsystem of [the subsystem map](../../subsystems.md) (authority, tokens, storage, parsers, runner, install) keeps two readers and a mutant; everything else gets one reader and no mutant, a [simple task](#simple-tasks-go-direct) none. QA reads ⚠️ changes only |
+| Findings | A task is a bug the owner or a user really hit, work the owner asked for, or a security hole somebody could really use. Be sceptical: reject a finding with no real impact, saying why. LOW and polish findings go to one list in the plan and are fixed only when their file is touched anyway |
+| Reads | Access, secrets and loss of data get two readers and a mutant ([list](#review-triggers)); everything else gets one normal test and one reader, a [simple task](#simple-tasks-go-direct) no reader. QA reads only what is on the list |
 | Bookkeeping | The issue and TODO update rides in the landing commit; no separate close-out commit or gate |
 | Flaky checks | A check that goes green only on a rerun is quarantined at once (skipped, with a J-item to fix it), never rerun silently |
 | Batches | Small and medium tasks land together in one branch and one gate; one version bump per deploy ([TD6](../DECISIONS.md#TD6)) |
@@ -143,7 +144,7 @@ A simple task, code included, is done by one worker alone, with no planner and n
 pair programming is needed for simple tasks"). The worker runs the check that fits and sends the branch to the gate.
 
 Simple means all of these: small and clear, easy to undo, a test or one look shows that it works, and nothing in it
-is on the [review triggers](#review-triggers) list or in a ⚠️ subsystem. Not sure, or it grew on the way: not simple.
+is on the [review triggers](#review-triggers) list. Not sure, or it grew on the way: not simple.
 An [architectural step](#review-triggers) is never simple.
 
 `#ab-ceo` does small plan and QUESTIONS edits. A lead may write a trivial docs or status change itself (a close-out
@@ -156,16 +157,15 @@ worker that already holds that context. Before accepting unrelated work, a worke
 
 ## Review triggers
 
-Two independent readers, and the mutant proof where [CLAUDE.md](../../../.claude/docs/testing.md#mutation-first-then-belief)
-asks for one, are required for a change in a ⚠️ subsystem of [the map](../../subsystems.md) **and** for any
-change, wherever its files are, that touches:
+Two independent readers and a [mutant](../../../.claude/docs/testing.md#mutation-first-then-belief) are only for a change
+to one of these, wherever its files are (owner, 2026-12-26):
 
-- authority, ACL, tokens or secrets;
-- git operations, pushes or deploy steps;
-- bus control: registration, Allow, subscriptions, runner management;
-- file writes outside the agent's own work directory, path checks, deletions;
-- store migrations or anything destructive;
-- a substantial architecture change.
+- access: who may do what, sign-in, ACL, authority;
+- secrets: tokens, keys, passwords;
+- loss of data: deletions, overwrites, store migrations.
+
+Storage, parsers, the runner and install are not on the list by themselves; the ⚠️ in [the map](../../subsystems.md)
+only says where a reader looks hardest.
 
 Every architectural step gets a review before it is built, however small it looks (owner, 2026-12-26): a new component,
 service, table or dependency, a changed contract between parts, a choice that is hard to undo.

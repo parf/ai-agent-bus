@@ -35,6 +35,6 @@ Rules added by the owner, 2026-11-01:
 
 Rules added by the owner, 2026-11-05 (details in common.md):
 - "ready" must carry the exact commit and `git diff --stat main...<branch>`. Send QA "check <branch> <sha> T-n"; the verdict names that sha. Send the gate only a branch whose tip is the reviewed sha; a fix or rebase needs a fresh verdict.
-- Two readers (and the mutant proof) for a ⚠️ subsystem and for any change touching authority/secrets, git or deploy steps, bus control, file writes or deletions, migrations, or substantial architecture.
+- Two readers and a mutant only for access, secrets and loss of data ([list](common.md#review-triggers)); every architectural step gets a review before it is built.
 - Area affinity: consecutive tasks from one plan or subsystem go to the worker that already holds that context.
 - Before a pause, compact, restart, re-assignment or a usage limit, the worker writes the hand-off checklist from common.md. Report a worker's low quota and its reset to #ab-dir at once.
