@@ -251,6 +251,15 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 		if ctx.Err() != nil || (err != nil) != (probe != "" && probe != "pass") || (err != nil && strings.Contains(string(out), "release passed")) {
 			t.Fatalf("%s %v: %v\n%s", probe, args, err, out)
 		}
+		if probe == "duplicate" {
+			if cmd.ProcessState.ExitCode() != 1 || strings.Contains(string(out), "circle complete") ||
+				strings.Count(string(out), "\noutstanding (1): b\n") != 1 {
+				t.Fatalf("wrong incomplete circle report: %s", out)
+			}
+		}
+		if probe == "duplicate" || probe == "again" || probe == "pass" {
+			t.Logf("%s exit %d\n%s", probe, cmd.ProcessState.ExitCode(), out)
+		}
 		return string(out)
 	}
 	commit := func() {
@@ -312,11 +321,11 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 		t.Fatal(err)
 	}
 	write("../tmp/circle", "reset "+strings.SplitN(string(saved), " ", 2)[1])
-	duplicate := check("duplicate", "passed (13): c d e f g h i j k l a c cpu", "failed (0)", "outstanding (0)")
+	duplicate := check("duplicate", "passed (13): c d e f g h i j k l a c cpu", "failed (0)", "resume b")
 	checkSteps(duplicate, "a c c cpu d e f g h i j k l smoke")
-	check("again", "already failed")
+	check("again", "already failed", "outstanding (1): b")
 	commit()
-	checkSteps(check("pass", "passed (13): c d e f g h i j k l a b cpu", "release passed"), complete)
+	checkSteps(check("pass", "passed (13): b c d e f g h i j k l a cpu", "outstanding (0)", "circle complete", "release passed"), complete)
 	commit()
 	check("missing", "failed (1): d")
 	commit()

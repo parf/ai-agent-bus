@@ -303,7 +303,7 @@ if [ -z "$SHARD" ]; then
   pass=0; fail=0; skipped=0
   passed=(); failed=(); omitted=(); pending=(); resume=""
   for name in "${SHARDS[@]}" "${timing[@]}"; do
-    case " ${started[*]} " in *" $name "*) ;; *) pending+=("$name"); continue ;; esac
+    case " ${started[*]} " in *" $name "*) ;; *) continue ;; esac
     before=$fail
     p=0; s=0
     rc=$(cat "$SMOKE_OUT/$name.rc" 2>/dev/null || echo lost)
@@ -362,12 +362,16 @@ if [ -z "$SHARD" ]; then
       echo "skipped (${#omitted[@]}): ${omitted[*]}"
       echo "outstanding (${#pending[@]}): ${pending[*]}"
     }
+    # Account for each required name before claiming that the circle is complete.
+    for name in "${required[@]}"; do
+      case " ${passed[*]} " in *" $name "*) continue ;; esac
+      ((fail)) || fail=1
+      case " ${failed[*]} ${omitted[*]} " in *" $name "*) continue ;; esac
+      pending+=("$name")
+      case " ${timing[*]} " in *" $name "*) ;; *) resume=${resume:-$name} ;; esac
+    done
     report
     if [ -n "$resume" ]; then echo "resume $resume"; else echo "circle complete"; fi
-    # A count cannot show that every required name passed on this commit.
-    for name in "${required[@]}"; do
-      case " ${passed[*]} " in *" $name "*) ;; *) ((fail)) || fail=1; break ;; esac
-    done
     if ((fail)); then
       { echo "$commit ${resume:-${SHARDS[0]}} failed"; report; } >"$state"
     else
