@@ -191,7 +191,12 @@ func TestSmokeCircle(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		write(file, regexp.MustCompile(`(?ms)^SHARDS=\(.*?\)`).ReplaceAllString(string(b), "SHARDS=(a b c d e f g h i j k l)"))
+		body := regexp.MustCompile(`(?ms)^SHARDS=\(.*?\)`).ReplaceAllString(string(b), "SHARDS=(a b c d e f g h i j k l)")
+		// Fault in the fixture's traversal only, after the driver has saved
+		// the required names. The last slot repeats c instead of running b.
+		body = strings.Replace(body, `  echo "Selected `, `  if [[ $SMOKE_PROBE = duplicate ]]; then SHARDS[11]=c; fi
+  echo "Selected `, 1)
+		write(file, body)
 	}
 	for _, file := range []string{"clients/cargo-target.sh", "smoke-gofail.sh", "smoke-bun.sh", "agents/smoke.sh", "build.sh"} {
 		write(file, "")
@@ -281,11 +286,16 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 	check("wrap", "shards: g h i j k l a b", "resume l")
 	commit()
 	got := check("pass", "shards: l a b c d e f g h i j k", "release passed")
-	steps := strings.Fields(got)
-	slices.Sort(steps)
-	if strings.Join(steps, " ") != "a b c cpu d e f g h i j k l smoke" || !strings.HasSuffix(got, "cpu\n") {
-		t.Fatalf("a new version must run every part, then timing alone: %s", got)
+	checkSteps := func(got, want string) {
+		t.Helper()
+		steps := strings.Fields(got)
+		slices.Sort(steps)
+		if strings.Join(steps, " ") != want || !strings.HasSuffix(got, "cpu\n") {
+			t.Fatalf("want %s with timing last, got %s", want, got)
+		}
 	}
+	const complete = "a b c cpu d e f g h i j k l smoke"
+	checkSteps(got, complete)
 	commit()
 	if got := check("skip", "skipped (1): f"); strings.Contains(got, "cpu") {
 		t.Fatal("timing ran after a required skip")
@@ -302,7 +312,11 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 		t.Fatal(err)
 	}
 	write("../tmp/circle", "reset "+strings.SplitN(string(saved), " ", 2)[1])
-	check("pass", "shards: c d e f g h i j k l a b", "release passed")
+	duplicate := check("duplicate", "passed (13): c d e f g h i j k l a c cpu", "failed (0)", "outstanding (0)")
+	checkSteps(duplicate, "a c c cpu d e f g h i j k l smoke")
+	check("again", "already failed")
+	commit()
+	checkSteps(check("pass", "passed (13): c d e f g h i j k l a b cpu", "release passed"), complete)
 	commit()
 	check("missing", "failed (1): d")
 	commit()
