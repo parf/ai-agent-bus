@@ -240,7 +240,8 @@ def plan(root, mode, targets='', paths=None):
             if levels[check] != 'skip':
                 levels[check] = 'fast' if check in config['fast'] else 'skip'
     return {'action': 'checks', 'paths': paths, 'fallback': fallback, 'modes': modes, 'reasons': why, 'checks': levels,
-            'agents_only': agents_only, 'release_only': release_only, 'whole': whole, 'go': go}
+            'agents_only': agents_only, 'alone': config['alone'] if explicit_release else [],
+            'release_only': release_only, 'whole': whole, 'go': go}
 
 
 if __name__ == '__main__':
@@ -256,6 +257,8 @@ if __name__ == '__main__':
     rows = ''.join(f'{name}\t{level}\n' for name, level in result['checks'].items())
     if result['action'] != 'checks':
         rows += f"@action\t{result['action']}\n"
+    if result.get('alone'):
+        rows += f"@alone\t{' '.join(result['alone'])}\n"
     if result.get('whole'):
         rows += f"@whole\t{' '.join(result['whole'])}\n"
     for name, words in zip(('@go', '@go_slow', '@go_skip'), result.get('go', ())):

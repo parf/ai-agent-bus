@@ -7,12 +7,13 @@
 #           Secret, confinement views, limits read from the live cgroup, a kept
 #           process that comes back) and the pages' commands
 #   slow    normal, plus the CPU limit actually enforced (the deliberate over-limit run)
+#   cpu     just the enforcement measurement on a private runner, with no competing shards
 # GUIDE_BIN names a directory holding agent-busd, agent-bus and agent-bus-runner
 # (smoke passes the build it already made); without it they are built here.
 # Prints "  ok" / "  FAIL" lines and "passed N, failed M, skipped K"; exits 1 on any failure.
 set -uo pipefail
 MODE=${1:-normal}
-case $MODE in fast|normal|slow) ;; *) echo "usage: guide.sh fast|normal|slow" >&2; exit 2 ;; esac
+case $MODE in fast|normal|slow|cpu) ;; *) echo "usage: guide.sh fast|normal|slow|cpu" >&2; exit 2 ;; esac
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/lib.sh"
 # Detect an absent manager before attempting a scope. A manager whose scope
@@ -50,6 +51,39 @@ guide_up "$BIN" || exit 1
 # would send every call here to the live bus: the guide runs on its own bus, whatever shell it was started from.
 [ -z "${AGENT_BUS_SESSION_FILE:-}${AGENT_BUS_CONTROL_ADDR:-}${AGENT_BUS_CONTROL_TOKEN:-}" ] && ok "the private bus is the only bus the guide's CLI can reach" || bad "the private bus is the only bus the guide's CLI can reach" "a launcher session's variables are still set"
 users asker@localhost || { echo "FAIL could not create the caller"; exit 1; }
+
+finish() { echo; echo "passed $pass, failed $fail, skipped $skip"; [ "$fail" -eq 0 ]; exit; }
+probe_packages() {
+  local p net
+  for p in "$@"; do
+    mkdir -p "$RHA/$p"; cp "$here/probes/probe.sh" "$RHA/$p/"
+    net=""; [ "$p" = probenet ] && net=',"needs":{"network":["127.0.0.1"]}'
+    echo "{\"command\":\"./probe.sh\",\"form\":\"args\",\"description\":\"Show what the sandbox allows\"$net}" >"$RHA/$p/agent.json"
+  done
+}
+cpu_share() {
+  # Enforcement, not configuration: the same four seconds of spinning, under a 50% share and under none.
+  # Normal only reads the limits from the live cgroup; this is the one that pushes against them.
+  sec "Runner: the CPU share is enforced (slow)"
+  local limited free lt ft
+  limited=$(answer '#probe@localhost' asker@localhost burn)
+  free=$(answer '#probefree@localhost' asker@localhost burn)
+  lt=${limited##*: }; ft=${free##*: }
+  within "an unlimited agent spins for most of four seconds (the control)" "${ft:-0}" 350 450
+  within "an agent held to 50% gets at most about half of the same four seconds" "${lt:-0}" 100 290
+}
+
+if [ "$MODE" = cpu ]; then
+  RHA=$GB_DIR/rh/agent.d
+  mkdir -p "$GB_DIR/rh/runner"
+  probe_packages probe probefree
+  echo '{"probe":{"enabled":true,"limits":{"cpu":"50%"}},"probefree":{"enabled":true}}' >"$GB_DIR/rh/runner/agents.json"
+  runner_up || { bad "the private runner is serving"; finish; }
+  for a in probe probefree; do gb launcher@localhost manage "#$a@localhost" --add-allow '*' >/dev/null || exit 1; done
+  cpu_share
+  journal_silent "the CPU probes wrote nothing to the host journal"
+  finish
+fi
 
 NOW() { date -u +%s; }
 # The worked pages: what they quote is what ran, and the commands they show are run here.
@@ -106,7 +140,6 @@ page_quotes docs/user/write-agent-process.md
 page_quotes docs/user/write-agent-runner.md 0   # it runs the same files; it quotes no region of its own
 page_run docs/user/write-agent-cli.md cli-simple time-simple
 gb "$GB_OWNER" unregister "$T" >/dev/null 2>&1
-finish() { echo; echo "passed $pass, failed $fail, skipped $skip"; [ "$fail" -eq 0 ]; exit; }
 if [ "$MODE" = fast ]; then
   journal_silent "the daemon and the CLI wrote nothing to the host journal"
   finish
@@ -212,11 +245,7 @@ RHA=$GB_DIR/rh/agent.d
 mkdir -p "$RHA" "$GB_DIR/rh/runner/tokens"
 for d in time-simple time-advanced time-process; do mkdir -p "$RHA/$d"; cp -R "$PKG/$d/." "$RHA/$d/"; done
 cp -R "$ROOT/src/clients/python/agent_bus" "$RHA/time-process/agent_bus"        # the client travels in the package
-for p in probe probenet probefree; do
-  mkdir -p "$RHA/$p"; cp "$here/probes/probe.sh" "$RHA/$p/"
-  net=""; [ "$p" = probenet ] && net=',"needs":{"network":["127.0.0.1"]}'
-  echo "{\"command\":\"./probe.sh\",\"form\":\"args\",\"description\":\"Show what the sandbox allows\"$net}" >"$RHA/$p/agent.json"
-done
+probe_packages probe probenet probefree
 echo '{"time-simple":{"enabled":true},"time-advanced":{"enabled":true},"time-process":{"enabled":true,"limits":{"cpu":"50%","memory":"256M","processes":64}},"probe":{"enabled":true,"limits":{"cpu":"50%"}},"probenet":{"enabled":true},"probefree":{"enabled":true}}' >"$GB_DIR/rh/runner/agents.json"
 runner_up || { bad "the private runner is serving"; finish; }
 # An agent that serves itself is registered by its Owner, who hands its token over once.
@@ -295,17 +324,7 @@ rm -f "$GB_DIR/rh/runner/tokens/%23time-process@localhost"
 runner_call reload >/dev/null
 PAGE_AS=launcher@localhost page_run docs/user/write-agent-runner.md runner . AGENTS=$RHA CLIENTS=$ROOT/src/clients HOST=$GB_DIR/rh/runner RUNNER='#runner/launcher@localhost' REALM=localhost
 
-if [ "$MODE" = slow ]; then
-  # Enforcement, not configuration: the same four seconds of spinning, under a 50% share and under none.
-  # Normal only reads the limits above from the live cgroup; this is the one that pushes against them.
-  sec "Runner: the CPU share is enforced (slow)"
-  limited=$(answer '#probe@localhost' asker@localhost burn)
-  free=$(answer '#probefree@localhost' asker@localhost burn)
-  lt=${limited##*: }; ft=${free##*: }
-  within "an unlimited agent spins for most of four seconds (the control)" "${ft:-0}" 350 450
-  within "an agent held to 50% gets at most about half of the same four seconds" "${lt:-0}" 100 290
-
-fi
+if [ "$MODE" = slow ]; then cpu_share; fi
 # What our programs wrote to the host journal and syslog during the run: nothing.
 # (systemd's own one-line scope notice for the runner's scope is not ours: Q327.)
 journal_silent "the daemon, the runner and the CLI wrote nothing to the host journal"

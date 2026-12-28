@@ -318,6 +318,8 @@ class Selection(unittest.TestCase):
         self.assertEqual(self.plan(['src/acceptance/distro/run.sh'], 'fast')['checks']['distro_install'], 'fast')
         checks = self.plan([], 'slow', 'all')['checks']
         self.assertEqual({checks[n] for n in config['release']}, {'slow'})
+        self.assertEqual(self.plan([], 'slow', 'all')['alone'], ['agent_guide_cpu'])
+        self.assertFalse(self.plan([], 'normal', 'all')['alone'])
 
     def test_the_install_md_release_check_narrows_no_other_check(self):
         # J161: install_md runs only in the release run, so its paths could never select it; they would only narrow

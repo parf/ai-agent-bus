@@ -4472,11 +4472,18 @@ client_examples() { client_check examples; }
 # private test bus and a private runner, with this build's programs. Normal runs the
 # examples and the ordinary confinement views, reading the configured limits from a live
 # cgroup; slow also pushes a CPU share against its limit. Fast is the allowlist in smoke-map.json.
+agent_guide_cpu() {
+  sec "agent guide CPU share"
+  GUIDE_BIN="$D" timeout 180 bash ./acceptance/agent-guide/guide.sh cpu
+  ok_exit "agent guide CPU share" "$?"
+}
 agent_guide() {
   if normal; then
     sec "agent guide examples"
     local out rc
-    out=$(GUIDE_BIN="$D" timeout 180 bash ./acceptance/agent-guide/guide.sh "$(level)" 2>&1); rc=$?
+    local mode=$(level)
+    if [[ $SMOKE_DRIVER_CHILD = 1 && -n ${LEVELS[@alone]:-} ]]; then mode=normal; fi
+    out=$(GUIDE_BIN="$D" timeout 180 bash ./acceptance/agent-guide/guide.sh "$mode" 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "agent guide examples" "$rc"
   else
