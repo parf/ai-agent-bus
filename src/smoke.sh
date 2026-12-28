@@ -38,7 +38,8 @@ smoke_require_gate_lock || exit $?
 declare -A LEVELS
 load_plan() { while IFS=$'\t' read -r check level; do LEVELS[$check]=$level; done <"$SMOKE_PLAN"; }
 if [ -z "$SHARD" ]; then
-  B=$(mktemp -d) || exit 1
+  mkdir -p ../tmp || exit 1
+  B=$(mktemp -d "$PWD/../tmp/smoke.XXXXXX") || exit 1
   trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$B"' EXIT
   trap 'exit 130' INT TERM
   export SMOKE_PLAN=$B/plan
@@ -165,7 +166,10 @@ if [ -z "$SHARD" ]; then
   export BUILD_STARTED=$(date +%s)
   mkdir -p "$B/bin"
   if printf '%s\n' "${LEVELS[@]}" | grep -Eq '^(normal|slow)$'; then
-    bash ./build.sh "$B/bin" || exit 1
+    nice -n 19 bash ./build.sh "$B/bin" || exit 1
+    nice -n 19 bash ./smoke-first.sh "$B/bin" || exit 1
+  else
+    nice -n 19 bash ./smoke-first.sh || exit 1
   fi
   # One client fixture for the selected shards that run a real daemon on the Go client side, built from this file's
   # directory (the module root), only when one is selected: at normal or slow, or agent_subscriptions at any level (its
@@ -174,7 +178,7 @@ if [ -z "$SHARD" ]; then
   for name in "${SHARDS[@]}"; do
     case "$fixture_shards" in *" $name "*)
       case "${LEVELS[$name]:-normal}:$name" in normal:*|slow:*|fast:agent_subscriptions)
-        (cd "$(dirname "$SELF")" && go build -o "$B/bin/client-fixture" ./clients/fixture) || { echo "FAIL the client fixture did not build"; exit 1; }
+        (cd "$(dirname "$SELF")" && nice -n 19 go build -o "$B/bin/client-fixture" ./clients/fixture) || { echo "FAIL the client fixture did not build"; exit 1; }
         export SMOKE_CLIENT_FIXTURE=$B/bin/client-fixture
         break ;;
       esac ;;
@@ -260,6 +264,10 @@ if [ -z "$SHARD" ]; then
   exit
 fi
 
+if [ "$SMOKE_DRIVER_CHILD" = 0 ]; then
+  nice -n 19 bash ./smoke-first.sh || exit 1
+fi
+
 # A shard: its own directory, plus a daemon and ports if needed. Core's is
 # under /tmp whatever TMPDIR says: its sandboxed agents see all of /usr
 # read-only, and a TMPDIR inside a checkout there would show them the bus's
@@ -325,7 +333,7 @@ if [ -n "${SMOKE_BIN:-}" ]; then
   cp -al "$SMOKE_BIN"/. "$D"/ 2>/dev/null || cp -a "$SMOKE_BIN"/. "$D"/ || exit 1
 else
   export BUILD_STARTED=$(date +%s)
-  bash ./build.sh "$D" || exit 1
+  nice -n 19 bash ./build.sh "$D" || exit 1
   export BUILD_FINISHED=$(date +%s)
 fi
 

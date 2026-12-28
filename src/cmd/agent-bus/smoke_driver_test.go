@@ -46,7 +46,7 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 	driver := strings.Split(string(source), "\n# A shard:")[0]
 	driver = regexp.MustCompile(`(?s)SHARDS=\(.*?\)`).ReplaceAllString(driver, "SHARDS=(fixture)")
 	driver = strings.Replace(driver, `python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2`, `printf "fixture\tnormal\n" >"$SMOKE_PLAN"`, 1)
-	driver = strings.Replace(driver, `bash ./build.sh "$B/bin" || exit 1`, `mkdir -p "$B/bin"`, 1)
+	driver = strings.Replace(driver, `nice -n 19 bash ./build.sh "$B/bin" || exit 1`, `mkdir -p "$B/bin"`, 1)
 	// The shard publishes its pid with a rename: the poll below must never read
 	// the file between the shell's truncate and its write.
 	driver = strings.Replace(driver, `if [ -z "$SHARD" ]; then`, `if [ -n "$SHARD" ]; then sleep `+strconv.FormatFloat(startDelay.Seconds(), 'f', 3, 64)+`; echo "$$" >"$SMOKE_PROBE_PID.new"; mv "$SMOKE_PROBE_PID.new" "$SMOKE_PROBE_PID"; exec sleep 30; fi`+"\n"+`if [ -z "$SHARD" ]; then`, 1)
@@ -64,6 +64,9 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "smoke-first.sh"), nil, 0600); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.WriteFile(script, []byte(driver), 0700); err != nil {
 		t.Fatal(err)

@@ -29,6 +29,7 @@ d=$(mktemp -d "$(cd .. && pwd)/tmp/smoke-lock-test.XXXXXX")
 trap 'rm -rf "$d"' EXIT
 mkdir -p "$d/src/clients" "$d/src/agents" "$d/bin"
 cp ./smoke.sh ./smoke-options.sh "$d/src/"
+: >"$d/src/smoke-first.sh"
 unset SMOKE_PLAN   # inside a smoke run this is that run's plan; every case here selects its own
 printf '%s\n' 'echo reached-port >>"$SMOKE_PROBE_MARKER"; exit 77' >"$d/src/smoke-port.sh"
 cat >"$d/src/smoke-select.py" <<'SELECT'
