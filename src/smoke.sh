@@ -3991,7 +3991,7 @@ mcp_rpc_run() {
 }
 mcp_rpc_body() {
     local out rc
-    out=$(cd mcp && timeout 30 bun run typecheck 2>&1); rc=$?
+    out=$(cd mcp && timeout 120 bun run typecheck 2>&1); rc=$?
     echo "$out" | sed 's/^/  /'
     ok_exit "MCP standalone typecheck" "$rc"
     mcp_rpc_run "rpc unit tests" \

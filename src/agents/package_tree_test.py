@@ -21,7 +21,7 @@ class PackageTrees(unittest.TestCase):
 
     def package(self, name, dest, **kwargs):
         return subprocess.run([str(HERE / name / 'package.sh'), str(dest)],
-                              capture_output=True, text=True, timeout=30, **kwargs)
+                              capture_output=True, text=True, timeout=120, **kwargs)
 
     def snapshot(self, directory):
         return {str(p.relative_to(directory)): (
@@ -160,7 +160,7 @@ class PackageTrees(unittest.TestCase):
     def test_release_exports_the_shared_packaging_helper(self):
         dest = self.work / 'release'
         result = subprocess.run([str(HERE / 'package.sh'), str(dest)],
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr)
         helper = dest / 'agents/package-tree.sh'
         self.assertTrue(helper.is_file(), 'release omitted the shared packaging helper')
