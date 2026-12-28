@@ -46,7 +46,7 @@
           "json_only": true
         }
       ],
-      "returns": "Issue JSON with Markdown description, bounded labels, and a page of comments."
+      "returns": "Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
     },
     "fetch": {
       "help": "Read the issue named by an HTTPS linear.app issue URL.",
@@ -69,7 +69,7 @@
           "json_only": true
         }
       ],
-      "returns": "Issue JSON with Markdown description, bounded labels, and a page of comments."
+      "returns": "Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
     },
     "list": {
       "help": "List visible issues, newest updated first.",
@@ -247,7 +247,7 @@
       "text": "users (JSON only)"
     },
     "create": {
-      "help": "Create one issue in a team allowed by write_teams.",
+      "help": "Create an issue with optional priority and parent. Both teams must be in write_teams.",
       "args": [
         {
           "name": "team",
@@ -290,6 +290,19 @@
           "type": "list",
           "optional": true,
           "json_only": true
+        },
+        {
+          "name": "priority",
+          "help": "0 clears priority, 1 urgent, 2 high, 3 medium, 4 low",
+          "type": "int",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "parent",
+          "help": "Parent issue identifier or UUID",
+          "optional": true,
+          "json_only": true
         }
       ],
       "returns": "JSON with the issue identifier and URL",
@@ -298,7 +311,7 @@
       "text": "create (JSON only)"
     },
     "update": {
-      "help": "Update supplied fields on one issue in a team allowed by write_teams.",
+      "help": "Change supplied issue fields. Use priority 0 to clear priority and parent null to detach.",
       "args": [
         {
           "name": "id",
@@ -341,6 +354,19 @@
           "type": "list",
           "optional": true,
           "json_only": true
+        },
+        {
+          "name": "priority",
+          "help": "0 clears priority, 1 urgent, 2 high, 3 medium, 4 low",
+          "type": "int",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "parent",
+          "help": "Parent issue identifier or UUID or null to detach",
+          "optional": true,
+          "json_only": true
         }
       ],
       "returns": "JSON with the issue identifier and URL. May include write_team_changed when Linear reports an issue team outside write_teams",
@@ -349,7 +375,7 @@
       "text": "update (JSON only)"
     },
     "comment": {
-      "help": "Add one Markdown comment to an issue in a team allowed by write_teams.",
+      "help": "Add a Markdown comment or reply to a thread on the same issue.",
       "args": [
         {
           "name": "id",
@@ -360,12 +386,85 @@
           "name": "body",
           "help": "Markdown comment",
           "json_only": true
+        },
+        {
+          "name": "parent",
+          "help": "Comment UUID on this issue. A reply selects its thread root.",
+          "optional": true,
+          "json_only": true
         }
       ],
       "returns": "JSON with the issue identifier and URL, and the new comment ID. May include write_team_changed when Linear reports an issue team outside write_teams",
       "text": "comment (JSON only)",
       "role": "write",
       "destructive": true
+    },
+    "edit_comment": {
+      "help": "Replace a comment written by the Linear user who owns this key.",
+      "args": [
+        {
+          "name": "comment_id",
+          "help": "Comment UUID from get or comment",
+          "json_only": true
+        },
+        {
+          "name": "body",
+          "help": "Replacement Markdown comment",
+          "json_only": true
+        }
+      ],
+      "returns": "JSON with the issue identifier, URL and comment_id.",
+      "role": "write",
+      "destructive": true,
+      "text": "edit_comment (JSON only)"
+    },
+    "relate": {
+      "help": "Link two allowed issues. The source blocks or duplicates the target. Duplicate closes the source and may move customer requests to the target.",
+      "args": [
+        {
+          "name": "id",
+          "help": "Full issue identifier or issue UUID",
+          "json_only": true
+        },
+        {
+          "name": "type",
+          "help": "related, blocks or duplicate",
+          "json_only": true
+        },
+        {
+          "name": "related",
+          "help": "Target issue identifier or UUID. For duplicate, this is the original.",
+          "json_only": true
+        }
+      ],
+      "returns": "JSON with the issue identifier, URL and relation_id.",
+      "role": "write",
+      "destructive": true,
+      "text": "relate (JSON only)"
+    },
+    "attach": {
+      "help": "Attach a link to an issue. Reusing the URL updates its attachment.",
+      "args": [
+        {
+          "name": "id",
+          "help": "Full issue identifier or issue UUID",
+          "json_only": true
+        },
+        {
+          "name": "url",
+          "help": "HTTP or HTTPS URL",
+          "json_only": true
+        },
+        {
+          "name": "title",
+          "help": "Link title",
+          "json_only": true
+        }
+      ],
+      "returns": "JSON with the issue identifier, URL and attachment_id.",
+      "role": "write",
+      "destructive": true,
+      "text": "attach (JSON only)"
     }
   },
   "config": {

@@ -11,16 +11,28 @@ ISSUE_SUMMARY = """
 PAGE_INFO = "pageInfo { hasNextPage endCursor }"
 
 GET = """
-query LinearGet($id: String!, $first: Int!, $labels: Int!, $after: String) {
+query LinearGet($id: String!, $first: Int!, $details: Int!, $after: String) {
   issue(id: $id) {
 """ + ISSUE_SUMMARY + """
-    description
-    labels(first: $labels) {
+    description priority parent { id identifier }
+    relations(first: $details) {
+      nodes { id type issue { id identifier } relatedIssue { id identifier } }
+      pageInfo { hasNextPage }
+    }
+    inverseRelations(first: $details) {
+      nodes { id type issue { id identifier } relatedIssue { id identifier } }
+      pageInfo { hasNextPage }
+    }
+    attachments(first: $details) {
+      nodes { id title url }
+      pageInfo { hasNextPage }
+    }
+    labels(first: $details) {
       nodes { id name }
       pageInfo { hasNextPage }
     }
     comments(first: $first, after: $after) {
-      nodes { id body createdAt updatedAt user { id name } }
+      nodes { id parentId body createdAt updatedAt user { id name } }
 """ + PAGE_INFO + """
     }
   }
@@ -77,7 +89,18 @@ query LinearUsers($first: Int!, $after: String) {
 """
 ISSUE_TEAM = """
 query LinearIssueTeam($id: String!) {
-  issue(id: $id) { id identifier team { id } }
+  issue(id: $id) { id identifier team { id } parent { team { id } } }
+}
+"""
+TOP_LEVEL = """
+query LinearTopLevel($id: ID!) {
+  issues(first: 1, includeArchived: true, filter: {id: {eq: $id}, parent: {null: true}}) { nodes { id } }
+}
+"""
+COMMENT_TARGET = """
+query LinearCommentTarget($id: String!) {
+  viewer { id }
+  comment(id: $id) { id parentId user { id } issue { id identifier team { id } } }
 }
 """
 CREATE = """
@@ -93,5 +116,23 @@ mutation LinearUpdate($id: String!, $input: IssueUpdateInput!) {
 COMMENT = """
 mutation LinearComment($input: CommentCreateInput!) {
   commentCreate(input: $input) { success comment { id issue { identifier team { id } } } }
+}
+"""
+EDIT_COMMENT = """
+mutation LinearEditComment($id: String!, $input: CommentUpdateInput!) {
+  commentUpdate(id: $id, input: $input) { success comment { id issue { identifier team { id } } } }
+}
+"""
+RELATE = """
+mutation LinearRelate($input: IssueRelationCreateInput!) {
+  issueRelationCreate(input: $input) {
+    success
+    issueRelation { id issue { identifier team { id } } relatedIssue { team { id } } }
+  }
+}
+"""
+ATTACH = """
+mutation LinearAttach($input: AttachmentCreateInput!) {
+  attachmentCreate(input: $input) { success attachment { id issue { identifier team { id } } } }
 }
 """

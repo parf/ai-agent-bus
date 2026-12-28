@@ -23,7 +23,14 @@ ORIGIN = urlsplit('https://api.linear.app')
 WORKSPACE_KEY = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,127}')
 UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}')
 IDENTIFIER = re.compile(r'[A-Za-z][A-Za-z0-9]{0,31}-[1-9][0-9]{0,11}')
-WRITES = {'create', 'update', 'comment'}
+WRITES = {
+    'create': (queries.CREATE, 'issueCreate'),
+    'update': (queries.UPDATE, 'issueUpdate'),
+    'comment': (queries.COMMENT, 'commentCreate'),
+    'edit_comment': (queries.EDIT_COMMENT, 'commentUpdate'),
+    'relate': (queries.RELATE, 'issueRelationCreate'),
+    'attach': (queries.ATTACH, 'attachmentCreate'),
+}
 SCOPED_PAGES = {'list', 'search', 'statuses', 'labels'}
 PAGES = {
     'list': (queries.LIST, 'issues'),
@@ -34,7 +41,7 @@ PAGES = {
     'projects': (queries.PROJECTS, 'projects'),
     'users': (queries.USERS, 'users'),
 }
-EDIT_FIELDS = {'title', 'description', 'status', 'assignee', 'project', 'labels'}
+EDIT_FIELDS = {'title', 'description', 'status', 'assignee', 'project', 'labels', 'priority', 'parent'}
 UNKNOWN = 'Inspect the issue in Linear before resubmitting the write.'
 
 
@@ -248,6 +255,13 @@ def issue_edits(value):
     if 'description' in value:
         raw = value['description']
         result['description'] = '' if raw is None else text_value(raw, 'description', 32768, blank=True)
+    if 'priority' in value:
+        priority = value['priority']
+        if type(priority) is not int or not 0 <= priority <= 4:
+            raise invalid('priority must be an integer from 0 (none) to 4 (low).')
+        result['priority'] = priority
+    if 'parent' in value:
+        result['parentId'] = None if value['parent'] is None else issue_ref(value['parent'])
     if 'labels' in value:
         result['labelIds'] = id_set(value['labels'], 'labels')
     return result
@@ -261,7 +275,7 @@ def prepare(value, workspace, default_team, max_items):
         field = 'id' if method == 'get' else 'url'
         fields(value, {field, 'limit', 'cursor'})
         issue = issue_ref(value.get(field)) if method == 'get' else url_issue(value.get(field), workspace)
-        return method, {'id': issue, 'labels': max_items, **page_args(value, max_items)}
+        return method, {'id': issue, 'details': max_items, **page_args(value, max_items)}
     if method in PAGES:
         allowed = {'limit', 'cursor'}
         if method in SCOPED_PAGES:
@@ -293,9 +307,28 @@ def prepare(value, workspace, default_team, max_items):
         if not data:
             raise invalid('update needs at least one field to change.')
         return method, {'id': issue_ref(value.get('id')), 'input': data}
-    if method == 'comment':
-        fields(value, {'id', 'body'})
-        return method, {'id': issue_ref(value.get('id')), 'input': {'body': text_value(value.get('body'), 'body', 32768)}}
+    if method in ('comment', 'edit_comment'):
+        fields(value, {'id', 'body', 'parent'} if method == 'comment' else {'comment_id', 'body'})
+        data = {'body': text_value(value.get('body'), 'body', 32768)}
+        if method == 'edit_comment':
+            return method, {'id': uuid_value(value.get('comment_id'), 'comment_id'), 'input': data}
+        if 'parent' in value:
+            data['parentId'] = uuid_value(value['parent'], 'parent')
+        return method, {'id': issue_ref(value.get('id')), 'input': data}
+    if method == 'relate':
+        fields(value, {'id', 'type', 'related'})
+        if value.get('type') not in ('related', 'blocks', 'duplicate'):
+            raise invalid('type must be related, blocks or duplicate.')
+        return method, {'id': issue_ref(value.get('id')), 'input': {
+            'type': value['type'], 'relatedIssueId': issue_ref(value.get('related'))}}
+    if method == 'attach':
+        fields(value, {'id', 'title', 'url'})
+        url = text_value(value.get('url'), 'url', 2048)
+        parts = urlsplit(url)
+        if parts.scheme not in ('http', 'https') or not parts.hostname or re.search(r'[\x00-\x20\x7f\\]', url):
+            raise invalid('Use an HTTP or HTTPS attachment URL.')
+        return method, {'id': issue_ref(value.get('id')), 'input': {
+            'url': url, 'title': text_value(value.get('title'), 'title', 2048)}}
     raise invalid('Unknown Linear method.')
 
 
@@ -365,7 +398,7 @@ class Linear:
             if status in (401, 403):
                 raise Refusal('linear_forbidden', 'Linear refused this key or operation.')
             if missing and errors and all(entity_missing(error) for error in errors):
-                raise Refusal('not_found', 'Linear did not find that issue.')
+                raise Refusal('not_found', 'Linear did not find that issue or comment.')
             if not ok:
                 if write and not unwritten:
                     raise unknown()
@@ -468,15 +501,35 @@ def page_result(value, limit, select):
 
 
 def comment_fields(node):
-    return {**strings(node, 'id', 'body', 'createdAt', 'updatedAt'), 'author': named(node.get('user'))}
+    parent = node.get('parentId')
+    return {**strings(node, 'id', 'body', 'createdAt', 'updatedAt'), 'author': named(node.get('user')),
+            'parent': response_uuid(parent) if parent is not None else None}
+
+
+def relation_fields(node):
+    return {**strings(node, 'id', 'type'), 'source': strings(node.get('issue'), 'id', 'identifier'),
+            'target': strings(node.get('relatedIssue'), 'id', 'identifier')}
 
 
 def detail(node, workspace, variables):
     if node is None:
         raise Refusal('not_found', 'Linear did not find that issue.')
     result = summary(object_value(node), workspace)
-    labels, info = collection(node.get('labels'), variables['labels'])
-    return {**result, **strings(node, 'description'),
+    limit = variables['details']
+    labels, info = collection(node.get('labels'), limit)
+    outgoing, out_info = collection(node.get('relations'), limit)
+    incoming, in_info = collection(node.get('inverseRelations'), limit)
+    attachments, link_info = collection(node.get('attachments'), limit)
+    priority = node.get('priority')
+    if type(priority) not in (int, float) or priority not in range(5):
+        raise malformed()
+    parent = node.get('parent')
+    return {**result, **strings(node, 'description'), 'priority': int(priority),
+            'parent': strings(parent, 'id', 'identifier') if parent is not None else None,
+            'relations': [relation_fields(item) for item in outgoing + incoming],
+            'relations_truncated': out_info['hasNextPage'] or in_info['hasNextPage'],
+            'attachments': [strings(item, 'id', 'url', 'title') for item in attachments],
+            'attachments_truncated': link_info['hasNextPage'],
             'labels': [strings(item, 'id', 'name') for item in labels], 'labels_truncated': info['hasNextPage'],
             'comments': page_result(node.get('comments'), variables['first'], comment_fields)}
 
@@ -507,25 +560,79 @@ def require_team(team, allowed):
         raise Refusal('write_team_forbidden', 'The target team is outside Configuration write_teams.')
 
 
+def check_issue_team(issue, allowed):
+    team = object_value(object_value(issue).get('team'))
+    require_team(response_uuid(team.get('id')), allowed)
+
+
+def writable_issue(client, ref, allowed):
+    issue = client.query(queries.ISSUE_TEAM, {'id': ref}, missing=True).get('issue')
+    if issue is None:
+        raise Refusal('not_found', 'Linear did not find that issue.')
+    check_issue_team(issue, allowed)
+    return response_uuid(issue.get('id')), issue
+
+
+def check_old_parent(client, issue_id, issue, allowed):
+    if issue.get('parent') is not None:
+        check_issue_team(issue['parent'], allowed)
+        return
+    # Linear also returns null for an inaccessible parent. Only the filter
+    # distinguishes a top-level issue from a sub-issue with a hidden parent.
+    data = client.query(queries.TOP_LEVEL, {'id': issue_id})
+    if object_value(data.get('issues')).get('nodes') != [{'id': issue_id}]:
+        raise Refusal('write_team_forbidden', 'Cannot verify the current parent team.')
+
+
+def check_comment(client, comment_id, allowed, *, reply_to=None):
+    data = client.query(queries.COMMENT_TARGET, {'id': comment_id}, missing=True)
+    comment = data.get('comment')
+    if comment is None:
+        raise Refusal('not_found', 'Linear did not find that comment.')
+    if response_uuid(object_value(comment).get('id')) != comment_id:
+        raise malformed()
+    issue = comment.get('issue')
+    if issue is None:
+        raise invalid('Use a comment on a Linear issue.')
+    check_issue_team(issue, allowed)
+    issue_id = response_uuid(issue.get('id'))
+    if reply_to is not None:
+        if issue_id != reply_to:
+            raise invalid('The parent comment belongs to another issue.')
+        # Linear threads are flat. Even a reply points to the thread root.
+        return response_uuid(comment['parentId']) if comment.get('parentId') is not None else comment_id
+    viewer = response_uuid(object_value(data.get('viewer')).get('id'))
+    author = comment.get('user')
+    if author is None or response_uuid(object_value(author).get('id')) != viewer:
+        raise Refusal('comment_author_required', 'Only the Linear user who wrote the comment can edit it.')
+
+
+def write_variables(client, method, variables, allowed):
+    data = variables['input']
+    if method == 'edit_comment':
+        check_comment(client, variables['id'], allowed)
+        return variables
+    if method != 'create':
+        issue_id, issue = writable_issue(client, variables['id'], allowed)
+    if method in ('create', 'update'):
+        if method == 'update' and 'parentId' in data:
+            check_old_parent(client, issue_id, issue, allowed)
+        if data.get('parentId') is not None:
+            data['parentId'], _ = writable_issue(client, data['parentId'], allowed)
+        return {'id': issue_id, 'input': data} if method == 'update' else variables
+    if method == 'comment' and 'parentId' in data:
+        data['parentId'] = check_comment(client, data['parentId'], allowed, reply_to=issue_id)
+    if method == 'relate':
+        data['relatedIssueId'], _ = writable_issue(client, data['relatedIssueId'], allowed)
+        if data['relatedIssueId'] == issue_id:
+            raise invalid('A relation needs two different issues.')
+    return {'input': {**data, 'issueId': issue_id}}
+
+
 def write(client, method, variables, workspace, allowed):
-    if method == 'create':
-        result = client.query(queries.CREATE, variables, write=True)
-        field = 'issueCreate'
-    else:
-        target = client.query(queries.ISSUE_TEAM, {'id': variables['id']}, missing=True).get('issue')
-        if target is None:
-            raise Refusal('not_found', 'Linear did not find that issue.')
-        target = object_value(target)
-        require_team(response_uuid(object_value(target.get('team')).get('id')), allowed)
-        issue_id = response_uuid(target.get('id'))
-        if method == 'update':
-            result = client.query(queries.UPDATE, {**variables, 'id': issue_id}, write=True)
-            field = 'issueUpdate'
-        else:
-            identifier = response_identifier(target.get('identifier'))
-            body = {**variables['input'], 'issueId': issue_id}
-            result = client.query(queries.COMMENT, {'input': body}, write=True)
-            field = 'commentCreate'
+    document, field = WRITES[method]
+    params = write_variables(client, method, variables, allowed)
+    result = client.query(document, params, write=True)
     try:
         outcome = object_value(result.get(field))
         if outcome.get('success') is False:
@@ -533,20 +640,24 @@ def write(client, method, variables, workspace, allowed):
         if outcome.get('success') is not True:
             raise malformed()
         extra = {}
-        if method == 'comment':
-            comment = object_value(outcome.get('comment'))
-            extra['comment_id'] = response_uuid(comment.get('id'))
-            issue = comment.get('issue')
-        else:
-            issue = object_value(outcome.get('issue'))
-        if issue is not None:
-            issue = object_value(issue)
-            identifier = response_identifier(issue.get('identifier'))
-            if method != 'create':
-                team = issue.get('team')
-                observed = team.get('id') if isinstance(team, dict) else None
-                if isinstance(observed, str) and UUID.fullmatch(observed) and observed.lower() not in allowed:
-                    extra['warning'] = 'write_team_changed'
+        related = None
+        if method in ('comment', 'edit_comment'):
+            outcome = object_value(outcome.get('comment'))
+            extra['comment_id'] = response_uuid(outcome.get('id'))
+        elif method == 'relate':
+            outcome = object_value(outcome.get('issueRelation'))
+            extra['relation_id'] = response_uuid(outcome.get('id'))
+            related = outcome.get('relatedIssue')
+        elif method == 'attach':
+            outcome = object_value(outcome.get('attachment'))
+            extra['attachment_id'] = response_uuid(outcome.get('id'))
+        issue = object_value(outcome.get('issue'))
+        identifier = response_identifier(issue.get('identifier'))
+        for item in (issue, related):
+            team = item.get('team') if isinstance(item, dict) else None
+            observed = team.get('id') if isinstance(team, dict) else None
+            if isinstance(observed, str) and UUID.fullmatch(observed) and observed.lower() not in allowed:
+                extra['warning'] = 'write_team_changed'
         return {'identifier': identifier, 'url': issue_url(workspace, identifier), **extra}
     except Refusal as error:
         if error.code == 'invalid_response':

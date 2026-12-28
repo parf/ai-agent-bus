@@ -19,6 +19,10 @@ STATE = '33333333-3333-4333-8333-333333333333'
 ISSUE_ID = '44444444-4444-4444-8444-444444444444'
 COMMENT_ID = '55555555-5555-4555-8555-555555555555'
 USER = '66666666-6666-4666-8666-666666666666'
+SECOND_ID = '88888888-8888-4888-8888-888888888888'
+SECOND = 'EXAMPLE-124'
+ROOT_ID = '99999999-9999-4999-8999-999999999999'
+LINK_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 WORKSPACE = 'example-workspace'
 ISSUE = 'EXAMPLE-123'
 URL = f'https://linear.app/{WORKSPACE}/issue/{ISSUE}'
@@ -35,8 +39,10 @@ def detail(**override):
             'state': {'id': STATE, 'name': 'Example open', 'type': 'started'},
             'team': {'id': TEAM, 'key': 'EXAMPLE', 'name': 'Example team'},
             'project': None, 'assignee': {'id': USER, 'name': 'Example user'},
+            'priority': 0, 'parent': None, 'relations': page([]), 'inverseRelations': page([]),
+            'attachments': page([]),
             'labels': page([{'id': '77777777-7777-4777-8777-777777777777', 'name': 'Example'}]),
-            'comments': page([{'id': COMMENT_ID, 'body': '**Comment**', 'createdAt': '2026-03-01T00:00:00.000Z',
+            'comments': page([{'id': COMMENT_ID, 'parentId': None, 'body': '**Comment**', 'createdAt': '2026-03-01T00:00:00.000Z',
                                'updatedAt': '2026-03-01T00:00:00.000Z', 'user': {'id': USER, 'name': 'Example user'}}],
                              'comments-cursor'),
             **override}
@@ -126,6 +132,153 @@ class LinearAgent(unittest.TestCase):
         self.fixture.data('LinearUpdate', 'issueUpdate', {'success': True, 'issue': returned})
         self.fixture.data('LinearComment', 'commentCreate',
                           {'success': True, 'comment': {'id': COMMENT_ID, 'issue': returned}})
+
+    def write(self, method, **args):
+        config = {**self.config, 'write_teams': [TEAM], 'default_team': TEAM}
+        return self.call({'method': method, **args}, config=config, roles=['write'])
+
+    def linked_issues(self, *, other_team=TEAM, parent=None):
+        self.mutation_responses()
+        source = {'id': ISSUE_ID, 'identifier': ISSUE, 'team': {'id': TEAM}, 'parent': parent}
+        target = {'id': SECOND_ID, 'identifier': SECOND, 'team': {'id': other_team}}
+
+        def lookup(variables):
+            issue = {ISSUE: source, ISSUE_ID: source, SECOND: target, SECOND_ID: target}[variables['id']]
+            return HTTPReply({'data': {'issue': issue}})
+
+        self.fixture.routes['LinearIssueTeam'] = lookup
+        self.fixture.data('LinearTopLevel', 'issues', {'nodes': [{'id': ISSUE_ID}]})
+        self.fixture.data('LinearRelate', 'issueRelationCreate', {'success': True, 'issueRelation': {
+            'id': LINK_ID, 'issue': source, 'relatedIssue': target}})
+        self.fixture.data('LinearAttach', 'attachmentCreate', {'success': True, 'attachment': {
+            'id': LINK_ID, 'issue': source}})
+
+    def comment_target(self, *, author=USER, issue_id=ISSUE_ID, team=TEAM, root=None):
+        self.mutation_responses()
+        issue = {'id': issue_id, 'identifier': ISSUE, 'team': {'id': team}}
+        comment = {'id': COMMENT_ID, 'issue': issue, 'parentId': root, 'user': {'id': author} if author else None}
+        self.fixture.routes['LinearCommentTarget'] = HTTPReply({'data': {'viewer': {'id': USER}, 'comment': comment}})
+        self.fixture.data('LinearEditComment', 'commentUpdate', {'success': True, 'comment': comment})
+
+    def test_priority_and_parent_use_resolved_ids_and_explicit_clears(self):
+        self.linked_issues()
+        created = self.write('create', title='Child', priority=4, parent=SECOND)
+        self.assertEqual(created.get('identifier'), ISSUE)
+        self.assertEqual(self.fixture.requests('LinearCreate')[0]['variables']['input'],
+                         {'title': 'Child', 'teamId': TEAM, 'priority': 4, 'parentId': SECOND_ID})
+        self.assertEqual(self.write('update', id=ISSUE, priority=1, parent=SECOND)['identifier'], ISSUE)
+        self.assertEqual(self.fixture.requests('LinearTopLevel')[0]['variables'], {'id': ISSUE_ID})
+        self.linked_issues(parent={'team': {'id': TEAM}})
+        self.assertEqual(self.write('update', id=ISSUE, priority=0, parent=None)['identifier'], ISSUE)
+        self.assertEqual([r['variables'] for r in self.fixture.requests('LinearUpdate')], [
+            {'id': ISSUE_ID, 'input': {'priority': 1, 'parentId': SECOND_ID}},
+            {'id': ISSUE_ID, 'input': {'priority': 0, 'parentId': None}}])
+        self.assertEqual(self.fixture.mutations(), ['LinearCreate', 'LinearUpdate', 'LinearUpdate'])
+
+    def test_parent_changes_and_relations_require_every_team(self):
+        self.linked_issues(other_team=OTHER)
+        for method, args in [('create', dict(title='Child', parent=SECOND)),
+                             ('update', dict(id=ISSUE, parent=SECOND)),
+                             ('relate', dict(id=ISSUE, type='duplicate', related=SECOND))]:
+            self.assertEqual(self.write(method, **args).get('error'), 'write_team_forbidden', method)
+        self.linked_issues(parent={'team': {'id': OTHER}})
+        for parent in (None, SECOND):
+            self.assertEqual(self.write('update', id=ISSUE, parent=parent).get('error'), 'write_team_forbidden')
+        self.linked_issues()
+        self.fixture.data('LinearTopLevel', 'issues', {'nodes': []})
+        self.assertEqual(self.write('update', id=ISSUE, parent=None).get('error'), 'write_team_forbidden')
+        self.assertEqual(self.fixture.mutations(), [])
+
+    def test_reply_uses_thread_root_and_edit_uses_the_comment_id(self):
+        for root in (None, ROOT_ID):
+            self.comment_target(root=root)
+            self.assertEqual(self.write('comment', id=ISSUE, parent=COMMENT_ID, body='Reply')['comment_id'], COMMENT_ID)
+            self.assertEqual(self.fixture.requests('LinearComment')[-1]['variables'],
+                             {'input': {'issueId': ISSUE_ID, 'parentId': root or COMMENT_ID, 'body': 'Reply'}})
+        self.assertEqual(self.write('edit_comment', comment_id=COMMENT_ID, body='Edited'),
+                         {'identifier': ISSUE, 'url': URL, 'comment_id': COMMENT_ID})
+        self.assertEqual(self.fixture.requests('LinearEditComment')[0]['variables'],
+                         {'id': COMMENT_ID, 'input': {'body': 'Edited'}})
+        self.assertEqual(self.fixture.mutations(), ['LinearComment', 'LinearComment', 'LinearEditComment'])
+
+    def test_comment_author_and_actual_issue_before_mutation(self):
+        for author in (None, OTHER):
+            self.comment_target(author=author)
+            self.assertEqual(self.write('edit_comment', comment_id=COMMENT_ID, body='Edit').get('error'),
+                             'comment_author_required')
+        self.comment_target(team=OTHER)
+        self.assertEqual(self.write('edit_comment', comment_id=COMMENT_ID, body='Edit').get('error'),
+                         'write_team_forbidden')
+        self.assertEqual(self.write('edit_comment', id=ISSUE, comment_id=COMMENT_ID, body='Edit').get('error'),
+                         'invalid_request')
+        self.comment_target(issue_id=SECOND_ID)
+        self.assertEqual(self.write('comment', id=ISSUE, parent=COMMENT_ID, body='Reply').get('error'),
+                         'invalid_request')
+        self.assertEqual(self.fixture.mutations(), [])
+
+    def test_relation_direction_and_attachment_fields(self):
+        self.linked_issues()
+        for kind in ('related', 'blocks', 'duplicate'):
+            self.assertEqual(self.write('relate', id=ISSUE, type=kind, related=SECOND),
+                             {'identifier': ISSUE, 'url': URL, 'relation_id': LINK_ID})
+            self.assertEqual(self.fixture.requests('LinearRelate')[-1]['variables'],
+                             {'input': {'type': kind, 'issueId': ISSUE_ID, 'relatedIssueId': SECOND_ID}})
+        link = {'title': 'Report', 'url': 'https://example.org/result'}
+        self.assertEqual(self.write('attach', id=ISSUE, **link),
+                         {'identifier': ISSUE, 'url': URL, 'attachment_id': LINK_ID})
+        self.assertEqual(self.fixture.requests('LinearAttach')[0]['variables'], {'input': {'issueId': ISSUE_ID, **link}})
+        self.assertEqual(self.fixture.mutations(), ['LinearRelate'] * 3 + ['LinearAttach'])
+
+    def test_get_shows_both_directions_links_and_threads(self):
+        source = {'id': ISSUE_ID, 'identifier': ISSUE}
+        target = {'id': SECOND_ID, 'identifier': SECOND}
+        outgoing = {'id': LINK_ID, 'type': 'blocks', 'issue': source, 'relatedIssue': target}
+        incoming = {'id': ROOT_ID, 'type': 'duplicate', 'issue': target, 'relatedIssue': source}
+        link = {'id': LINK_ID, 'title': 'Report', 'url': 'https://example.org/result'}
+        self.fixture.data('LinearGet', 'issue', detail(
+            priority=2.0, parent=target, relations=page([outgoing]), inverseRelations=page([incoming], 'more'),
+            attachments=page([link]), comments=page([{'id': COMMENT_ID, 'parentId': ROOT_ID}])))
+        got = self.call('get ' + ISSUE)
+        self.assertEqual((got['priority'], got['parent']), (2, target))
+        self.assertEqual(got['relations'], [
+            {'id': LINK_ID, 'type': 'blocks', 'source': source, 'target': target},
+            {'id': ROOT_ID, 'type': 'duplicate', 'source': target, 'target': source}])
+        self.assertTrue(got['relations_truncated'])
+        self.assertEqual(got['attachments'], [link])
+        self.assertFalse(got['attachments_truncated'])
+        self.assertEqual(got['comments']['items'][0]['parent'], ROOT_ID)
+
+    def test_attachment_and_relation_refuse_a_forbidden_source(self):
+        self.linked_issues(other_team=OTHER)
+        self.assertEqual(self.write('attach', id=SECOND, title='Link', url='https://example.org').get('error'),
+                         'write_team_forbidden')
+        self.assertEqual(self.write('relate', id=SECOND, type='blocks', related=ISSUE).get('error'),
+                         'write_team_forbidden')
+        self.assertEqual(self.fixture.mutations(), [])
+
+    def test_invalid_write_fields_send_no_queries(self):
+        for priority in (True, -1, 5, 'high'):
+            self.assertEqual(self.write('update', id=ISSUE, priority=priority)['error'], 'invalid_request')
+        self.assertEqual(self.write('relate', id=ISSUE, type='similar', related=SECOND)['error'], 'invalid_request')
+        self.assertEqual(self.write('attach', id=ISSUE, title='Link', url='file:///etc')['error'], 'invalid_request')
+        self.assertEqual(self.fixture.seen, [])
+
+    def test_new_writes_check_role_and_never_retry_a_lost_answer(self):
+        self.comment_target()
+        self.linked_issues()
+        cases = [('LinearEditComment', dict(method='edit_comment', comment_id=COMMENT_ID, body='Edit')),
+                 ('LinearComment', dict(method='comment', id=ISSUE, parent=COMMENT_ID, body='Reply')),
+                 ('LinearRelate', dict(method='relate', id=ISSUE, type='duplicate', related=SECOND)),
+                 ('LinearAttach', dict(method='attach', id=ISSUE, title='Link', url='https://example.org'))]
+        for _, args in cases:
+            self.assertEqual(self.call(args, config={**self.config, 'write_teams': [TEAM]}).get('error'),
+                             'write_role_required')
+            self.assertEqual(self.call(args, roles=['write']).get('error'), 'write_teams_required')
+        self.assertEqual(self.fixture.seen, [])
+        for name, args in cases:
+            self.fixture.routes[name] = http.client.RemoteDisconnected()
+            self.assertEqual(self.write(**args).get('error'), 'outcome_unknown', name)
+        self.assertEqual(self.fixture.mutations(), [name for name, _ in cases])
 
     def test_issue_and_fetch_project_the_same_markdown_detail_and_comments(self):
         expected = self.call('get example-123')
