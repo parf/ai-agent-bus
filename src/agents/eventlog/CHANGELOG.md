@@ -1,5 +1,9 @@
 # eventlog changelog
 
+## 1.0.15
+
+Removed unused code for ending when idle.
+
 ## 1.0.14
 
 Always runs again: it keeps notices and warnings in memory, and on demand it forgot them.

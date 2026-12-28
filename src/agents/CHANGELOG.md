@@ -3,6 +3,10 @@
 📌 **TL;DR:** Changes to the bundled agents in `src/agents/`, newest first.
 The pack has its own SemVer in `src/agents/VERSION`, separate from the bus version.
 
+## 1.0.42 — 2026-12-28
+
+#linear gains priority, parent, thread replies, comment edits, relations and links. #eventlog loses unused code.
+
 ## 1.0.41 — 2026-12-27
 
 `#eventlog` always runs again.

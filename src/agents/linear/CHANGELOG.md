@@ -1,5 +1,9 @@
 # Linear changelog
 
+## 1.0.3
+
+Priority and parent on create and update; thread replies, comment edits, issue relations and links. get shows them.
+
 ## 1.0.2
 
 Declares its extra asks in agent.json; callers send it only those.

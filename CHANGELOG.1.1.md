@@ -3,6 +3,12 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.47 — 2026-12-28
+
+- #linear sets priority and parent, answers in comment threads, edits comments, relates issues and attaches links.
+- Tests: a smoke test comes first in every run, and a release needs one full circle on one commit.
+- The runner frees a finished asks-only reader.
+
 ## 1.1.46 — 2026-12-27
 
 Third published 1.1 changeset: 1.1.45–1.1.46, squashed.
