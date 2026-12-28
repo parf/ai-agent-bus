@@ -730,7 +730,6 @@ class Selection(unittest.TestCase):
         marked = {next((word for word in c['argv'] if word.endswith(('.py', '.sh'))), ' '.join(c['argv'])) for c in listed if c['docs']}
         self.assertEqual(marked, {Path(reader).name for reader in self.DOCS_CHECK_READERS} | {
             'smoke_privacy_test.py',     # every tracked file
-            'smoke_quarantine_test.py',  # the open items under Plans/issues
             'smoke_select_test.py',      # which pages exist, and Plans/subsystems.md
         })
 

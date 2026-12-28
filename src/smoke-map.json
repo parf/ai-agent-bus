@@ -683,14 +683,6 @@
       },
       {
         "argv": [
-          "python3",
-          "-B",
-          "smoke_quarantine_test.py"
-        ],
-        "docs": true
-      },
-      {
-        "argv": [
           "bash",
           "smoke-options.test.sh"
         ],
@@ -1942,6 +1934,5 @@
   },
   "not_fast": {
     "mcp/face.test.ts": "27 s, mostly waits it asserts; a landing that changes src/mcp runs it whole, as the check face_tests"
-  },
-  "quarantine": {}
+  }
 }

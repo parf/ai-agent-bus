@@ -184,7 +184,6 @@ cat >"$d/bin/curl" <<'CURL'
 if [ -s "$SMOKE_PROBE_DAEMON_CALLS" ]; then echo '{}'; fi
 CURL
 chmod +x "$d/bin/agent-busd" "$d/bin/curl"
-: >"$d/src/smoke-quarantine.py"   # an empty quarantine list
 rm -f "$SMOKE_PROBE_MARKER"
 rc=0
 output=$(TMPDIR="$d" SMOKE_PROBE_HOLDER='#worker@test' bash "$d/src/smoke.sh" --normal 2>&1) || rc=$?

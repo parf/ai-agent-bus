@@ -30,7 +30,7 @@ case_repo() { # label, then path=content pairs; SELECTOR replaces the selector; 
   echo a >"$R/docs/a.md"; echo 'package x' >"$R/src/x.go"; mkdir -p "$R/Plans" "$R/src/agents"
   echo 'value = 1' >"$R/src/x.py"
   local s
-  for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-fast.py src/smoke-quarantine.py src/check-links.py src/check-markers.py; do
+  for s in Plans/subsystems.md src/smoke-map.json src/smoke-select.py src/smoke-fast.py src/check-links.py src/check-markers.py; do
     cp "$tree/$s" "$R/$s"
   done
   # The shared list, cut to what this repository holds: the two checks above, a docs probe
@@ -296,12 +296,16 @@ stable_case stable-lower "the branch's VERSION 1.0.0 is not a higher X.Y.0 than 
 stable_case stable-major "the branch's VERSION 0.9.0 is not a higher X.Y.0 than main's 1.0.40" src/internal/version/VERSION=0.9.0 'CHANGELOG.0.9.md=## 0.9.0 — x'
 SECOND=1 stable_case stable-two "the branch must be exactly one commit above main" src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
 stable_case stable-heading "CHANGELOG.1.1.md has no '## 1.1.0' heading in the branch" src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.01 — x'
-case_repo stable-rerun src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
-FAIL_FIRST=$d/stable-rerun.failed BODY='b T-1 stable -- reviewed tree and evidence' gate
-[[ $receipt == "gate red: T-1 b — stable: green only on the rerun; a release needs a first-run green (log "* ]] || bad "stable-rerun: $receipt"
-[[ $(grep -cx 'smoke --normal' "$CALLS") == 2 ]] || bad "stable-rerun: not run twice: $(tr '\n' ' ' <"$CALLS")"
-grep -q '^release ' "$CALLS" || bad "stable-rerun: the lock was kept"
-[[ $(git -C "$R" log -1 --format=%s main) == base ]] || bad "stable-rerun: main moved"
+for kind in plain stable; do
+  case_repo "$kind-red" src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
+  body='b T-1'
+  [[ $kind != stable ]] || body+=' stable -- reviewed tree and evidence'
+  FAIL_FIRST=$d/$kind.failed BODY=$body gate
+  [[ $receipt == "gate red: T-1 b — smoke "* ]] || bad "$kind-red: $receipt"
+  [[ $(grep -cx 'smoke --normal' "$CALLS") == 1 ]] || bad "$kind-red: reran after failure"
+  grep -q '^release ' "$CALLS" || bad "$kind-red: the lock was kept"
+  [[ $(git -C "$R" log -1 --format=%s main) == base ]] || bad "$kind-red: main moved"
+done
 case_repo stable-noline src/internal/version/VERSION=1.1.0 'CHANGELOG.1.1.md=## 1.1.0 — x'
 BODY='b T-1 stable' gate
 [[ $receipt == "gate refused: T-1 b — stable needs '-- <reviewed tree and evidence>': the line becomes the commit body" ]] || bad "stable-noline: $receipt"

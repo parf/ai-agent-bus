@@ -7,13 +7,8 @@
 # branch head must start with it, else "branch moved", and every cycle checks
 # out that head, never the branch name, so a later push cannot land unread.
 # Steps: rebase the branch on main in tmp/gate, take the smoke-gate lock, run
-# src/smoke.sh --fast (one rerun on red), fast-forward main. Main moving
+# src/smoke.sh --fast, fast-forward main. Main moving
 # underneath restarts the cycle once. Always exits 0: stdout is the receipt.
-# A rerun is never silent (J120, TD7): on red then green the gate hands the first
-# run to src/smoke-quarantine.py, which files a J-item per failing test and
-# quarantines in src/smoke-map.json those it can name outside a ⚠️ subsystem; the
-# gate commits that on top of the branch, re-reading main first, and the receipt
-# starts with RERUN-GREEN and one OPEN line per test left unquarantined.
 # A landing never bumps (TD6, Plans/Team.v2/DECISIONS.md): #ab-ceo raises PATCH
 # once per deploy with .ai-team/deploy-bump.sh, so a body with "bump" is refused,
 # and so is "-- line" without stable.
@@ -79,23 +74,6 @@ regular_docs_path() {
   done
 }
 
-# J ids are reserved by commits on local branches, including main. Read
-# their tips once and search Plans and team Markdown for reserved ids.
-next_quarantine_j() {
-  local tips matches rc=0
-  local -a refs
-  tips=$(g for-each-ref --format='%(objectname)' refs/heads/) || return 1
-  [[ -n $tips ]] || return 1
-  mapfile -t refs <<<"$tips"
-  matches=$(g grep --no-color -I -h -o -w -E 'J[0-9]+' "${refs[@]}" -- \
-    ':(glob)Plans/**/*.md' ':(glob).ai-team/**/*.md') || rc=$?
-  case $rc in
-    0|1) ;;
-    *) printf 'git grep for quarantine J ids failed (exit %s)\n' "$rc" >&2; return "$rc" ;;
-  esac
-  printf '%s' "$matches" | python3 -c 'import sys; print(max((int(line[1:]) for line in sys.stdin), default=0) + 1)'
-}
-
 [[ -n ${branch:-} ]] || { echo "gate refused: empty body; send '<branch> [<sha>] [T-n] [stable -- line]'"; exit 0; }
 ((misplaced)) && receipt refused "a sha goes second: <branch> <sha> <topic>"
 ((bump)) && receipt refused "bump is retired: #ab-ceo bumps at deploy"
@@ -110,7 +88,7 @@ if [[ ! -d $WT ]]; then
   git -C "$REPO" worktree add --detach "$WT" main >>"$log" 2>&1 || receipt failed "cannot create $WT (log $log)"
 fi
 
-lock_held=0 runs=0
+lock_held=0
 release() { ((lock_held)) && ${GATE_NOLOCK:+true} agent-bus release "$LOCK_REC" "$LOCK" >>"$log" 2>&1; lock_held=0; }
 trap release EXIT
 
@@ -132,9 +110,6 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     local mv bv mmaj mmin bmaj bmin cl
     mv=$(git -C "$REPO" show main:src/internal/version/VERSION | tr -d '[:space:]')
     bv=$(tr -d '[:space:]' <"$WT/src/internal/version/VERSION")
-    local quarantine # a release ships with no check skipped
-    quarantine=$(cd "$WT" && python3 -B src/smoke-quarantine.py list 2>&1) || receipt refused "stable: cannot read the quarantine: $(head -n 1 <<<"$quarantine")"
-    [[ -z $quarantine ]] || receipt refused "stable: src/smoke-map.json still quarantines $(cut -f1,2 <<<"$quarantine" | tr '\t\n' '/ ')— land their fixes first"
     [[ $bv =~ ^([0-9]+)\.([0-9]+)\.0$ ]] || receipt refused "stable: the branch's VERSION is '$bv', not X.Y.0"
     bmaj=${BASH_REMATCH[1]} bmin=${BASH_REMATCH[2]}
     [[ $mv =~ ^([0-9]+)\.([0-9]+)\.[0-9]+$ ]] || receipt refused "stable: main's VERSION '$mv' is not X.Y.Z"
@@ -163,7 +138,7 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
       break
     fi
   done
-  local t0=$SECONDS rc tries=1 check first="" waited=0 wait_note=""
+  local t0=$SECONDS rc check waited=0 wait_note=""
   if ((${#paths[@]} == 0)); then
     check="empty diff"
     local secs=0
@@ -207,40 +182,17 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     # An agent-pack-only run has no Go check to warm.
     ((agents_only)) || (cd "$WT/src" && export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build} \
       && jq -r '[.. | objects | select(.argv? and .argv[0] == "go" and .argv[1] == "test") | .argv[] | select(startswith("./") and . != "./...")] | unique | .[]' smoke-map.json \
-      | xargs -r go test -run '^$') >>"$log" 2>&1 || true
-    first=$log.run$((++runs))
-    (cd "$WT" && $SMOKE) 2>&1 | tee "$first" >>"$log"; rc=${PIPESTATUS[0]}
-    if ((rc != 0)); then
-      tries=2; echo "== rerun after rc=$rc" >>"$log"
-      (cd "$WT" && $SMOKE) >>"$log" 2>&1; rc=$?
-    fi
+      | xargs -r nice -n 19 go test -run '^$') >>"$log" 2>&1 || true
+    (cd "$WT" && $SMOKE) >>"$log" 2>&1; rc=$?
     local secs=$((SECONDS - t0 - waited))
     if ((rc != 0)); then
       release
-      receipt red "smoke ($SMOKE) rc=$rc twice (${secs}s${wait_note}, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
+      receipt red "smoke ($SMOKE) rc=$rc (${secs}s${wait_note}, log $log); tail: $(tail -n 8 "$log" | tr '\n' ' ' | cut -c1-600)"
     fi
     release
-    ((tries > 1)) || rm -f "$first"
-    ((tries == 1 || !stable)) || receipt red "stable: green only on the rerun; a release needs a first-run green (log $log)"
   fi
 
-  local ver="no bump" opened=""
-  if ((tries > 1)); then
-    # Re-read main and allocate from the current local branch tips before filing.
-    [[ $(git -C "$REPO" rev-parse main) == "$base" ]] || return 2
-    local first_j alloc_rc
-    first_j=$(next_quarantine_j 2>>"$log") || {
-      alloc_rc=$?
-      receipt failed "cannot allocate a quarantine J id (exit $alloc_rc; log $log)"
-    }
-    opened=$(cd "$WT" && python3 -B src/smoke-quarantine.py apply "$first" "$branch" "$first_j" 2>>"$log") \
-      || receipt failed "quarantine helper failed after a green rerun (log $log, first run $first)"
-    g add -- src/smoke-map.json Plans/issues >>"$log" 2>&1
-    g commit -q -m "$(head -n 1 <<<"$opened")" -m "The gate's first normal run of $branch failed and its rerun passed (J120); first run: $first" >>"$log" 2>&1 \
-      || receipt failed "quarantine commit failed (log $log)"
-    (cd "$WT" && python3 -B src/smoke-quarantine.py check) >>"$log" 2>&1 \
-      || receipt failed "the quarantine the gate wrote does not check (log $log)"
-  fi
+  local ver="no bump"
   if ((stable)); then
     # The commit lands as the release marker: the subject is fixed, the line is its body.
     g commit -q --amend -m "STABLE - passed all tests and reviews" -m "$note" >>"$log" 2>&1 \
@@ -255,7 +207,6 @@ cycle() { # 0 landed, 1 red/refused (receipt printed), 2 main moved
     return 2
   }
   printf 'LANDED range=%s..%s branch=%s topic=%s\n' "$base" "$tip" "$branch" "${ticket:-$(jq -r '.topic // ""' <<<"$env_json")}" >>"$log"
-  [[ -z $opened ]] || printf '%s\n' "$opened"
   receipt landed "main ${tip:0:8}, ${ver}, ${check} ${secs}s${wait_note}; worker removes its worktree and branch"
 }
 
