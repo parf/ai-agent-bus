@@ -149,6 +149,8 @@ def plan(root, mode, targets='', paths=None):
     explicit_release = mode == 'slow' and targets == 'all'
     path_levels = {name: 'fast' if explicit_release or any(path.startswith(scope) for path in paths or ()) else 'skip'
                    for name, scope in path_checks.items()}
+    if explicit_release and 'client_rust' in path_levels:
+        path_levels['client_rust'] = 'slow'
     path_prefixes = tuple(prefix for scope in path_checks.values() for prefix in scope)
     general_paths = None if paths is None else [path for path in paths if not path.startswith(path_prefixes)]
     rows = prefixes(root)

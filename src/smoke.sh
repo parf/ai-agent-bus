@@ -170,7 +170,7 @@ if [ -z "$SHARD" ]; then
   # One client fixture for the selected shards that run a real daemon on the Go client side, built from this file's
   # directory (the module root), only when one is selected: at normal or slow, or agent_subscriptions at any level (its
   # daemon-delivery test runs in fast too and would otherwise build a fixture of its own).
-  fixture_shards=" mcp_rpc face_tests client_python client_php client_typescript client_java client_go client_examples agent_logwatch agent_git agent_rag agent_webhook agent_imap agent_eventlog agent_subscriptions "
+  fixture_shards=" mcp_rpc face_tests client_python client_rust client_php client_typescript client_java client_go client_examples agent_logwatch agent_git agent_rag agent_webhook agent_imap agent_eventlog agent_subscriptions "
   for name in "${SHARDS[@]}"; do
     case "$fixture_shards" in *" $name "*)
       case "${LEVELS[$name]:-normal}:$name" in normal:*|slow:*|fast:agent_subscriptions)
@@ -291,8 +291,8 @@ if [ -z "${SMOKE_PLAN:-}" ]; then
   echo "SHARD OVERRIDE [$SHARD]: runs only this shard"
 fi
 load_plan
-# Rust has only its path-scoped fast check, even in the release plan.
-if [ "$SHARD" = client_rust ] && [ "$(level)" != fast ]; then
+# Outside the release, Rust runs only for changed client paths.
+if [ "$SHARD" = client_rust ] && [ "$(level)" = skip ]; then
   echo 'SKIP client_rust: no Rust client change in the selection'
   if [ -n "${SMOKE_OUT:-}" ]; then echo '0 0 1' >"$SMOKE_OUT/$SHARD.result"; fi
   exit 0
@@ -1702,12 +1702,6 @@ has "and clone3 answers ENOSYS, so its threads still start" "$ns" ' clone3=38 th
 has "its open files are its limit" "$pen" ' files=64 '
 has "and its /tmp is bounded, by its memory limit" "$pen" ' tmpkb=524288"'
 has "within its memory an agent works" "$(ab greeter@srv1 call '#hog@srv1' --wait 15s 8)" '"body":"held 8"'
-# Deliberate OOM and pids-controller rejection are release/stress checks.
-# Normal proves the same limit application below without crossing a boundary.
-if slow; then
-  lacks "and past it the cgroup stops it" "$(ab greeter@srv1 call '#hog@srv1' --wait 6s 200 2>&1)" 'held 200'
-  has "its processes are bounded" "$(ab greeter@srv1 call '#forky@srv1' --wait 15s x)" '"body":"forked [0-7]"'
-fi
 # A work directory past its soft limit stops the agent after the run that
 # filled it; status says why by name, and once emptied a reload serves it.
 has "a run may fill its work directory" "$(ab greeter@srv1 call '#filler@srv1' --wait 15s x)" '"body":"filled"'
@@ -1721,11 +1715,14 @@ has "emptied, a reload serves it again" "$(ab launcher@srv1 call '#runner/launch
 CG=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/$RUNPID/cgroup); CG=${CG%/runner}
 has "each agent has a cgroup of its own, with its memory limit" "$(cat "$CG"/agent-hog-*/memory.max 2>&1)" '^67108864$'
 has "and no swap to hide in" "$(cat "$CG"/agent-hog-*/memory.swap.max 2>&1)" '^0$'
+has "normal runner fixtures cause no cgroup OOM kills" "$(awk '$1 == "oom_kill" {seen=1; if ($2 != 0) bad=1} END {print seen && !bad ? "quiet" : "missing counter or OOM"}' "$CG"/agent-*/memory.events)" '^quiet$'
+has "normal runner fixtures cause no pids-controller rejections" "$(awk '$1 == "max" {seen=1; if ($2 != 0) bad=1} END {print seen && !bad ? "quiet" : "missing counter or fork rejected"}' "$CG"/agent-*/pids.events)" '^quiet$'
+# Deliberate OOM and pids-controller rejection are release/stress checks.
+# Check quiet counters above before crossing either limit.
 if slow; then
+  lacks "and past it the cgroup stops it" "$(ab greeter@srv1 call '#hog@srv1' --wait 6s 200 2>&1)" 'held 200'
+  has "its processes are bounded" "$(ab greeter@srv1 call '#forky@srv1' --wait 15s x)" '"body":"forked [0-7]"'
   has "and it was the kernel that stopped the one over it" "$(cat "$CG"/agent-hog-*/memory.events 2>&1)" '^oom_kill [1-9]'
-else
-  has "normal runner fixtures cause no cgroup OOM kills" "$(awk '$1 == "oom_kill" {seen=1; if ($2 != 0) bad=1} END {print seen && !bad ? "quiet" : "missing counter or OOM"}' "$CG"/agent-*/memory.events)" '^quiet$'
-  has "normal runner fixtures cause no pids-controller rejections" "$(awk '$1 == "max" {seen=1; if ($2 != 0) bad=1} END {print seen && !bad ? "quiet" : "missing counter or fork rejected"}' "$CG"/agent-*/pids.events)" '^quiet$'
 fi
 # The agent that serves itself (M.9).
 self_pids() { for p in $(cat "$CG"/agent-selfie-*/cgroup.procs 2>/dev/null); do [ "$(cat /proc/$p/comm 2>/dev/null)" = bwrap ] || echo $p; done; }
@@ -4369,6 +4366,7 @@ client_check() {
   fi
 }
 client_python() { client_check python; }
+client_rust() { CARGO_NET_OFFLINE=true client_check rust; }
 client_php() { client_check php; }
 client_typescript() { client_check typescript; }
 client_java() { client_check java; }
@@ -4440,6 +4438,7 @@ container_image() {
 # Release packaging, selected only by the release run (smoke-map.json "release").
 distro_install() {
   if slow; then
+    bash -n acceptance/distro/run.sh && bash -n acceptance/distro/in-container.sh || { ok_exit "distro scripts parse" 1; return; }
     sec "install from the release archive on AlmaLinux 10, Ubuntu 26.04 and Debian 13: check-deploy, tamper, update (P.4)"
     local out rc
     out=$(timeout 540 ./journal-quiet.sh agent-bus-distro- ./acceptance/distro/run.sh 2>&1); rc=$?

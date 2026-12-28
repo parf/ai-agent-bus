@@ -439,7 +439,13 @@ class Selection(unittest.TestCase):
             for targets in ('', 'K'):
                 with self.subTest(mode=mode, targets=targets):
                     self.assertEqual(self.plan([], mode, targets)['checks']['client_rust'], 'skip')
-        self.assertEqual(self.plan([], 'slow', 'all')['checks']['client_rust'], 'fast')
+        for paths in ([], ['src/clients/rust/tests/client.rs']):
+            release = self.plan(paths, 'slow', 'all')['checks']
+            self.assertEqual(release['client_rust'], 'slow')
+            self.assertEqual(release['npm_pack'], 'fast')  # the complete test_pack.py
+            for name, level in self.plan(paths, 'normal', 'all')['checks'].items():
+                if level == 'normal':
+                    self.assertEqual(release[name], 'slow', name)
 
     def test_npm_archive_checks_are_fast_and_only_selected_for_npm_changes(self):
         for mode in ('fast', 'normal', 'slow'):
