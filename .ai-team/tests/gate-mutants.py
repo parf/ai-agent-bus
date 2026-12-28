@@ -155,10 +155,10 @@ MUTANTS = (
         'stable-heading',
     ),
     (
-        'J231 stable takes a rerun green',
-        '((tries == 1 || !stable)) ||',
-        'true ||',
-        'stable-rerun',
+        'the gate accepts a green retry',
+        '(cd "$WT" && $SMOKE) >>"$log" 2>&1; rc=$?',
+        '(cd "$WT" && $SMOKE) >>"$log" 2>&1 || (cd "$WT" && $SMOKE) >>"$log" 2>&1; rc=$?',
+        'plain-red',
     ),
     (
         'J231 stable takes no line',
@@ -198,8 +198,8 @@ MUTANTS = (
     ),
     (
         'a red receipt does not name the wait',
-        'twice (${secs}s${wait_note}, log',
-        'twice (${secs}s, log',
+        'smoke ($SMOKE) rc=$rc (${secs}s${wait_note}, log',
+        'smoke ($SMOKE) rc=$rc (${secs}s, log',
         'lock-wait-red',
     ),
 )
