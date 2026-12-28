@@ -118,12 +118,13 @@ export GOCACHE=${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
 # In file order of their first section. `core` is the serial run the fast mode
 # always was, in one process against one daemon; every other shard is a
 # section that is slow or keeps a daemon of its own, moved out of it.
-SHARDS=(core go_checks go_unit go_packages go_release npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
+SHARDS=(npm_container go_unit distro_install go_release light_client
+  core go_checks go_packages npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_launcher_codex mcp_launcher_opencode mcp_rename launcher_go light_client face_tests web_ts runner_web samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_launcher_codex mcp_launcher_opencode mcp_rename launcher_go face_tests web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
-  agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
+  agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image install_md agent_eventlog)
 if [ -n "$SHARD" ]; then
   if [ "$SMOKE_DRIVER_CHILD" = 1 ]; then load_plan; fi
   case " ${SHARDS[*]} ${LEVELS[@alone]:-} " in
