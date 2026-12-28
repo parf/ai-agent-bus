@@ -427,8 +427,14 @@ class RenameWatchTests(AgentWatchTests):
         self.assertTrue(eventually(lambda:item().get('from')=='a.md'))
         (Path(self.root)/'b.md').write_text('rewritten')
         self.assertTrue(eventually(lambda:item().get('size')==9));self.assertEqual(item().get('from'),'a.md','a change keeps the rename it came from')
-        os.utime(Path(self.root)/'b.md',(1,1));self.agent.tick();self.assertEqual(item().get('from'),'a.md','a touch keeps it too')
-        self.bus.send_refused.clear();self.agent.tick();self.agent._round()
+        # The watcher can still hold the scan lock after publishing the new size.
+        # tick skips an overlap. Wait for the touch to be scanned before allowing delivery.
+        os.utime(Path(self.root)/'b.md',(1,1))
+        def touched():
+            self.agent.tick()
+            return item().get('mtime_ns')==1_000_000_000
+        self.assertTrue(eventually(touched));self.assertEqual(item().get('from'),'a.md','a touch keeps it too')
+        self.bus.send_refused.clear();self.agent.tick();self.settle(1)
         self.assertEqual(self.changes(),[('renamed','b.md','a.md')]);self.assertEqual(json.loads(self.bus.sent[0][1])['text'],'rewritten')
 
     def test_rag_has_no_rename_so_its_rows_keep_delete_then_upsert(self):
