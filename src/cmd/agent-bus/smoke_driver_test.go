@@ -44,7 +44,7 @@ func smokeInterrupt(t *testing.T, startDelay time.Duration) {
 		t.Fatal(err)
 	}
 	driver := strings.Split(string(source), "\n# A shard:")[0]
-	driver = regexp.MustCompile(`(?s)SHARDS=\(.*?\)`).ReplaceAllString(driver, "SHARDS=(fixture)")
+	driver = regexp.MustCompile(`(?ms)^SHARDS=\(.*?\)`).ReplaceAllString(driver, "SHARDS=(fixture)")
 	driver = strings.Replace(driver, `python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2`, `printf "fixture\tnormal\n" >"$SMOKE_PLAN"`, 1)
 	driver = strings.Replace(driver, `nice -n 19 bash ./build.sh "$B/bin" || exit 1`, `mkdir -p "$B/bin"`, 1)
 	// The shard publishes its pid with a rename: the poll below must never read
@@ -167,4 +167,120 @@ esac
 	if err := syscall.Kill(child, 0); err == nil {
 		t.Fatal("interrupted smoke left its timeout shard running")
 	}
+}
+
+// The real scheduler and result reader, with a private git history, fake lock,
+// build, smoke and shards. No daemon or release checks run here.
+func TestSmokeCircle(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src")
+	write := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(src, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{"smoke.sh", "smoke-options.sh"} {
+		b, err := os.ReadFile("../../" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		write(file, regexp.MustCompile(`(?ms)^SHARDS=\(.*?\)`).ReplaceAllString(string(b), "SHARDS=(a b c d e f g h i j k l)"))
+	}
+	for _, file := range []string{"clients/cargo-target.sh", "smoke-gofail.sh", "smoke-bun.sh", "agents/smoke.sh", "build.sh"} {
+		write(file, "")
+	}
+	write(".gitignore", "/logs/\n")
+	write("agent-bus", `#!/bin/bash
+case "$1" in
+status) echo '{"you":"fixture"}' ;;
+holders) echo 'smoke-gate slow fixture' ;;
+esac
+`)
+	write("smoke-select.py", `import sys
+open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alone\tcpu\n")
+`)
+	write("smoke-first.sh", `echo smoke >>logs/steps; [[ $SMOKE_PROBE != smoke ]]`)
+	write("smoke-port.sh", `smoke_port() {
+  PORT=12345
+  [[ -n "$SHARD" ]] || return 0
+  echo "$SHARD" >>logs/steps
+  # The earlier failure in the wrapped order finishes last. Keep other
+  # slots occupied until the driver sees red, independent of machine speed.
+  wait_for_red() {
+    for i in {1..500}; do [ ! -e "$SMOKE_OUT/../red" ] || return 0; sleep .01; done
+    exit 1
+  }
+  case "$SMOKE_PROBE:$SHARD" in
+    wrap:l) wait_for_red; echo '0 1 0' >"$SMOKE_OUT/$SHARD.result"; exit 1 ;;
+    first:g|wrap:a|timing:cpu) echo '0 1 0' >"$SMOKE_OUT/$SHARD.result"; exit 1 ;;
+    skip:f) echo '1 0 1' >"$SMOKE_OUT/$SHARD.result" ;;
+    first:*) wait_for_red; echo '1 0 0' >"$SMOKE_OUT/$SHARD.result" ;;
+    *) echo '1 0 0' >"$SMOKE_OUT/$SHARD.result" ;;
+  esac
+  exit 0
+}`)
+	for _, d := range []string{"logs", "../tmp"} {
+		if err := os.Mkdir(filepath.Join(src, d), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("../.gitignore", "/tmp/\n")
+	run := func(probe string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Dir = src
+		cmd.Env = []string{"PATH=" + src + ":" + os.Getenv("PATH"), "HOME=" + root, "AB_RELEASE=1", "SMOKE_PROBE=" + probe}
+		out, err := cmd.CombinedOutput()
+		if (err != nil) != (probe != "" && probe != "pass") || (err != nil && strings.Contains(string(out), "release passed")) {
+			t.Fatalf("%s %v: %v\n%s", probe, args, err, out)
+		}
+		return string(out)
+	}
+	commit := func() {
+		run("", "git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.org", "commit", "--allow-empty", "-qm", "fix")
+	}
+	run("", "git", "init", "-q", "..")
+	run("", "git", "add", "..")
+	commit()
+	check := func(probe string, want ...string) string {
+		t.Helper()
+		write("logs/steps", "")
+		out := run(probe, "bash", "smoke.sh", "--slow", "all")
+		for _, s := range want {
+			if !strings.Contains(out, s) {
+				t.Fatalf("%s missing %q:\n%s", probe, s, out)
+			}
+		}
+		steps, _ := os.ReadFile(filepath.Join(src, "logs/steps"))
+		if probe != "again" && !strings.HasPrefix(string(steps), "smoke\n") {
+			t.Fatalf("smoke must run first: %s", steps)
+		}
+		return string(steps)
+	}
+	if got := check("smoke"); got != "smoke\n" {
+		t.Fatalf("work after smoke failure: %s", got)
+	}
+	commit()
+	check("first", "resume g", "i j k l cpu")
+	if got := check("again", "already failed"); got != "" {
+		t.Fatalf("retried a failed revision: %s", got)
+	}
+	commit()
+	check("wrap", "shards: g h i j k l a b", "resume l")
+	commit()
+	got := check("pass", "shards: l a b c d e f g h i j k", "release passed")
+	if len(strings.Fields(got)) != 14 || !strings.HasSuffix(got, "cpu\n") {
+		t.Fatalf("a new version must run every part, then timing alone: %s", got)
+	}
+	commit()
+	if got := check("skip", "skipped (1): f"); strings.Contains(got, "cpu") {
+		t.Fatal("timing ran after a required skip")
+	}
+	commit()
+	check("timing", "circle complete", "failed (1): cpu")
 }

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Acceptance for the built stages. Builds once, then runs the sections as
-# shards in parallel. Shards that need a daemon get their own on loopback
+# up to eight parallel shards. Shards that need a daemon get their own on loopback
 # and a private socket; exits non-zero on any failure.
 #
 #   ./smoke.sh            touched fast checks for landings (alias --fast)
@@ -116,7 +116,8 @@ SHARDS=(core go_checks go_unit go_packages go_release npm_pack agent_pack agent_
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image distro_install install_md npm_container agent_eventlog)
 if [ -n "$SHARD" ]; then
-  case " ${SHARDS[*]} " in
+  if [ "$SMOKE_DRIVER_CHILD" = 1 ]; then load_plan; fi
+  case " ${SHARDS[*]} ${LEVELS[@alone]:-} " in
     *" $SHARD "*) ;;
     *) echo "no shard [$SHARD]; the shards are: ${SHARDS[*]}" >&2; exit 2 ;;
   esac
@@ -150,18 +151,56 @@ if [ -n "${SMOKE_TEST_PATTERN:-}" ]; then
 fi
 
 if [ -z "$SHARD" ]; then
-  # The driver: one build, every shard at once, then each shard's output in
+  # The driver: one build, bounded parallelism, then each shard's output in
   # SHARDS order, whole and prefixed, and the counts summed. A shard that
   # ended without a result — a fixture `exit 1`, a crash, the bound below —
   # is a failure of its own, so no shard can go missing behind green ones.
+  circle=false
+  [[ $MODE = slow && $TARGETS = all ]] && circle=true
   selected=()
   for name in "${SHARDS[@]}"; do
     if [ "$name" = core ]; then
-      for check in core_{1..10}; do [ "${LEVELS[$check]}" != skip ] && { selected+=(core); break; }; done
-    elif [ "${LEVELS[$name]:-normal}" != skip ]; then selected+=("$name"); fi
+      core_selected=no
+      for check in core_{1..10}; do
+        if $circle && [ "${LEVELS[$check]}" = skip ]; then echo "FAIL required section skipped: $check"; exit 1; fi
+        if [ "${LEVELS[$check]}" != skip ]; then core_selected=yes; fi
+      done
+      if [ "$core_selected" = yes ]; then selected+=(core); fi
+    elif [ "${LEVELS[$name]:-normal}" != skip ]; then
+      selected+=("$name")
+    elif $circle && [ "$name" != go_packages ]; then
+      echo "FAIL required release shard skipped: $name"; exit 1
+    fi
   done
   SHARDS=("${selected[@]}")
   [ "${#SHARDS[@]}" -gt 0 ] || { echo "FAIL empty selection"; exit 1; }
+  timing=()
+  if $circle; then
+    state=../tmp/circle
+    revision() {
+      local changes
+      changes=$(git status --porcelain) && [ -z "$changes" ] && git rev-parse HEAD
+    }
+    commit=$(revision) || { echo "FAIL release needs a clean commit"; exit 1; }
+    echo "Release commit $commit"
+    if [ -f "$state" ]; then
+      read -r previous resume rest <"$state"
+      if [ "$previous" = "$commit" ]; then
+        echo "FAIL $commit already failed. Correct it before another circle."
+        cat "$state"; exit 1
+      fi
+      # Only the name survives a correction. A retired name means start at the top.
+      for i in "${!SHARDS[@]}"; do
+        if [ "${SHARDS[i]}" = "$resume" ]; then
+          SHARDS=("${SHARDS[@]:i}" "${SHARDS[@]:0:i}")
+          break
+        fi
+      done
+    fi
+    read -ra timing <<<"${LEVELS[@alone]:-}"
+    # A failed build, smoke or interrupted run cannot be retried to green.
+    echo "$commit ${SHARDS[0]} incomplete" >"$state" || exit 1
+  fi
   echo "Selected ${#SHARDS[@]} shards: ${SHARDS[*]}; ports from $PORT"
   export BUILD_STARTED=$(date +%s)
   mkdir -p "$B/bin"
@@ -192,16 +231,27 @@ if [ -z "$SHARD" ]; then
   # turns a refusal into something that runs for ever must fail the run.
   LIMIT=${SMOKE_SHARD_TIMEOUT:-$( [ "$MODE" = slow ] && echo 600 || echo 240 )}
   t0=$(date +%s%3N)
-  # A landing's whole agent suites follow the other shards, one after another: some start real databases.
-  for turn in together alone; do
-  next_port=$PORT
+  # Whole agent suites on a landing run singly. Release timing waits for a clean circle.
+  together=(); whole=()
   for name in "${SHARDS[@]}"; do
+    case " ${LEVELS[@whole]:-} " in *" $name "*) whole+=("$name") ;; *) together+=("$name") ;; esac
+  done
+  next_port=$PORT
+  started=()
+  running=0
+  for name in "${together[@]}" "${whole[@]}" "${timing[@]}"; do
+    priority=(nice -n 19)
+    limit=8
+    case " ${whole[*]} " in *" $name "*) limit=1 ;; esac
+    case " ${timing[*]} " in *" $name "*) limit=1; priority=() ;; esac
+    while ((running >= limit)); do wait -n; ((running--)); done
+    [ ! -f "$B/red" ] || break
+    started+=("$name")
     shard_port=0
     if smoke_shard_has_daemon "$name"; then
       shard_port=$next_port
       next_port=$((next_port + 15))
     fi
-    case " ${LEVELS[@whole]:-} " in *" $name "*) [ "$turn" = alone ] || continue ;; *) [ "$turn" = together ] || continue ;; esac
     ( s0=$(date +%s%3N)
       child=""
       # The driver kills this timing wrapper. Forward that signal to
@@ -209,18 +259,28 @@ if [ -z "$SHARD" ]; then
       # the driver removes the shared build directory.
       trap 'if [ -n "$child" ]; then kill -TERM "$child" 2>/dev/null; wait "$child" 2>/dev/null; fi; exit 143' TERM INT
       SMOKE_CHILD_SHARD=$name SMOKE_CHILD_PLAN=$SMOKE_PLAN \
-      PORT=$shard_port timeout -k 10 "$LIMIT" bash "$SELF" --shard "$name" >"$SMOKE_OUT/$name.log" 2>&1 &
+      PORT=$shard_port "${priority[@]}" timeout -k 10 "$LIMIT" bash "$SELF" --shard "$name" >"$SMOKE_OUT/$name.log" 2>&1 &
       child=$!
       wait "$child"
-      echo $? >"$SMOKE_OUT/$name.rc"
+      rc=$?
+      echo "$rc" >"$SMOKE_OUT/$name.rc"
+      if $circle; then
+        # Signal immediately, but choose the restart point only after all writers finish.
+        if ((rc != 0)) || ! read -r p f s <"$SMOKE_OUT/$name.result" || ((p == 0 || f || s)); then
+          : >"$B/red"
+        fi
+      fi
       echo "$(( $(date +%s%3N) - s0 )) $name" >"$SMOKE_OUT/$name.wall" ) &
-    [ "$turn" = together ] || wait
+    ((running++))
   done
   wait
-  done
   wall=$(( $(date +%s%3N) - t0 ))
   pass=0; fail=0; skipped=0
-  for name in "${SHARDS[@]}"; do
+  passed=(); failed=(); omitted=(); pending=(); resume=""
+  for name in "${SHARDS[@]}" "${timing[@]}"; do
+    case " ${started[*]} " in *" $name "*) ;; *) pending+=("$name"); continue ;; esac
+    before=$fail
+    s=0
     rc=$(cat "$SMOKE_OUT/$name.rc" 2>/dev/null || echo lost)
     note=""
     if read -r p f s 2>/dev/null <"$SMOKE_OUT/$name.result"; then
@@ -231,6 +291,14 @@ if [ -z "$SHARD" ]; then
     else
       why="exit $rc"; [ "$rc" = 124 ] && why="killed after ${LIMIT}s"
       note="  FAIL shard $name ended without its result ($why)"; fail=$((fail+1))
+    fi
+    if $circle; then
+      if ((fail > before)); then failed+=("$name")
+      elif ((s || p == 0)); then omitted+=("$name")
+      else passed+=("$name"); fi
+      if [[ -z $resume ]] && ((fail > before || s || p == 0)); then
+        case " ${SHARDS[*]} " in *" $name "*) resume=$name ;; esac
+      fi
     fi
     { echo "######## $name"; cat "$SMOKE_OUT/$name.log" 2>/dev/null
       [ -n "$note" ] && echo "$note"; } | sed "s/^/[$name] /"
@@ -258,6 +326,26 @@ if [ -z "$SHARD" ]; then
         awk '$1 > 15000 { print "FAST OVER 15s: " $2 " " $1/1000 "s (needs a narrower allowlist)" }' "$SMOKE_OUT/$name.wall"
       fi
     done
+  fi
+  if $circle; then
+    if [[ $(revision) != "$commit" ]]; then
+      echo "FAIL worktree changed during release"; exit 1
+    fi
+    report() {
+      echo "passed (${#passed[@]}): ${passed[*]}"
+      echo "failed (${#failed[@]}): ${failed[*]}"
+      echo "skipped (${#omitted[@]}): ${omitted[*]}"
+      echo "outstanding (${#pending[@]}): ${pending[*]}"
+    }
+    report
+    if [ -n "$resume" ]; then echo "resume $resume"; else echo "circle complete"; fi
+    if ((fail || ${#omitted[@]} || ${#pending[@]})); then
+      { echo "$commit ${resume:-${SHARDS[0]}}"; report; } >"$state"
+      ((fail)) || fail=1
+    else
+      rm -f "$state" || exit 1
+      echo "release passed $commit"
+    fi
   fi
   echo; echo "passed $pass, failed $fail"
   [ "$fail" -eq 0 ]
