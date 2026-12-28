@@ -9,20 +9,23 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 | Run | Does | When |
 |---|---|---|
 | `--fast` (also no flag) | fast checks for touched subsystems only | every landing, with the change's focused tests and mutants |
-| `--normal` | normal checks for changed subsystems, fast checks for every other subsystem, in parallel; target under 60 seconds, two-minute ceiling | before a release only |
+| `--normal` | normal checks for changed subsystems and fast checks for the rest | targeted diagnosis during a release only |
 | bare `--slow` | derives the changed subsystems for a huge change, runs those at slow and the rest at fast | before a release only |
-| `--slow all` | every subsystem at slow; a release or STABLE commit uses it | the release |
+| `--slow all` | [one full circle](#release-circle) including normal coverage, then timing alone | the single release or STABLE run |
 | `--normal A,F`, `--slow L` | explicit overrides | before a release only |
 
+- Every executable selection and hand-run shard starts with `src/smoke-first.sh`. The driver shares its result and build with its children. A failure stops the command before any shard starts. The gate returns red and keeps the log. Fix intermittent failures before landing. No automatic retry or quarantine.
+- On a private bus, smoke checks CLI status, registration and listing, exact message delivery, a script answer through the runner, and a launcher exchange with the MCP fixture. Add a positive check when a main part changes. To measure coverage, inject small faults in a copy one at a time and report how many smoke alone caught and what it missed.
+- These are behaviour tests. Use independently verified expected values from the contract, by hand or with an independent tool. Compare the actual values, including bodies. A program's own output cannot set the expectation. Change an expectation only for a planned change and review the difference.
 - Mutants still run as focused tests under [the gate lock](#the-gate-lock).
 
 - Release packaging runs only in the release run: the checks in `src/smoke-map.json` `release` (archives, the container image, distro installs, the INSTALL.md checkout install, the npm container acceptance) are selected only by `--slow all`.
 - Before a release run:
   - Run it from a named branch, not a detached worktree: `install_md` pushes `HEAD` into its own scratch repository.
   - `install_md` mounts this account's Bun cache for another user. If a file there is not readable by others, point `BUN_INSTALL_CACHE_DIR` at a readable copy for the run; do not change the cache itself.
-  - Nothing else may load the host. `agent_guide`'s CPU control fails under load (1.1.21, 1.1.29): when it is the only red, run `src/smoke.sh --slow all --shard agent_guide` alone and record both results. Without `all` the changes choose the level, and only the fast part may run.
+  - Keep the host quiet. The CPU measurement runs at normal priority after every other shard exits.
   - Do not run across midnight.
-  - On `main` itself, as after the version commit, `--normal` finds no changes and checks nothing. Name every subsystem of the [map](../../Plans/subsystems.md): `--normal A,B,C` and so on.
+  - Use `AB_RELEASE=1 src/smoke.sh --slow all`. It covers the normal checks, including quiet OOM and PID counters before stress and both distro syntax checks.
 - The normal Go shard also vets the Darwin Go code and builds the Go commands for Apple silicon. It runs those checks without executing Darwin binaries or creating release archives.
 - Fast checks use explicit essential-operation allowlists in that map. When a changed path names a check without a fast allowlist, that check uses its own normal set; reverse dependencies stay at fast. Release-only bodies still require the release run.
 - A landing that changes an agent runs that agent's [whole suite](#agent-shards) instead of its fast list.
@@ -35,7 +38,7 @@ Owner, 2026-12-04: "we are running light tests ONLY; big test ONLY before releas
 - `src/mcp/face.test.ts` takes 27 s, so it is left out. A landing that changes `src/mcp` runs it as the check `face_tests`, with the whole suites and under the same rules.
 - A fast candidate over 15 seconds fails with a report that names each command it had to stop. It must be narrowed, never given a bigger budget.
 - A fast command marked `"beside": true` in that map starts with its shard and runs beside the shard's other commands, under the same 15 seconds. Its output comes whole after theirs. Mark a command only when it writes no file, port or lock that another one uses.
-- The Rust client runs one call test when Rust client files change or during `--slow all`. A change limited to the crate version or changelog skips it. Cargo builds the test executable before the timed window.
+- The Rust client runs one call test when Rust client files change. A change limited to the crate version or changelog skips it. The release runs all Rust client tests and the entire npm archive test file regardless of changes. Cargo builds the test executable before the timed window.
 - Normal retains its regression and security checks; slow-set moves require proving the same production mutant fails a faster normal check.
 - Documentation-only changes run `python3 -B src/smoke-fast.py go_checks --docs`, about 2 s, without a version bump, a lock or a runtime gate. The gate runs the same for a Markdown-only branch.
   - It runs the `go_checks` commands marked `"docs": true` in that map: those that read the pages of this tree. Every `go_checks` command there says `true` or `false`.
@@ -107,19 +110,19 @@ At `--fast`, each agent whose folder changed, or whose suite loads a changed fil
 - An agent's row in `src/smoke-map.json` names every code file under `src/agents/` that the agent or its tests load, another agent's included. `src/agents/agent_map_test.py`, part of `agent_pack`, fails with the missing path, or with the folder of an agent that has no check.
 - `.ai-team/tests/deploy-bump-ship-test.py`, also part of `agent_pack`, builds every agent's package and fails when `.ai-team/deploy-bump.sh` counts a file that the package does not hold, or misses one that it does.
 - A landing runs nothing as root. The root parts of #git and #systemd are named in the output as `NOT RUN, needs root`; the author and the readers run them by hand.
-- Limit: the whole suites one landing selects must stay under about 8 minutes, because the gate holds its lock for 20 minutes, reruns a red once and never extends the hold (`.ai-team/tests/gate-lock-test.sh` checks that it is long enough). The fast checks before them take up to about 100 s. Measured 2026-12-23: all the agents' take 392 s and `face_tests` 27 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
+- Limit: the whole suites one landing selects must stay under about 8 minutes, because the gate holds its lock for 20 minutes and never extends the hold (`.ai-team/tests/gate-lock-test.sh` checks that it is long enough). The fast checks before them take up to about 100 s. Measured 2026-12-23: all the agents' take 392 s and `face_tests` 27 s, the 22 that load `metadata.py` take 275 s, and the slowest one, #db, takes 57 s.
 
-## Quarantine
+## Release circle
 
-A check that goes green only on the gate's rerun is quarantined in the `quarantine` key of `src/smoke-map.json`, by Go test name or assertion title, with its open J-item; a ⚠️ test is filed for its lead instead.
-
-- Fast and normal skip an entry and print a counted `QUARANTINED` line; slow runs it.
-- go_checks fails an entry whose J is closed, so the fix removes it.
-- `src/smoke-quarantine.py` owns these rules.
+- Only the full release driver keeps a place. It runs the fixed `SHARDS` order, recording each part by name because each has its own fixtures. The clean Git commit identifies the code, smoke driver, tests and expected results. Every required name must have a passing result on that commit. The driver checks it again at the end.
+- On failure, stop starting parts, let running parts finish and record the first failure in traversal order in `tmp/circle`. The report names passes, failures, skips and outstanding parts. After a correction, start there, wrap around and run everything on the new commit. A previous pass earns no credit.
+- A failed or interrupted commit cannot pass on retry. For an interruption or a confirmed external cause, record the reason and reset in the release report. With the run stopped, use `sed -i '1s/^[^ ]*/reset/' tmp/circle` from the same checkout to keep the place and start a fresh full circle. A recorded test failure takes precedence over an interruption and requires correction.
+- Only after the complete circle do the `alone` checks in `smoke-map.json` run, singly at normal priority. Only the guide's CPU measurement runs there. Every required part must pass, timing included. A skipped or missing part prevents release success.
 
 ## Host limits
 
 - Normal and fast runs write nothing to the host journal or syslog; systemd's own one-line scope notice for a `systemd-run --scope` the check starts is not our output and is allowed (Q327).
+- The driver runs at most eight shards at once. Builds and ordinary shards run at `nice -n 19`. The driver retains its priority so timing checks can inherit it.
 - Smoke caps Go at `GOMAXPROCS=6` and `-p 4` and cargo at 4 jobs, and builds the client fixture once; `SMOKE_CPU_PERCENT=<n>` adds an optional whole-run CPU quota (default off).
 - A normal over all subsystems measured 95 s at peak load 21 on 24 cores (2026-11-02).
 - Normal and fast fixtures must not provoke kernel OOM kills or PID-controller rejections. Read the configured limits from a live agent’s cgroup in normal; deliberate over-limit enforcement belongs only to slow.

@@ -13,7 +13,7 @@
 # inside the bound, and the next try is then granted.
 GATE_LOCK_BOUND=${GATE_LOCK_BOUND:-1800} # seconds, the gate's 30 minutes
 GATE_LOCK_PAUSE=${GATE_LOCK_PAUSE:-10}   # seconds between busy tries
-GATE_LOCK_TTL=1200s # the hold is never extended: it must outlast the longest run and its rerun
+GATE_LOCK_TTL=1200s # the hold is never extended: it must outlast the longest landing
 take_gate_lock() {
   local rec=$1 name=$2 log=$3 deadline=$((SECONDS + ${GATE_LOCK_BOUND})) out
   GATE_LOCK_HOLDER="" GATE_LOCK_ERROR=""
