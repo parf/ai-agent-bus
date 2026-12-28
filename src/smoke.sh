@@ -40,7 +40,16 @@ load_plan() { while IFS=$'\t' read -r check level; do LEVELS[$check]=$level; don
 if [ -z "$SHARD" ]; then
   mkdir -p ../tmp || exit 1
   B=$(mktemp -d "$PWD/../tmp/smoke.XXXXXX") || exit 1
-  trap 'kill $(jobs -p) 2>/dev/null; wait; rm -rf "$B"' EXIT
+  cleanup_driver() {
+    local jobs
+    jobs=$(jobs -pr)
+    if [ -n "$jobs" ]; then
+      kill $jobs 2>/dev/null
+      wait $jobs 2>/dev/null
+    fi
+    rm -rf "$B"
+  }
+  trap cleanup_driver EXIT
   trap 'exit 130' INT TERM
   export SMOKE_PLAN=$B/plan
   python3 ./smoke-select.py --mode "$MODE" --targets "$TARGETS" --out "$SMOKE_PLAN" || exit 2
@@ -176,6 +185,9 @@ if [ -z "$SHARD" ]; then
   [ "${#SHARDS[@]}" -gt 0 ] || { echo "FAIL empty selection"; exit 1; }
   timing=()
   if $circle; then
+    # Snapshot the required names before rotation or scheduling.
+    read -ra timing <<<"${LEVELS[@alone]:-}"
+    required=("${SHARDS[@]}" "${timing[@]}")
     state=../tmp/circle
     revision() {
       local changes
@@ -186,7 +198,7 @@ if [ -z "$SHARD" ]; then
     if [ -f "$state" ]; then
       read -r previous resume rest <"$state"
       if [ "$previous" = "$commit" ]; then
-        echo "FAIL $commit already failed. Correct it before another circle."
+        echo "FAIL $commit already failed or was interrupted. See testing.md before another circle."
         cat "$state"; exit 1
       fi
       # Only the name survives a correction. A retired name means start at the top.
@@ -197,9 +209,22 @@ if [ -z "$SHARD" ]; then
         fi
       done
     fi
-    read -ra timing <<<"${LEVELS[@alone]:-}"
     # A failed build, smoke or interrupted run cannot be retried to green.
     echo "$commit ${SHARDS[0]} incomplete" >"$state" || exit 1
+    interrupt_circle() {
+      trap - INT TERM
+      # Keep a failure that was already reported when the operator stopped the run.
+      if [ -s "$B/red" ]; then
+        for name in "${SHARDS[@]}" "${timing[@]}"; do
+          if grep -Fxq "$name" "$B/red"; then
+            echo "$commit $name failed" >"$state"
+            break
+          fi
+        done
+      fi
+      exit 130
+    }
+    trap interrupt_circle INT TERM
   fi
   echo "Selected ${#SHARDS[@]} shards: ${SHARDS[*]}; ports from $PORT"
   export BUILD_STARTED=$(date +%s)
@@ -267,7 +292,7 @@ if [ -z "$SHARD" ]; then
       if $circle; then
         # Signal immediately, but choose the restart point only after all writers finish.
         if ((rc != 0)) || ! read -r p f s <"$SMOKE_OUT/$name.result" || ((p == 0 || f || s)); then
-          : >"$B/red"
+          echo "$name" >>"$B/red"
         fi
       fi
       echo "$(( $(date +%s%3N) - s0 )) $name" >"$SMOKE_OUT/$name.wall" ) &
@@ -280,7 +305,7 @@ if [ -z "$SHARD" ]; then
   for name in "${SHARDS[@]}" "${timing[@]}"; do
     case " ${started[*]} " in *" $name "*) ;; *) pending+=("$name"); continue ;; esac
     before=$fail
-    s=0
+    p=0; s=0
     rc=$(cat "$SMOKE_OUT/$name.rc" 2>/dev/null || echo lost)
     note=""
     if read -r p f s 2>/dev/null <"$SMOKE_OUT/$name.result"; then
@@ -339,10 +364,14 @@ if [ -z "$SHARD" ]; then
     }
     report
     if [ -n "$resume" ]; then echo "resume $resume"; else echo "circle complete"; fi
-    if ((fail || ${#omitted[@]} || ${#pending[@]})); then
-      { echo "$commit ${resume:-${SHARDS[0]}}"; report; } >"$state"
-      ((fail)) || fail=1
+    # A count cannot show that every required name passed on this commit.
+    for name in "${required[@]}"; do
+      case " ${passed[*]} " in *" $name "*) ;; *) ((fail)) || fail=1; break ;; esac
+    done
+    if ((fail)); then
+      { echo "$commit ${resume:-${SHARDS[0]}} failed"; report; } >"$state"
     else
+      trap - INT TERM
       rm -f "$state" || exit 1
       echo "release passed $commit"
     fi

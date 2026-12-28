@@ -1,10 +1,12 @@
 package main
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -204,7 +206,7 @@ esac
 	write("smoke-select.py", `import sys
 open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alone\tcpu\n")
 `)
-	write("smoke-first.sh", `echo smoke >>logs/steps; [[ $SMOKE_PROBE != smoke ]]`)
+	write("smoke-first.sh", `echo "$PPID" >logs/driver; echo smoke >>logs/steps; [[ $SMOKE_PROBE != smoke ]]`)
 	write("smoke-port.sh", `smoke_port() {
   PORT=12345
   [[ -n "$SHARD" ]] || return 0
@@ -217,7 +219,10 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
   }
   case "$SMOKE_PROBE:$SHARD" in
     wrap:l) wait_for_red; echo '0 1 0' >"$SMOKE_OUT/$SHARD.result"; exit 1 ;;
-    first:g|wrap:a|timing:cpu) echo '0 1 0' >"$SMOKE_OUT/$SHARD.result"; exit 1 ;;
+    interrupt:b) wait_for_red; echo '1 0 0' >"$SMOKE_OUT/$SHARD.result"; kill -TERM "$(cat logs/driver)"; exit 0 ;;
+    interrupt:c|first:g|wrap:a|timing:cpu) echo '0 1 0' >"$SMOKE_OUT/$SHARD.result"; exit 1 ;;
+    missing:d) exit 0 ;;
+    dirty:e) touch changed; echo '1 0 0' >"$SMOKE_OUT/$SHARD.result" ;;
     skip:f) echo '1 0 1' >"$SMOKE_OUT/$SHARD.result" ;;
     first:*) wait_for_red; echo '1 0 0' >"$SMOKE_OUT/$SHARD.result" ;;
     *) echo '1 0 0' >"$SMOKE_OUT/$SHARD.result" ;;
@@ -232,11 +237,13 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 	write("../.gitignore", "/tmp/\n")
 	run := func(probe string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command(args[0], args[1:]...)
+		ctx, cancel := context.WithTimeout(context.Background(), smokeStartWithin)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, args[0], args[1:]...)
 		cmd.Dir = src
 		cmd.Env = []string{"PATH=" + src + ":" + os.Getenv("PATH"), "HOME=" + root, "AB_RELEASE=1", "SMOKE_PROBE=" + probe}
 		out, err := cmd.CombinedOutput()
-		if (err != nil) != (probe != "" && probe != "pass") || (err != nil && strings.Contains(string(out), "release passed")) {
+		if ctx.Err() != nil || (err != nil) != (probe != "" && probe != "pass") || (err != nil && strings.Contains(string(out), "release passed")) {
 			t.Fatalf("%s %v: %v\n%s", probe, args, err, out)
 		}
 		return string(out)
@@ -274,7 +281,9 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 	check("wrap", "shards: g h i j k l a b", "resume l")
 	commit()
 	got := check("pass", "shards: l a b c d e f g h i j k", "release passed")
-	if len(strings.Fields(got)) != 14 || !strings.HasSuffix(got, "cpu\n") {
+	steps := strings.Fields(got)
+	slices.Sort(steps)
+	if strings.Join(steps, " ") != "a b c cpu d e f g h i j k l smoke" || !strings.HasSuffix(got, "cpu\n") {
 		t.Fatalf("a new version must run every part, then timing alone: %s", got)
 	}
 	commit()
@@ -283,4 +292,20 @@ open(sys.argv[-1],"w").write("".join(x+"\tslow\n" for x in "abcdefghijkl")+"@alo
 	}
 	commit()
 	check("timing", "circle complete", "failed (1): cpu")
+	commit()
+	check("interrupt")
+	check("again", "c failed")
+	// An operator cleared an external failure. Keep the name and grant no passes.
+	state := filepath.Join(root, "tmp", "circle")
+	saved, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write("../tmp/circle", "reset "+strings.SplitN(string(saved), " ", 2)[1])
+	check("pass", "shards: c d e f g h i j k l a b", "release passed")
+	commit()
+	check("missing", "failed (1): d")
+	commit()
+	check("dirty", "worktree changed during release")
+	run("dirty", "bash", "smoke.sh", "--slow", "all")
 }
