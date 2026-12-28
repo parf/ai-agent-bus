@@ -60,3 +60,9 @@
   - Why: owner: "NO pair programming is needed for simple tasks", "we have huge problems with useless time spending on useless stuff and implementing guards noone need"
   - Rule: replaces the reads and findings rows of [TD7](#TD7)
   - Home: [shared rules § Simple tasks go direct](roles/common.md#simple-tasks-go-direct), [§ Review triggers](roles/common.md#review-triggers)
+
+- ✅ TD13 <a id="TD13"></a>Fix intermittent failures before landing
+  - Date: 2026-12-28
+  - Why: T-155 applied the owner's testing method. A passing retry can hide a fault. Landed in `eb8355c4e`, read by #ab-qa1.
+  - Rule: replaces the flaky checks row of [TD7](#TD7)
+  - Home: [shared rules § Less overhead](roles/common.md#less-overhead)

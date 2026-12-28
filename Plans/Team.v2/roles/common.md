@@ -52,7 +52,7 @@ Owner, 2026-11-06 ([TD7](../DECISIONS.md#TD7)):
 | Findings | A task is a bug the owner or a user really hit, work the owner asked for, or a security hole somebody could really use. Be sceptical: reject a finding with no real impact, saying why. LOW and polish findings go to one list in the plan and are fixed only when their file is touched anyway |
 | Reads | Access, secrets and loss of data get two readers and a mutant ([list](#review-triggers)); everything else gets one normal test and one reader, a [simple task](#simple-tasks-go-direct) no reader. QA reads only what is on the list |
 | Bookkeeping | The issue and TODO update rides in the landing commit; no separate close-out commit or gate |
-| Flaky checks | A check that goes green only on a rerun is quarantined at once (skipped, with a J-item to fix it), never rerun silently |
+| Flaky checks | Fix intermittent failures before landing. The gate stops on failure without a retry or quarantine. See [release circle](../../../.claude/docs/testing.md#release-circle) for interruptions and confirmed external failures. |
 | Batches | Small and medium tasks land together in one branch and one gate; one version bump per deploy ([TD6](../DECISIONS.md#TD6)) |
 
 ## Task lifecycle
