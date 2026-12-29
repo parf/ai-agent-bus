@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 		}
 	}
 	if os.Getenv("AB_CODEX_GO") != "" {
+		if len(os.Args) > 1 && os.Getenv("CODEX_BIN") == os.Args[0] {
+			panelProgram(os.Args[1:])
+			os.Exit(0)
+		}
 		os.Exit(Main(os.Args[1:]))
 	}
 	os.Exit(m.Run())
