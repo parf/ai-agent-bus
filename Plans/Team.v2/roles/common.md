@@ -28,7 +28,7 @@ Every owner choice is an item in the owning plan's QUESTIONS.md, in [mdhouse's a
 
 ## Light on the host
 
-Owner, 2026-11-05: "do not run heavy tests unless really needed". Run focused tests by default. A landing runs the light set through `#ab-gate` ([gate sets](../../../.claude/docs/testing.md#gate-sets)); normal and slow run only before a release. No `--slow`, repeat or load loops, or podman runs unless the task truly needs one and the lead approves it. Never run suites concurrently. Kill what you started by pid before you stop.
+Owner, 2026-11-05: "do not run heavy tests unless really needed". Run focused tests by default. A landing runs the light set through `#ab-gate` ([gate sets](../../../.claude/docs/testing.md#gate-sets)); normal and slow run only before a release. No `--slow`, repeat or load loops, or podman runs unless the task truly needs one and the lead approves it. Run one suite at a time per worker. Kill what you started by pid before you stop.
 
 Owner, 2026-11-06: "do not run tests for minor changes, do not build release bundles - we are not close to release". A minor change (docs, plans, comments, wording, metadata) gets no test runs and no gate of its own: a link check at most, or it rides the next real landing. Whether a small code fix counts as minor is the lead's call; when in doubt, ask #ab-dir. No release bundles, container images, release.sh or podman matrix builds until the owner opens the release.
 
@@ -38,7 +38,7 @@ Owner, 2026-12-02: a runaway paid job (repeated classify, embed or provider call
 
 Owner, 2026-11-06: a change to one agent (`src/agents/<name>/`) is tested by that agent's own tests only; it runs no daemon, runner or other subsystem checks. Its deploy replaces `agent.d/<name>` and restarts that one agent (`agent-bus call '#runner/<person>@<node>' restart <name>`), never the runner.
 
-Smoke lock identity: [CLAUDE.md § Verification](../../../CLAUDE.md#verification).
+Workers in separate worktrees may run suites or isolated mutants concurrently, one slot each. Follow [the gate lock](../../../.claude/docs/testing.md#the-gate-lock) for exclusive runs and [lock identity](../../../CLAUDE.md#verification).
 
 ## Less overhead
 

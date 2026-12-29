@@ -42,7 +42,7 @@ Legacy-V1 lives at `/rd/service/agent-bus/`, with its design at `/rd/vhosts/real
 |---|---|
 | Landing | Owner, 2026-12-04: light tests only, touching only the changed system. A landing needs `src/smoke.sh --fast` (smoke first, then touched subsystems) green on the first run, plus the change's focused tests and required mutants. Fix a failure before landing. The single release run is `AB_RELEASE=1 src/smoke.sh --slow all` on a clean commit, including normal coverage and the final isolated timing checks ([sets](.claude/docs/testing.md#gate-sets)) |
 | Docs only | `python3 -B src/smoke-fast.py go_checks --docs`; no runtime gate and no version bump for prose |
-| Lock | Before a normal, slow or mutant run, take the `slow` lock on `smoke-gate` first, alone, under your own bus name via MCP `ab_lock`, never the `parf` CLI; `parf` holds only for `#ab-gate` and the owner. A hold you did not just take is not yours: wait; never extend, release or run under it ([the gate lock](.claude/docs/testing.md#the-gate-lock)) |
+| Lock | Follow [the gate lock](.claude/docs/testing.md#the-gate-lock) under your own bus name via MCP `ab_lock`, never the `parf` CLI. Only `#ab-gate` and the owner use `parf`. Never use, extend or release a hold you did not just acquire. |
 | Codex | Codex workers never run normal or slow smoke; they run only focused tests and mutants ([who runs what](.claude/docs/testing.md#who-runs-what)) |
 
 Selection, the release circle, agent shards and host limits are in [testing](.claude/docs/testing.md#testing-and-the-gate).

@@ -136,11 +136,11 @@ At `--fast`, each agent whose folder changed, or whose suite loads a changed fil
 
 ## The gate lock
 
-- Before any normal, `--slow`, or mutant gate, and before a hand-run `--fast` that runs a whole agent suite, take the `slow` bus lock on `smoke-gate` with a 15-minute ttl, extend before expiry if needed, and release it afterward.
-- A hand-run suite or mutant run beyond one focused test takes that lock under the worker's own bus name; focused non-mutant checks need no lock.
-- This resource record (`lock://smoke-gate`) is owned by `parf`; `#ab-gate` takes it as `parf` for every landing, and its Maintainers include `#ab-w1a..c`, `#ab-w2a..c`, `#ab-qa1`, `#ab-qa2`, `#ab-dir`, `#ab-lead1`, `#ab-lead2`, `#r/cto` and `#claude/ab-main` (owner, 2026-12-17) ([Team v2](../../Plans/Team.v2/README.md#roles)). If absent, its Owner registers it and grants those Maintainers before gates run.
-- Normal and slow smoke runs, including hand-run shards, refuse when the caller does not hold that lock. Marked children reuse their driver's check. This prevents accidental unlocked runs; it is not a security boundary: deliberately exporting `SMOKE_CHILD_SHARD`, `SMOKE_CHILD_PLAN` and `SMOKE_PLAN` for an existing plan file can bypass it.
-- No agent holds or reserves the lock for a chain of future gates. Release it before deployment. A small fix gets the next slot after the active gate.
+- On `smoke-gate`, a hand-run suite or isolated mutant in its own worktree takes any one free slot (`slot-1`, `slot-2` or `slot-3`). A focused non-mutant check needs no lock unless it falls under the exclusive rule.
+- Full smoke drivers, CPU timing and all Podman runs are exclusive. Take `slow`, then `slot-1`, `slot-2`, `slot-3` in order. Start only after all four grants.
+- Keep every check that requires `slow` exclusive. This includes normal and slow smoke shards, `--fast` selecting whole agent suites or `face_tests`, and the Podman checks in `agent_db`, `agent_dbsync`, `agent_rag`, `distro_install`, `install_md` and `npm_container`. Never bypass a check. Only the driver's own children inherit its check.
+- Under your own bus name, call MCP `ab_lock` alone for each lock and read its grant before proceeding. Use a 15-minute TTL, renew each hold before expiry and release all you acquired on exit, even after a partial acquisition. Release before deployment. Never reserve locks for later runs.
+- This resource record (`lock://smoke-gate`) is owned by `parf`, and its Maintainers include `#ab-w1a..c`, `#ab-w2a..c`, `#ab-qa1`, `#ab-qa2`, `#ab-dir`, `#ab-lead1`, `#ab-lead2`, `#r/cto` and `#claude/ab-main` (owner, 2026-12-17) ([Team v2](../../Plans/Team.v2/README.md#roles)). If absent, its Owner registers it and grants those Maintainers before gates run.
 
 ## Mutation first, then belief
 
