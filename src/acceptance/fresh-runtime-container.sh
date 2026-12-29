@@ -80,13 +80,12 @@ fi
 results=/evidence/results-$mode.txt
 : >"$results"
 only=${GATES:-} # a space-separated subset of gate names; empty runs them all
-gate() { # [RECOVERY_LAUNCHER=old|new] gate NAME SECONDS HARNESS ARGS...
+gate() { # gate NAME SECONDS HARNESS ARGS...
   local name=$1 seconds=$2 harness=$3; shift 3
   [ -z "$only" ] || [[ " $only " == *" $name "* ]] || return 0
   local started=$SECONDS code
-  local launcher=${RECOVERY_LAUNCHER:+RECOVERY_LAUNCHER=$RECOVERY_LAUNCHER}
-  echo "== $name: $launcher bun $harness /usr/local/bin /srv/ev/$name $*" | tee -a /evidence/commands.txt
-  timeout --kill-after=20 "$seconds" runuser -u alice -- env -i PATH=/usr/local/bin:/usr/bin HOME=/home/alice USER=alice LOGNAME=alice LANG=C.UTF-8 $launcher \
+  echo "== $name: bun $harness /usr/local/bin /srv/ev/$name $*" | tee -a /evidence/commands.txt
+  timeout --kill-after=20 "$seconds" runuser -u alice -- env -i PATH=/usr/local/bin:/usr/bin HOME=/home/alice USER=alice LOGNAME=alice LANG=C.UTF-8 \
     bun "/opt/gate/acceptance/$harness.js" /usr/local/bin "/srv/ev/$name" "$@" >"/evidence/$name.log" 2>&1
   code=$?
   local summary; summary=$(grep -E '^checks' "/evidence/$name.log" | tail -1)
@@ -103,7 +102,6 @@ if [ "$mode" = offline ]; then
     gate "launch-$r" 1200 runtime-launch "$r" launch,failure
     gate "names-$r" 900 runtime-launch "$r" names
     gate "recovery-$r" 900 runtime-recovery "$r"
-    RECOVERY_LAUNCHER=new gate "recovery-new-$r" 900 runtime-recovery "$r"
   done
   gate interactive-claude 600 runtime-interactive claude
 else
@@ -112,7 +110,6 @@ else
   gate launch-claude 1800 runtime-launch claude /home/alice/login launch,failure
   gate names-claude 1200 runtime-launch claude /home/alice/login names
   gate recovery-claude 1200 runtime-recovery claude /home/alice/login
-  RECOVERY_LAUNCHER=new gate recovery-new-claude 1200 runtime-recovery claude /home/alice/login
   rm -rf /home/alice/login /srv/ev/*/config
 fi
 # The node the gates ran beside is still the installed one, unharmed.

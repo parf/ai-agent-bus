@@ -143,18 +143,6 @@
     "mcp_codex": {
       "tags": "J"
     },
-    "mcp_launcher": {
-      "tags": "BHJ"
-    },
-    "mcp_launcher_codex": {
-      "tags": "BHJ"
-    },
-    "mcp_launcher_opencode": {
-      "tags": "BHJ"
-    },
-    "mcp_rename": {
-      "tags": "AJ"
-    },
     "light_client": {
       "tags": "JR"
     },
@@ -943,12 +931,10 @@
           "bun",
           "test",
           "launchers/agy.test.ts",
-          "launchers/claude-launch.test.ts",
           "launchers/held.test.ts",
           "launchers/local.test.ts",
           "launchers/review-settings.test.ts",
           "launchers/sessions.test.ts",
-          "launchers/smoke-rows.test.ts",
           "launchers/state-events.test.ts",
           "launchers/terminal.test.ts"
         ],
@@ -958,10 +944,7 @@
         "argv": [
           "bun",
           "test",
-          "launchers/accounts.test.ts",
-          "launchers/claude-trust.test.ts",
           "launchers/no-bus-restart.test.ts",
-          "launchers/plugin-steps.test.ts",
           "launchers/restart.test.ts",
           "launchers/runtime-auth.test.ts"
         ],
@@ -998,36 +981,6 @@
           "mcp/rpc.test.ts",
           "mcp/session-image.test.ts",
           "mcp/tags.test.ts"
-        ],
-        "beside": true
-      },
-      {
-        "argv": [
-          "bun",
-          "test",
-          "launchers/native-launcher.test.ts",
-          "-t",
-          "opens a new session|retries its"
-        ],
-        "beside": true
-      },
-      {
-        "argv": [
-          "bun",
-          "test",
-          "launchers/native-launcher.test.ts",
-          "-t",
-          "gives its shell|leaves Codex's questions"
-        ],
-        "beside": true
-      },
-      {
-        "argv": [
-          "bun",
-          "test",
-          "launchers/native-launcher.test.ts",
-          "-t",
-          "^(?!.*(opens a new session|retries its|gives its shell|leaves Codex's questions))"
         ],
         "beside": true
       }

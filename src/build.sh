@@ -46,7 +46,7 @@ done <<<"$targets"
 if [ "$out" != . ]; then
     install -m 0755 agent-bus-token "$out/agent-bus-token"
     mkdir -p "$out/mcp" "$out/launchers" "$out/internal/version" "$out/internal/capabilities"
-    # The MCP face, the launcher and the web face as one self-contained
+    # The MCP face, admin MCP and the web face as one self-contained
     # binary (ts-main.ts): a release needs no bun or Node. BUN_TARGET picks
     # another platform, e.g. bun-linux-arm64 beside GOARCH=arm64.
     AGENT_BUS_BUILD_VERSION=$(cat internal/version/VERSION) AGENT_BUS_BUILD_INFO="$build_info" \

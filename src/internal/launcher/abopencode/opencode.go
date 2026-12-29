@@ -1,6 +1,4 @@
-// Package abopencode is ab-opencode in Go: the same names, locks and session files as
-// the TypeScript launcher's, so one can go back to that one at any time. `agent-bus
-// launcher opencode` runs it, and so does ab-opencode-go, without the rest of agent-bus.
+// Package abopencode implements `agent-bus launcher opencode`.
 package abopencode
 
 import (

@@ -1,7 +1,6 @@
 package launcher
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,7 +13,7 @@ import (
 	"time"
 )
 
-// What the TypeScript launcher makes of each case, written by testdata/examples.ts.
+// Expected results from testdata/examples.json.
 type examples struct {
 	Flags []struct {
 		Given, Args []string
@@ -131,26 +130,6 @@ func write(t *testing.T, file, text string) {
 	}
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestTheExamplesAreTodaysLaunchers(t *testing.T) {
-	t.Parallel()
-	want, err := os.ReadFile("testdata/examples.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stderr bytes.Buffer
-	// Without its packages bun would fetch them, and leave them here.
-	needsBun(t)
-	cmd := exec.CommandContext(t.Context(), "bun", "--no-install", "testdata/examples.ts")
-	cmd.Stderr = &stderr
-	got, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("bun testdata/examples.ts, with the packages installed in src/mcp: %v\n%s", err, stderr.String())
-	}
-	if !bytes.Equal(got, want) {
-		t.Error("src/launchers decides something else now; change this package too, then in src/: bun internal/launcher/testdata/examples.ts --write")
 	}
 }
 

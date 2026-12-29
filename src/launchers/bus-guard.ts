@@ -5,8 +5,7 @@
 // launcher takes its own AGENT_BUS_ settings out of a session's environment and leaves this one in, so a program
 // started inside the session is checked too, by its path in the guarded copy of a build or by its name: the commands
 // that a launcher finds on PATH get the guard before them as well (guardedPath). The guard runs in the program's own
-// environment, before it and without connecting to anything: `bun --preload bus-guard.ts launcher.ts …`, or
-// `bun bus-guard.ts` ahead of a built program.
+// environment before connecting to anything, with `bun bus-guard.ts` ahead of a built program.
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { basename, delimiter, dirname, join, resolve, sep } from "node:path";
@@ -173,16 +172,12 @@ export function guardedPath(path = "", place = guardedPlace(process.env)): strin
 
 /** A copy of a directory of built programs in which every launcher and `agent-bus` has the guard before it. What
  *  starts them from there, a command in a session's shell too, cannot leave the guard out. */
-export function guardedBuild(build: string, copy: string, launcher?: "typescript"): string {
+export function guardedBuild(build: string, copy: string): string {
   mkdirSync(copy, { recursive: true });
   for (const name of readdirSync(build)) {
     const program = join(build, name), own = join(copy, name);
     if (!COMMANDS.test(name)) { symlinkSync(program, own); continue; }
-    // The TypeScript smoke fixtures exercise launcher.ts directly, including nested starts.
-    const runtime = launcher === "typescript" && /^ab-(claude|codex|opencode|agy)$/.exec(name)?.[1];
-    writeFileSync(own, runtime
-      ? `#!/bin/sh\nexec ${quoted(process.execPath)} --preload ${quoted(HERE)} ${quoted(join(dirname(HERE), "launcher.ts"))} ${runtime} "$@"\n`
-      : shim(name, program));
+    writeFileSync(own, shim(name, program));
     chmodSync(own, 0o700);
   }
   return copy;
@@ -196,11 +191,7 @@ export function enforce(program = "launcher", args: string[] = []): void {
   process.exit(REFUSED);
 }
 
-const main = process.argv[1] ?? "";
 if (import.meta.main) {
   enforce(basename(process.argv[2] ?? "launcher"), process.argv.slice(3));
   console.log(guardedPath(process.env.PATH));
-} else if (real(main) === join(dirname(HERE), "launcher.ts")) { // preloaded
-  enforce();
-  process.env.PATH = guardedPath(process.env.PATH);
 }

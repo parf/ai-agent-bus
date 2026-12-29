@@ -79,7 +79,7 @@ const withPrompt = `exec "$@" --model opus "first prompt" -- "second prompt"`
 func TestAResetOnATerminal(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", "exec sleep 50", withPrompt)
+	s := o.open("exec sleep 50", withPrompt)
 	pid := s.up("up")
 	if args := s.args(); !slices.Contains(args, "first prompt") || !slices.Contains(args, "second prompt") {
 		t.Fatalf("the first start: %q", args)
@@ -142,7 +142,7 @@ func TestASessionWithAServer(t *testing.T) {
 			if !c.started {
 				env = append(env, "AGENT_BUS_NAME=") // a name of its own, which it gives back
 			}
-			s := o.open("go", "exec sleep 50", "", env...)
+			s := o.open("exec sleep 50", "", env...)
 			if c.when == "reset" {
 				s.up("up")
 				s.reset("")
@@ -170,7 +170,7 @@ func TestASessionWithAServer(t *testing.T) {
 	t.Run("Ctrl-C while it starts", func(t *testing.T) {
 		t.Parallel()
 		o := newOffice(t).whole(t)
-		s := o.open("go", "exec sleep 50", "", "RUN_SERVER=slow")
+		s := o.open("exec sleep 50", "", "RUN_SERVER=slow")
 		for end := time.Now().Add(20 * time.Second); !slices.Contains(s.server(), "waits") && time.Now().Before(end); {
 			time.Sleep(10 * time.Millisecond)
 		}
@@ -189,7 +189,7 @@ func TestASessionWithAServer(t *testing.T) {
 func TestAConversationKnownLate(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", "exec sleep 50", "", "RUN_SERVER=late")
+	s := o.open("exec sleep 50", "", "RUN_SERVER=late")
 	pid := s.up("up")
 	for end := time.Now().Add(20 * time.Second); !slices.Contains(s.server(), "bound") && time.Now().Before(end); {
 		time.Sleep(10 * time.Millisecond)
@@ -209,7 +209,7 @@ func TestAConversationKnownLate(t *testing.T) {
 func TestNobodyReadsOnATerminal(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", "exec sleep 50", "", "RUN_READERS=soon", "TERM=xterm")
+	s := o.open("exec sleep 50", "", "RUN_READERS=soon", "TERM=xterm")
 	pid := s.up("up")
 	s.says("🔇 mine")
 	s.says("nobody reads " + mine)
@@ -231,7 +231,7 @@ func TestNobodyReadsOnATerminal(t *testing.T) {
 func TestTheTitleAfterAProgramThatClearsIt(t *testing.T) {
 	t.Parallel()
 	const program = `trap 'printf "\033]0;\007"; exit 3' TERM USR1; while :; do sleep 0.05; done`
-	s := newOffice(t).whole(t).open("go", program, "", "TERM=xterm", "RUN_RESTART=1")
+	s := newOffice(t).whole(t).open(program, "", "TERM=xterm", "RUN_RESTART=1")
 	titles := regexp.MustCompile("\x1b\\]0;[^\a]*\a")
 	pid := s.up("up")
 	for _, end := range []string{"a reset", "a crash"} {
@@ -260,7 +260,7 @@ func TestTheTitleAfterAProgramThatClearsIt(t *testing.T) {
 func TestAResetThatFails(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", `[ -e "$HOME/asked" ] || curl -s -H "Authorization: Bearer $AGENT_BUS_STATE_TOKEN" -d '{"hook_event_name":"Notification","notification_type":"permission_prompt"}' "$AGENT_BUS_CONTROL_ADDR/state"; echo > "$HOME/asked"; exec sleep 50`, withPrompt, "TERM=xterm")
+	s := o.open(`[ -e "$HOME/asked" ] || curl -s -H "Authorization: Bearer $AGENT_BUS_STATE_TOKEN" -d '{"hook_event_name":"Notification","notification_type":"permission_prompt"}' "$AGENT_BUS_CONTROL_ADDR/state"; echo > "$HOME/asked"; exec sleep 50`, withPrompt, "TERM=xterm")
 	pid := s.up("up")
 	s.says("❓ mine")
 	old := s.session()["AGENT_BUS_SESSION_ID"]
@@ -290,7 +290,7 @@ func TestAResetThatFails(t *testing.T) {
 func TestAClaudeThatQuitsBeforeItsReset(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", "until [ -e \"$HOME/quit\" ]; do sleep 0.02; done; exit 0", "")
+	s := o.open("until [ -e \"$HOME/quit\" ]; do sleep 0.02; done; exit 0", "")
 	s.up("up")
 	s.reset("")
 	write(t, filepath.Join(s.home, "quit"), "")
@@ -308,7 +308,7 @@ func TestTheEndDuringAReset(t *testing.T) {
 		t.Run(how2(how), func(t *testing.T) {
 			t.Parallel()
 			o := newOffice(t).whole(t)
-			s := o.open("go", "exec sleep 50", "")
+			s := o.open("exec sleep 50", "")
 			pid := s.up("up")
 			reader := o.client(s.session()["AGENT_BUS_TOKEN"])
 			go reader.Consume(t.Context(), busclient.Read{Inbox: mine, Wait: 30 * time.Second})
@@ -482,7 +482,7 @@ until [ -e "$HOME/quit" ]; do
 [ -e "$HOME/mcp" ] && { rm "$HOME/mcp"; exec 3>&-; n=$((n+1)); start $n; }
 sleep 0.05; done
 exec 3>&-; wait $c`
-	s := o.open("go", tools, "", "RUN_SERVER=deliver", "RUN_RUNTIME=codex", "CLIENT_DIR="+place.Dir)
+	s := o.open(tools, "", "RUN_SERVER=deliver", "RUN_RUNTIME=codex", "CLIENT_DIR="+place.Dir)
 	return &mailed{s, place}
 }
 
@@ -576,7 +576,7 @@ func TestAMessageWhoseConnectorDies(t *testing.T) {
 func TestAResetWhoseToolsServeOn(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", "exec sleep 50", "", "RUN_SERVER=tools serve on")
+	s := o.open("exec sleep 50", "", "RUN_SERVER=tools serve on")
 	pid := s.up("up")
 	reading, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -599,7 +599,7 @@ func TestAStartWithAnOldAgentBus(t *testing.T) {
 	if err := writeProgram(filepath.Join(o.programs, "agent-bus"), "#!/bin/sh\necho 0.0.1\n"); err != nil {
 		t.Fatal(err)
 	}
-	s := o.open("go", "exec sleep 50", "", "RUN_SERVER=run", "AGENT_BUS_NAME=")
+	s := o.open("exec sleep 50", "", "RUN_SERVER=run", "AGENT_BUS_NAME=")
 	if code := s.code(); code != 1 {
 		t.Error("exit code", code)
 	}
@@ -622,7 +622,7 @@ func TestASessionWithTheLaunchersOwnAgentBus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s := o.open("go", `agent-bus --version >"$HOME/tools"; `+ready("asked", "exec sleep 50"), "", "RUN_SERVER=run too", "RUN_OWN="+own)
+	s := o.open(`agent-bus --version >"$HOME/tools"; `+ready("asked", "exec sleep 50"), "", "RUN_SERVER=run too", "RUN_OWN="+own)
 	pid := s.up("asked")
 	has := func() {
 		t.Helper()
@@ -658,7 +658,7 @@ func TestASessionsEndDuringARename(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			o := newOffice(t).whole(t)
-			s := o.open("go", `while [ ! -e "$HOME/end" ]; do sleep 0.02; done`, "", "RUN_READERS=1", "AGENT_BUS_NAME=") // a pinned name is not changed
+			s := o.open(`while [ ! -e "$HOME/end" ]; do sleep 0.02; done`, "", "RUN_READERS=1", "AGENT_BUS_NAME=") // a pinned name is not changed
 			s.up("up")
 			env := s.session()
 			o.fail("/register", 0, stallHow)

@@ -446,7 +446,7 @@ func TestWhatTheEnvironmentSays(t *testing.T) {
 func TestTheTokenInClaudesShell(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
-	s := o.open("go", `env > "$HOME/env"; `+ready("ready", "exec sleep 50"), "", "TERM=xterm", "AGENT_BUS_BIGFILE_DIR=/big")
+	s := o.open(`env > "$HOME/env"; `+ready("ready", "exec sleep 50"), "", "TERM=xterm", "AGENT_BUS_BIGFILE_DIR=/big")
 	s.up("up")
 	s.up("ready")
 	read := func(file string) string { text, _ := os.ReadFile(filepath.Join(s.home, file)); return string(text) }

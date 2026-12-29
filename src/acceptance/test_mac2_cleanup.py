@@ -278,9 +278,8 @@ class Archive(unittest.TestCase):
             return subprocess.CompletedProcess(args, 0, '1.2.3\n' if args[0].name == 'agent-bus-ts' and args[1] != 'web' else '1.2.3\nbuild_info: u@h 2026-01-01 00:00:00 ' + revision + '\n', '')
         self.m.run = run
         self.m.check_archive_build(self.work, '1.2.3', revision)
-        self.assertEqual(len(queries), 8)
+        self.assertEqual(len(queries), 7)
         self.assertIn(('agent-bus-ts', ['mcp', '--version']), queries)
-        self.assertIn(('agent-bus-ts', ['launcher', 'claude', '--version']), queries)
 
     def test_real_typescript_version_answers_are_accepted(self):
         revision = 'a' * 40
@@ -300,7 +299,6 @@ class Archive(unittest.TestCase):
         self.m.run = run
         self.m.check_archive_build(self.work, '1.2.3', revision)
         self.assertEqual(answers['mcp'].splitlines()[0], '1.2.3')
-        self.assertEqual(answers['launcher'].splitlines()[0], '1.2.3')
         self.assertIn('build_info: fixture@host 2026-01-01 00:00:00 ' + revision, answers['web'])
 
     def test_native_archive_of_the_same_version_from_another_revision_is_refused(self):

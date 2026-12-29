@@ -211,9 +211,6 @@ func checkAskAIChannelExecutable(programs string, uid int, resolve func(string) 
 	}
 	dir := filepath.Dir(runner)
 	if _, _, err := stat(filepath.Join(dir, "go.mod")); err == nil {
-		if _, err := askai.CheckProgram(filepath.Join(dir, "launchers", "launcher.ts"), uid, false, resolve, stat); err != nil {
-			return fmt.Errorf("Ask AI refuses the launcher: %w", err)
-		}
 		if _, err := askai.CheckProgram("/usr/bin/bun", uid, true, resolve, stat); err != nil {
 			return fmt.Errorf("the checkout's Claude channel needs /usr/bin/bun: %w", err)
 		}

@@ -103,7 +103,7 @@ mk() { # mk <dir> : a good full archive tree under <dir>/<name>
   for p in agent-bus agent-bus-runner agent-busd agent-bus-admin agent-bus-setup; do
     printf '#!/bin/sh\nprintf "%s\\nbuild_info: u@h 2026-01-01 00:00:00\\n"\n' $v >"$root/$p"; chmod +x "$root/$p"
   done
-  # The compiled TypeScript program answers `mcp --version` and `launcher <runtime> --version` with the version alone,
+  # The compiled TypeScript program answers `mcp --version` with the version alone,
   # and carries its build stamp in its bytes; the stub does both.
   printf '#!/bin/sh\n# u@h 2026-01-01 00:00:00\nprintf "%s\\n"\n' $v >"$root/agent-bus-ts"; chmod +x "$root/agent-bus-ts"
   printf '#!/bin/sh\nexec "$(dirname "$0")/agent-bus" token "$@"\n' >"$root/agent-bus-token"; chmod +x "$root/agent-bus-token"
@@ -143,7 +143,6 @@ case_ ts-stale 'agent-bus-ts mcp reports nothing, source is 1.2.3' 'echo "#!/bin
 case_ ts-comment-only 'agent-bus-ts mcp reports nothing, source is 1.2.3' 'printf "#!/bin/sh\n# 1.2.3 u@h 2026-01-01 00:00:00\n" >agent-bus-ts'
 case_ ts-wrong-answer 'agent-bus-ts mcp reports 9.9.9, source is 1.2.3' 'printf "#!/bin/sh\n# 1.2.3 u@h 2026-01-01 00:00:00\nprintf \"9.9.9\\n\"\n" >agent-bus-ts'
 case_ ts-unstamped 'agent-bus-ts carries no build stamp' 'printf "#!/bin/sh\nprintf \"1.2.3\\n\"\n" >agent-bus-ts'
-case_ ts-launcher-wrong 'agent-bus-ts launcher claude reports 9.9.9, source is 1.2.3' 'printf "#!/bin/sh\n# u@h 2026-01-01 00:00:00\ncase \"$1\" in mcp) echo 1.2.3;; *) echo 9.9.9;; esac\n" >agent-bus-ts'
 # Right stdout, failing exit: the answer of a program that crashed after printing.
 case_ ts-failed 'agent-bus-ts mcp --version failed' 'printf "#!/bin/sh\n# u@h 2026-01-01 00:00:00\nprintf \"1.2.3\\n\"\nexit 1\n" >agent-bus-ts'
 case_ token-failed 'agent-bus-token --version failed' 'printf "#!/bin/sh\nprintf \"1.2.3\\n\"\nexit 1\n" >agent-bus-token'

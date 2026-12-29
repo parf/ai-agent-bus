@@ -52,7 +52,7 @@ required=(
   plugin/skills/add-agent/SKILL.md plugin/skills/create-mount/SKILL.md
   plugin/skills/diagnose-offline-agent/SKILL.md plugin/skills/rotate-secret/SKILL.md
   plugin/skills/set-up-bundled-agent/SKILL.md
-  agent-bus-ts # the compiled MCP face, launcher and web face
+  agent-bus-ts # the compiled MCP, admin MCP and web server
   agent-bus-mcp # starts that binary when Claude uses the release directory as PATH
   launchers/ab-claude launchers/ab-codex launchers/ab-opencode launchers/ab-agy
   internal/version/VERSION LICENSE.md licenses/NOTICE.md INSTALL.md

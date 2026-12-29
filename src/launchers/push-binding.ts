@@ -1,6 +1,4 @@
-// How the launcher puts a push in front of a Codex thread or an OpenCode session, and starts it again after a
-// failed delivery. launcher.ts is a script, so this is the part a test can drive: the real bindThread and
-// bindSession, with the launcher's one holder (J60b).
+// Shared push fixtures for the Codex, OpenCode and agy delivery tests.
 import { agyTransientDelivery, type AgyBinding } from "../mcp/agy.ts";
 import type { Bus } from "../mcp/bus.ts";
 import { label, sidecarMessage } from "../mcp/messages.ts";

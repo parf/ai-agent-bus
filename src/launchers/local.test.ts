@@ -595,17 +595,6 @@ test("session tags are set explicitly, preserved on resume and inherited on rena
   }
 });
 
-test("all launcher entrypoints refuse bad tags by name and advertise grouping", async () => {
-  for (const runtime of ["claude", "codex", "opencode"]) {
-    const bad = Bun.spawn(launcherCommand(runtime, "--tag", "bad tag", "--help"), {env: noBus(), stdout: "pipe", stderr: "pipe"});
-    expect(await bad.exited).toBe(1);
-    expect(await new Response(bad.stderr).text()).toContain('invalid tag "bad tag"');
-    const good = Bun.spawn(launcherCommand(runtime, "--tag", "review,billing", "--help"), {env: noBus(), stdout: "pipe", stderr: "pipe"});
-    expect(await good.exited).toBe(0);
-    expect(await new Response(good.stdout).text()).toContain("--tag");
-  }
-});
-
 test("launcher tags use the protocol vectors and repeatable comma options", async () => {
   const { normalizeTags } = await import("../mcp/tags.ts");
   const { tagOption } = await import("./tags.ts");
@@ -713,8 +702,6 @@ import { automaticBase, claimFork, forkBase } from "./identity.ts";
 import { defaultNameIn } from "../mcp/bus.ts";
 import { numberedName } from "./sessions.ts";
 import { serveControl } from "./control.ts";
-import { noBus } from "./bus-guard.ts";
-import { launcherCommand } from "./launcher-under-test.ts";
 
 test("numbering a name keeps a realm-less name whole", () => {
   expect(numberedName("#claude/ab", 2)).toBe("#claude/ab.2"); // it was "#claude/a.2b"
@@ -888,30 +875,6 @@ test("non-object saved bindings refuse before a resumed identity can be claimed"
   } finally {bindings.close();rmSync(dir,{recursive:true,force:true});}
 });
 
-
-test("launcher version accepts the canonical flag and refuses its retired alias", async () => {
-  for (const runtime of ["claude", "codex", "opencode"]) {
-    for (const args of [["--version"], ["-V"], ["-V", "--version"]]) {
-      const proc = Bun.spawn(launcherCommand(runtime, ...args), { env: noBus(), stdout: "pipe", stderr: "pipe" });
-      const out = new Response(proc.stdout).text(), err = new Response(proc.stderr).text();
-      expect(await proc.exited).toBe(args[0] === "--version" ? 0 : 1);
-      if (args[0] === "--version") expect(await out).toContain("build_info:");
-      else { expect(await err).toContain("use --version"); expect(await out).toBe(""); }
-    }
-  }
-});
-
-test("launcher refuses the retired opencode1 runtime by name", async () => {
-  // opencode1 was removed; the single runtime gate rejects it before anything
-  // else runs, rather than silently falling through to another runtime.
-  for (const args of [["--version"], ["--help"], []]) {
-    const proc = Bun.spawn(launcherCommand("opencode1", ...args), { env: noBus(), stdout: "pipe", stderr: "pipe" });
-    const out = new Response(proc.stdout).text(), err = new Response(proc.stderr).text();
-    expect(await proc.exited).toBe(1);
-    expect(await err).toContain("expected claude, codex, opencode, or agy");
-    expect(await out).toBe("");
-  }
-});
 
 // A Mac user install binds in ~/.local/state/agent-bus (docs/platforms/macos.md):
 // discovery tries it after the system directory, or first for the user

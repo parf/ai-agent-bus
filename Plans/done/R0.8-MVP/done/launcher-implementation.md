@@ -17,7 +17,7 @@ The [launcher contract](../../../../docs/06-launchers.md#smart-launchers) and
 
 ## Automated verification
 
-The full slow smoke runs the [launcher harness](../../../../src/launchers/smoke.ts)
+The full slow smoke runs the [launcher harness](https://github.com/parf/ai-agent-bus/blob/91cd92a51045a5c157f12b16b0acca31b73d8d24/src/launchers/smoke.ts)
 against a real daemon and bundled MCP face, with deterministic Claude and Codex
 runtime fixtures. It checks listing, service responses, ACL refusals, credential
 separation, mapped sockets, session continuation and renaming, concurrent names,

@@ -140,7 +140,7 @@ echo $$ > "$HOME/moved"
 read done`
 	account := transcripts(t)
 	home := strings.TrimPrefix(account, "CLAUDE_CONFIG_DIR=")
-	s := o.open("go", run, "", account, "CLIENT_DIR="+place.Dir)
+	s := o.open(run, "", account, "CLIENT_DIR="+place.Dir)
 	m := &mailed{s, place}
 	pid := s.up("parent")
 	m.send("waiting for the move")
@@ -163,7 +163,7 @@ read done`
 	s.keys.Write([]byte("done\n"))
 	s.code()
 	// The foreground transcript is newer in this fixture.
-	resumed := o.open("go", "exit 0", "", account)
+	resumed := o.open("exit 0", "", account)
 	if args := resumed.args(); !strings.Contains(strings.Join(args, " "), "--resume "+morning) {
 		t.Fatalf("resume by name: %q", args)
 	}

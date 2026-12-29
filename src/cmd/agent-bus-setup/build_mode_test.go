@@ -35,41 +35,35 @@ func TestCheckoutBuildRemovesGroupWriteOnlyInsideTheCheckout(t *testing.T) {
 	checkout := filepath.Dir(src)
 	parent := filepath.Dir(checkout)
 	writeBuildFixture(t, filepath.Join(checkout, ".git"), []byte("gitdir: fixture\n"), 0600)
-	launchers := filepath.Join(src, "launchers")
-	if err := os.Mkdir(launchers, 0755); err != nil {
+	mcp := filepath.Join(src, "mcp")
+	if err := os.Chmod(filepath.Join(mcp, "server.ts"), 0o664); err != nil {
 		t.Fatal(err)
 	}
-	writeBuildFixture(t, filepath.Join(launchers, "launcher.ts"), nil, 0o644)
-	if err := os.Chmod(filepath.Join(launchers, "launcher.ts"), 0o664); err != nil {
-		t.Fatal(err)
-	}
-	for _, dir := range []string{parent, checkout, src, launchers} {
+	for _, dir := range []string{parent, checkout, src, mcp} {
 		if err := os.Chmod(dir, os.ModeSetgid|0o775); err != nil {
 			t.Fatal(err)
 		}
 	}
 	buildUnderPrivateMask(t, src, "./cmd/agent-busd", "")
-	for _, dir := range []string{checkout, src, launchers} {
+	for _, dir := range []string{checkout, src, mcp} {
 		checkBuildMode(t, dir, ".", os.ModeSetgid|0o755)
 	}
-	checkBuildMode(t, launchers, "launcher.ts", 0o644)
+	checkBuildMode(t, mcp, "server.ts", 0o644)
 	checkBuildMode(t, parent, ".", os.ModeSetgid|0o775)
 }
 
-func TestCheckoutBuildDoesNotFollowLauncherSymlinks(t *testing.T) {
-	for _, name := range []string{"launchers", "launchers/launcher.ts"} {
+func TestCheckoutBuildDoesNotFollowMCPSymlinks(t *testing.T) {
+	for _, name := range []string{"mcp", "mcp/server.ts"} {
 		t.Run(filepath.Base(name), func(t *testing.T) {
 			src := buildModeFixture(t)
 			writeBuildFixture(t, filepath.Join(src, "../.git"), []byte("gitdir: fixture\n"), 0600)
 			link := filepath.Join(src, name)
-			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+			outside := filepath.Join(t.TempDir(), filepath.Base(link))
+			if err := os.Rename(link, outside); err != nil {
 				t.Fatal(err)
 			}
-			outside := t.TempDir()
 			want := os.FileMode(0o775)
-			if name != "launchers" {
-				outside = filepath.Join(outside, "launcher.ts")
-				writeBuildFixture(t, outside, nil, 0o644)
+			if name != "mcp" {
 				want = 0o664
 			}
 			if err := os.Chmod(outside, want); err != nil {
@@ -81,7 +75,7 @@ func TestCheckoutBuildDoesNotFollowLauncherSymlinks(t *testing.T) {
 			cmd := exec.Command("bash", filepath.Join(src, "build.sh"))
 			out, err := cmd.CombinedOutput()
 			if err == nil || !bytes.Contains(out, []byte("checkout trust: refusing a symbolic link")) {
-				t.Fatalf("the build did not refuse the launcher link: %v, %s", err, out)
+				t.Fatalf("the build did not refuse the MCP link: %v, %s", err, out)
 			}
 			checkBuildMode(t, filepath.Dir(outside), filepath.Base(outside), want)
 		})

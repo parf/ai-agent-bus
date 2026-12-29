@@ -36,7 +36,6 @@ export class RestartBackoff {
 // How long an armed reset waits for the face to say its reply is written, and
 // how long the launcher then lets the runtime read it before stopping the TUI.
 export const RESET_ARM_MS = 10_000;
-export const RESET_GRACE_MS = 1_000;
 export const RESET_BUS_MS = 3_000; // for the bus to answer before a reset is accepted; the clients wait 10 s for the whole
 export const RESET_REASON_MAX = 200;
 

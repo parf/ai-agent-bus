@@ -37,8 +37,6 @@ normalize_checkout() {
     secure_directory src || return
     secure_directory src/mcp || return
     secure_file src/mcp/server.ts || return
-    secure_directory src/launchers || return
-    secure_file src/launchers/launcher.ts || return
     for path in src/checkout-trust.sh src/checkout-trust-hook.sh src/agent-bus-runner src/agent-bus; do
         if [ -e "$path" ] || [ -L "$path" ]; then
             secure_file "$path" || return

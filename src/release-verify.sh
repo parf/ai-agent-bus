@@ -117,7 +117,7 @@ for archive in "$@"; do
     fi
   done
   # The compiled TypeScript parts are one program, run under its first argument:
-  # `mcp --version` and `launcher <runtime> --version` answer the release version
+  # `mcp --version` answers the release version
   # alone; `web --version` also includes the build stamp. Where the program
   # cannot run, its bytes are read as the Go programs' are. Either way this
   # verifier checks the build stamp in the binary.
@@ -127,16 +127,13 @@ for archive in "$@"; do
   else
     if [ "$os" = darwin ] && ! darwin_header "$ts"; then bad "agent-bus-ts is not a Mach-O binary for $arch"; fi
     if [ $native = yes ]; then
-      for ask in "mcp" "launcher claude"; do
-        # The exit status is the program's own, not a pipe's: a failed query is a failure whatever it printed.
-        # shellcheck disable=SC2086
-        if out=$("$ts" $ask --version 2>/dev/null); then
-          got=$(sed -n 1p <<<"$out")
-          [ "$got" = "$want" ] || bad "agent-bus-ts $ask reports ${got:-nothing}, source is $want"
-        else
-          bad "agent-bus-ts $ask --version failed"
-        fi
-      done
+      # The exit status is the program's own, not a pipe's: a failed query is a failure whatever it printed.
+      if out=$("$ts" mcp --version 2>/dev/null); then
+        got=$(sed -n 1p <<<"$out")
+        [ "$got" = "$want" ] || bad "agent-bus-ts mcp reports ${got:-nothing}, source is $want"
+      else
+        bad "agent-bus-ts mcp --version failed"
+      fi
     else
       grep -aqF "$want" "$ts" 2>/dev/null || bad "agent-bus-ts does not carry version $want"
     fi

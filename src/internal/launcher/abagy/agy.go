@@ -1,6 +1,4 @@
-// Package abagy is ab-agy in Go: the same names, locks and session files as the
-// TypeScript launcher's, so one can go back to that one at any time. `agent-bus
-// launcher agy` runs it, and so does ab-agy-go, without the rest of agent-bus.
+// Package abagy implements `agent-bus launcher agy`.
 package abagy
 
 import (

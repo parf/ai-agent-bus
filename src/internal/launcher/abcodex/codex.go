@@ -1,5 +1,4 @@
-// Package abcodex is ab-codex in Go. It has the names, locks and session files of
-// the launcher before it, so one can go back at any time.
+// Package abcodex implements `agent-bus launcher codex`.
 package abcodex
 
 import (

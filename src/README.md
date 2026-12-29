@@ -2,7 +2,7 @@
 
 📌 **TL;DR:**
 - **Problem:** to work on the bus you need to know where each part lives and how to run a node of your own safely.
-- **Outcome:** this checkout contains Go programs and internal packages for the daemon, CLI, installer and token program, and TypeScript on Bun for the MCP face, launchers and web face.
+- **Outcome:** this checkout contains Go programs and internal packages for the daemon, CLI, launchers, installer and token program, and TypeScript on Bun for MCP and the web face.
 - **Start:** [three terminals](#try-this-first) give you a daemon, an agent and a caller in a few minutes.
 
 ## Why you'd want it
@@ -90,9 +90,9 @@ A queue needs nobody reading when it is sent; the consumer may start later:
 ### Build and check
 
 - Build requirements and version output follow [setup § build information](../.claude/docs/deployment.md#build-information); release numbering follows [working rules § versioning](../.claude/docs/versioning.md#lines).
-- With an output-directory argument, the build also bundles the MCP face and launchers with Bun, copies the web face's sources and unit (no tests), the release version, license and standalone install guide, and exposes launcher entry points at the output root.
+- With an output-directory argument, the build also bundles MCP, admin MCP and the web face with Bun, copies the web face's sources and unit (no tests), the release version, license and standalone install guide, and exposes launcher entry points at the output root.
 - `package.sh` adds the exact artifact manifest and produces the supported tar archive plus its portable SHA-256 file.
-- Source launchers require Bun and the selected AI runtime; the checkout dashboard uses `/usr/bin/bun`. Release archives compile the TypeScript faces into `agent-bus-ts` and need no Bun or Node at runtime.
+- The launcher scripts require the built `agent-bus` and the selected AI runtime. The checkout dashboard uses `/usr/bin/bun`. Release archives compile the TypeScript faces into `agent-bus-ts` and need no Bun or Node at runtime.
 
 ```sh
 bash ./build.sh       # build every Go program with build information

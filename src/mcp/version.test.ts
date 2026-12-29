@@ -6,7 +6,6 @@ const root=join(import.meta.dir,"..");
 for (const [name,args] of [
  ["MCP",["mcp/server.ts","--version"]],
  ["web",["web/server.ts","--version"]],
- ["launcher",["launchers/launcher.ts","claude","--version"]],
 ] as const) test(`${name} version credits the author after release/build`,()=>{
  const runArgs=name==="web" ? ["server.ts","--version"] : [...args];
  const cwd=name==="web" ? join(root,"web") : root;

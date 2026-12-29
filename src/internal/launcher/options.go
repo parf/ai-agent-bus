@@ -2,9 +2,7 @@
 // the account, which session it resumes with which arguments, the name a session
 // gets by itself, and the settings, environment and bus tools of Claude. It also
 // runs the session: its locks, its name on the bus, and Claude in the terminal
-// (Claim.Begin, Foreground.Run). Until the Go launcher is complete the
-// TypeScript one in src/launchers decides the same way, and testdata/examples.json
-// holds what that one makes of each case.
+// (Claim.Begin, Foreground.Run).
 package launcher
 
 import (

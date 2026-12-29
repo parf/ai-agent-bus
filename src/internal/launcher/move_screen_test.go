@@ -57,7 +57,7 @@ func TestAResetOntoAnotherAccount(t *testing.T) {
 			write(t, filepath.Join(home, ".claude"+n, "plugins/installed_plugins.json"), `{"plugins":{"agent-bus@agent-bus-local":[{}]}}`)
 		}
 	}
-	s := o.open("go", `echo "$CLAUDE_CONFIG_DIR $REALTY_ACCOUNT $RG_ACCOUNT" >"$HOME/account"; exec sleep 50`, `exec "$@" -4 --descr "work, account claude-4"`,
+	s := o.open(`echo "$CLAUDE_CONFIG_DIR $REALTY_ACCOUNT $RG_ACCOUNT" >"$HOME/account"; exec sleep 50`, `exec "$@" -4 --descr "work, account claude-4"`,
 		"CLAUDE_CONFIG_DIR="+filepath.Join(home, ".claude"), "REALTY_ACCOUNT=claude-4", "RG_ACCOUNT=claude-4", "TERM=xterm")
 	pid := s.up("up")
 	is := func(what, n, glyph string) {

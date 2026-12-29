@@ -102,12 +102,12 @@ class Selection(unittest.TestCase):
                     self.assertEqual([name for name in alone if order(both[name]) < order(alone[name])], [])
 
     def test_a_landing_that_changes_the_mcp_code_runs_the_faces_own_tests_whole(self):
-        for path, whole in (('src/mcp/server.ts', ['face_tests']), ('src/mcp/face.test.ts', ['face_tests']), ('src/launchers/native-config.ts', []),
+        for path, whole in (('src/mcp/server.ts', ['face_tests']), ('src/mcp/face.test.ts', ['face_tests']), ('src/launchers/bus-guard.ts', []),
                             ('src/internal/core/core.go', [])):
             with self.subTest(path=path):
                 p = self.plan([path], 'fast')
                 self.assertEqual((p['whole'], p['checks']['face_tests'], p['checks']['mcp_rpc']), (whole, 'normal' if whole else 'skip', 'fast'))
-        self.assertEqual(self.plan(['src/launchers/native-config.ts'])['checks']['face_tests'], 'normal')
+        self.assertEqual(self.plan(['src/launchers/bus-guard.ts'])['checks']['face_tests'], 'normal')
 
     def test_an_agent_change_runs_setups_bundle_contract(self):
         # An agent file setup's bundle contract does not list makes setup refuse the release archive,
@@ -604,35 +604,13 @@ class Selection(unittest.TestCase):
         def changed(old, new):
             self.assertEqual(text.count(old), 1, old)
             return wrong_daemon_shards(text.replace(old, new))
-        self.assertEqual(changed('mcp_rename samples tls_port)\nsmoke', 'mcp_rename samples)\nsmoke'), ([], ['tls_port']))
+        self.assertEqual(changed('mcp_push samples tls_port)\nsmoke', 'mcp_push samples)\nsmoke'), ([], ['tls_port']))
         self.assertEqual(changed('DAEMON_SHARDS=(core', 'DAEMON_SHARDS=(agent_sms core'), (['agent_sms'], []))
         for line in ('curl "http://127.0.0.1:$((PORT+1))/"', 'ab alice@srv1 status', 'out=$(ab alice@srv1 status)', 'curl --unix-socket "$D/bus.sock" x'):
             with self.subTest(line=line):
                 self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ' + line + '\n'), ([], ['agent_sms']))
         self.assertEqual(changed('mcp_rpc_body() {\n', 'mcp_rpc_body() {\n  mcp_names\n'), ([], ['mcp_rpc']))
         self.assertEqual(changed('agent_sms() {\n', 'agent_sms() {\n  ok_exit "a tok or an ab in a title" 0   # $PORT\n'), ([], []))
-
-    def test_the_launcher_parts_have_every_runtime_once_and_are_chosen_together(self):
-        def parts(text):
-            called = re.findall(r'^(\w+)\(\) \{ mcp_face "[^"]+" mcp_launcher_body ([\w,]+); \}$', text, re.M)
-            return [name for name, _ in called], sorted(r for _, runtimes in called for r in runtimes.split(','))
-        known = re.search(r'^const RUNTIMES = (\[.+?\]) as const', (ROOT/'src/launchers/smoke.ts').read_text(), re.M)
-        text = lists.smoke_text()
-        names, runtimes = parts(text)
-        self.assertEqual(runtimes, sorted(json.loads(known[1])))
-        body = re.search(r'^mcp_launcher_body\(\) \{.*?^\}', text, re.M | re.S)[0]
-        self.assertRegex(body, r'timeout 120 env TEST_RUNTIME_ONLY="\$1" [^|;]*\bbun run launchers/smoke\.ts')  # or each part runs everything
-        for old, new in (('mcp_launcher_body opencode;', 'mcp_launcher_body codex;'), ('mcp_launcher_body claude;', 'mcp_launcher_body claude,codex;')):
-            self.assertEqual(text.count(old), 1, old)
-            self.assertNotEqual(parts(text.replace(old, new))[1], runtimes)
-        for mode in ('fast', 'normal', 'slow'):
-            for path in ('src/launchers/launcher.ts', 'src/launchers/smoke.ts', 'src/launchers/ab-claude', 'src/mcp/bus.ts', 'src/internal/core/core.go', 'docs/README.md'):
-                with self.subTest(mode=mode, path=path):
-                    checks = self.plan([path], mode)['checks']
-                    levels = {checks.get(name) for name in names}
-                    self.assertEqual(len(levels), 1, levels)
-                    if mode != 'fast' and path.startswith('src/launchers/'):
-                        self.assertEqual(levels, {mode})
 
     def test_split_go_checks_keep_the_original_selection_for_every_subsystem(self):
         for mode in ('fast', 'normal', 'slow'):

@@ -1,6 +1,5 @@
 import { Bus, BusError, defaultName, defaultNameIn, withOwnerACL, runtimeTags } from "../mcp/bus.ts";
 import { normalizeTags } from "../mcp/tags.ts";
-import { sleep } from "../mcp/push.ts";
 import { Bindings, numberedName, sameBase, type Session } from "./sessions.ts";
 import { nameLock, takeOverName } from "./take-over.ts";
 
@@ -80,24 +79,6 @@ export async function claimIdentity(owner: Bus, bindings: Bindings, base: string
       if (!keepLabelLock) bindings.unlock(`label:${label}`);
       name = numberedName(base, ++number);
       records = await owner.ls();
-    }
-  }
-}
-
-export async function releaseIdle(owner: Bus, name: string): Promise<string> {
-  // Aborting the client read can finish before the daemon releases its waiter.
-  // Retry only that short cancellation window; never discard a backlog.
-  for (let i = 0; ; i++) {
-    try { await owner.unregister(name); return `released ${name}`; }
-    catch (e) {
-      if (e instanceof BusError && e.status === 404) return `released ${name}`;
-      if (e instanceof BusError && e.status === 409 && i < 25) {
-        const record = (await owner.ls()).find(r => r.name === name);
-        // The cancellation can finish between the refusal and this listing.
-        // An empty, now-idle record still needs the conditional retry.
-        if (record && !record.queued) { await sleep(20); continue; }
-      }
-      return `kept ${name}: ${e instanceof Error ? e.message : e}`;
     }
   }
 }

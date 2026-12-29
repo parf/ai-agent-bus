@@ -31,7 +31,7 @@ const provider = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
 // Do not seed feature flags, authentication state or channel availability.
 writeFileSync(join(home, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, theme: "dark", customApiKeyResponses: { approved: ["fixture-only"], rejected: [] }, projects: { [cwd]: { hasTrustDialogAccepted: true } } }));
 const env = {
-  PATH: process.env.PATH!, HOME: home, TERM: "xterm-256color", LANG: "C.UTF-8", AB_LAUNCHER: "old",
+  PATH: process.env.PATH!, HOME: home, TERM: "xterm-256color", LANG: "C.UTF-8",
   XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: join(home, "cache"),
   ANTHROPIC_BASE_URL: `http://127.0.0.1:${provider.port}`, ANTHROPIC_API_KEY: "fixture-only",
   ANTHROPIC_MODEL: "claude-sonnet-4-6", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",

@@ -39,7 +39,7 @@ func TestAStartWithoutABus(t *testing.T) {
 			cwd, _ := os.Getwd()
 			cwd, _ = filepath.EvalSymlinks(cwd)
 			claude := strings.ReplaceAll(c.claude, "$T", "$HOME/.claude/projects/"+filepath.Base(ProjectDir("", cwd)))
-			s := o.open("go", claude, c.shell, append([]string{"RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR="}, c.more...)...)
+			s := o.open(claude, c.shell, append([]string{"RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR="}, c.more...)...)
 			if code := s.code(); code != c.code {
 				t.Error("exit code", code, s.said())
 			}
@@ -73,7 +73,7 @@ func TestAStartWithoutABus(t *testing.T) {
 	}
 	t.Run("a signal", func(t *testing.T) {
 		t.Parallel()
-		s := newOffice(t).open("go", "exec sleep 50", "", "RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR=")
+		s := newOffice(t).open("exec sleep 50", "", "RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR=")
 		s.up("up")
 		s.cmd.Process.Signal(syscall.SIGTERM)
 		if code := s.code(); code != 143 || s.alive() {
@@ -111,7 +111,7 @@ func TestABusThatIsDownIsNotNone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s := newOffice(t).open("go", "", "", "RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR=", "XDG_RUNTIME_DIR="+run, "AB_GO_TEST_HOST_XDG_RUNTIME_DIR="+os.Getenv("AB_GO_TEST_HOST_XDG_RUNTIME_DIR"))
+			s := newOffice(t).open("", "", "RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR=", "XDG_RUNTIME_DIR="+run, "AB_GO_TEST_HOST_XDG_RUNTIME_DIR="+os.Getenv("AB_GO_TEST_HOST_XDG_RUNTIME_DIR"))
 			if code := s.code(); (code == 0) != (what == "no socket") {
 				t.Error("exit code", code)
 			}
@@ -163,7 +163,7 @@ func TestTheBusIsAskedBeforeAServerStarts(t *testing.T) {
 	t.Parallel()
 	o := newOffice(t).whole(t)
 	o.fail("/status", 0, refusedHow)
-	s := o.open("go", "exit 0", "", "RUN_SERVER=run")
+	s := o.open("exit 0", "", "RUN_SERVER=run")
 	if code := s.code(); code != 1 {
 		t.Error("exit code", code)
 	}

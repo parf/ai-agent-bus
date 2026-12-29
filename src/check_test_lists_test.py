@@ -144,24 +144,16 @@ class TestLists(unittest.TestCase):
         self.assertEqual(self.names(self.fast(drop)), ["launchers/terminal.test.ts", "mcp/push.test.ts", "launchers/new.test.ts"])
 
     def test_a_file_split_by_pattern_needs_every_part(self):
-        def halve(smoke_map, _):
-            rows = smoke_map["fast"]["mcp_rpc"]
-            rows.remove(next(e for e in rows if "-t" in e["argv"] and e["argv"][-1].startswith("^(?!")))
-        self.assertEqual(self.names(self.fast(halve)), ["launchers/native-launcher.test.ts"])
+        file = "launchers/split.test.ts"
+        parts = ["a b|c", "d", "^(?!.*(a b|c|d))"]
+        def covered(patterns):
+            rows = [{"argv": ["bun", "test", file, "-t", p]} for p in patterns]
+            return checker.fast_whole({"fast": {"mcp_rpc": rows}})
+        self.assertIn(file, covered(parts))
+        for n in range(len(parts)):
+            self.assertNotIn(file, covered(parts[:n] + parts[n + 1:]))
+        self.assertNotIn(file, covered(["a b", *parts[1:]]))
 
-        def narrow(smoke_map, _):
-            entry = next(e for e in smoke_map["fast"]["mcp_rpc"] if "-t" in e["argv"] and not e["argv"][-1].startswith("^"))
-            entry["argv"][-1] = entry["argv"][-1].split("|")[0]
-        self.assertEqual(self.names(self.fast(narrow)), ["launchers/native-launcher.test.ts"])
-
-    def test_each_part_of_a_split_file_counts(self):
-        def parts(smoke_map):
-            return [e for e in smoke_map["fast"]["mcp_rpc"] if "-t" in e["argv"] and not e["argv"][-1].startswith("^")]
-        count = len(parts(self.real()[1]))
-        self.assertGreater(count, 1)
-        for n in range(count):
-            gone = self.fast(lambda m, _: m["fast"]["mcp_rpc"].remove(parts(m)[n]))
-            self.assertEqual(self.names(gone), ["launchers/native-launcher.test.ts"])
         rest = "^(?!.*(a b|c|d))"
         for seen, whole in (({"a b|c", "d"}, True), ({"a b", "c"}, False), ({"a", "b|c|d"}, False), ({"a b|c", "^d"}, False)):
             self.assertEqual(checker.nothing_between(rest, seen | {rest}), whole, seen)

@@ -45,7 +45,7 @@ func TestACrashOnATerminal(t *testing.T) {
 		t.Run(how, func(t *testing.T) {
 			t.Parallel()
 			o := newOffice(t).whole(t)
-			s := o.open("go", once+how, withPrompt, "RUN_RESTART=1")
+			s := o.open(once+how, withPrompt, "RUN_RESTART=1")
 			s.says("\x1b[<u")
 			s.says(mine + " exited (" + says + "); restarting in 0.1s (attempt 1/10)")
 			for end := time.Now().Add(20 * time.Second); !s.alive(); time.Sleep(10 * time.Millisecond) {
@@ -75,7 +75,7 @@ func TestACrashOnATerminal(t *testing.T) {
 	} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
-			s := newOffice(t).whole(t).open("go", c.claude, c.shell, "RUN_RESTART="+c.restart)
+			s := newOffice(t).whole(t).open(c.claude, c.shell, "RUN_RESTART="+c.restart)
 			if code := s.code(); code != c.code {
 				t.Error("exit code", code)
 			}
@@ -98,7 +98,7 @@ func TestTheEndOfAWaitToRestart(t *testing.T) {
 			if what == "its server" {
 				env = append(env, "RUN_SERVER=run")
 			}
-			s := o.open("go", "exit 3", "", env...)
+			s := o.open("exit 3", "", env...)
 			s.says("restarting in 1m (attempt 1/10)")
 			if l, err := OpenLocks(Bindings{dir: o.dir}); err != nil {
 				t.Fatal(err)
@@ -115,7 +115,7 @@ func TestTheEndOfAWaitToRestart(t *testing.T) {
 				want = 143
 			case "a take-over":
 				handsOver(t)
-				next := o.open("go", "exec sleep 50", `exec "$@" --fresh --take-over`)
+				next := o.open("exec sleep 50", `exec "$@" --fresh --take-over`)
 				next.up("up")
 				defer func() { next.cmd.Process.Signal(syscall.SIGTERM); next.code(); next.left() }()
 			}
@@ -256,7 +256,7 @@ func TestAProgramThatIsAwayForAMoment(t *testing.T) {
 		if plain {
 			env, before = []string{"RUN_PLAIN=1", "AGENT_BUS_TOKEN=", "AGENT_BUS_ADDR="}, `exec "$@" --restart`
 		}
-		s := newOffice(t).whole(t).open("go", `[ -e "$HOME/crashed" ] && exit 0; echo > "$HOME/crashed"; mv "$HOME/claude" "$HOME/new"; exit 3`, before, env...)
+		s := newOffice(t).whole(t).open(`[ -e "$HOME/crashed" ] && exit 0; echo > "$HOME/crashed"; mv "$HOME/claude" "$HOME/new"; exit 3`, before, env...)
 		s.says("it did not start: ")
 		if err := os.Rename(filepath.Join(s.home, "new"), filepath.Join(s.home, "claude")); err != nil {
 			t.Fatal(err)

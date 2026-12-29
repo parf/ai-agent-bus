@@ -122,7 +122,7 @@ SHARDS=(npm_container go_unit distro_install go_release light_client
   core go_checks go_packages npm_pack agent_pack agent_packages process_titles readers call_damage reply_to script_inbox
   script_done script_confined listing backlog ttl full_queue enrolment restart
   orphans transfer corrupt_pair supervisor
-  mcp_rpc mcp_smoke mcp_push mcp_codex mcp_launcher mcp_launcher_codex mcp_launcher_opencode mcp_rename launcher_go face_tests web_ts runner_web samples tls_port
+  mcp_rpc mcp_smoke mcp_push mcp_codex launcher_go face_tests web_ts runner_web samples tls_port
   client_python client_rust client_php client_typescript client_java client_go client_examples agent_guide
   agent_slack agent_telegram agent_nc_talk agent_discord agent_server_info agent_debug agent_systemd agent_git agent_logwatch agent_sessions agent_ai agent_sms agent_voyage agent_bedrock agent_linear agent_speech agent_db agent_qdrant agent_rag agent_webhook agent_fetch agent_smtp agent_imap agent_filescan agent_dbsync agent_subscriptions container_image install_md agent_eventlog)
 if [ -n "$SHARD" ]; then
@@ -137,7 +137,7 @@ fi
 # disjoint range of fifteen ports from PORT. Any other shard gets neither, and PORT is unset there, so a check that
 # reads it stops with its name. smoke_select_test.py traces what each shard uses and fails when this list is wrong.
 DAEMON_SHARDS=(core readers call_damage reply_to script_inbox script_done script_confined listing backlog ttl full_queue
-  enrolment restart orphans transfer corrupt_pair supervisor mcp_smoke mcp_push mcp_launcher mcp_launcher_codex mcp_launcher_opencode mcp_rename samples tls_port)
+  enrolment restart orphans transfer corrupt_pair supervisor mcp_smoke mcp_push samples tls_port)
 smoke_shard_has_daemon() { case " ${DAEMON_SHARDS[*]} " in *" $1 "*) ;; *) return 1 ;; esac; }
 # When PORT is unset, reserve the span under a lock held until every shard
 # exits (smoke-port.sh).
@@ -4123,17 +4123,13 @@ mcp_rpc_body() {
     ok_exit "MCP standalone typecheck" "$rc"
     mcp_rpc_run "rpc unit tests" \
         ../launchers/restart.test.ts ../launchers/no-bus-restart.test.ts ../launchers/sessions.test.ts \
-        ../launchers/plugin-steps.test.ts rpc.test.ts person.test.ts \
+        rpc.test.ts person.test.ts \
         messages.test.ts catalogue.test.ts ../launchers/local.test.ts \
         ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts \
         adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts \
         resources.test.ts ../launchers/held.test.ts ../launchers/review-settings.test.ts \
-        ../launchers/smoke-rows.test.ts ../launchers/claude-trust.test.ts ../launchers/claude-launch.test.ts \
-        ../launchers/accounts.test.ts ../launchers/agy.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts \
+        ../launchers/agy.test.ts pin.test.ts bigfile-fence.test.ts bus.test.ts canonical-args.test.ts \
         inbox.test.ts tags.test.ts tool-access.test.ts version.test.ts session-image.test.ts admin-mcp.test.ts
-    # The real-launcher fixtures have their own deadline so a busy gate can
-    # finish the other RPC checks even when starting those processes is slow.
-    mcp_rpc_run "Terminal launcher tests" ../launchers/native-launcher.test.ts
 }
 mcp_smoke_body() {
     mcp_names
@@ -4161,21 +4157,6 @@ mcp_codex_body() {
     echo "$out" | sed 's/^/  /'
     ok_exit "codex adapter smoke" $rc
 }
-# One part for each runtime, each with its own 120 s.
-mcp_launcher_body() { # the runtime
-    out=$(timeout 120 env TEST_RUNTIME_ONLY="$1" AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN \
-          AGENT_BUS_NAME=$OWNER LAUNCHER_BUILD=$D TEST_MAPPED_SOCKET=$D/user-$(id -un).sock bun run launchers/smoke.ts 2>&1)
-    rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "installed launcher smoke, $1" $rc
-}
-mcp_rename_body() {
-    out=$(timeout 120 env AGENT_BUS_ADDR=$D/bus.sock AGENT_BUS_TOKEN=$TOKEN \
-          AGENT_BUS_NAME=$OWNER LAUNCHER_BUILD=$D bun run launchers/rename-smoke.ts 2>&1)
-    rc=$?
-    echo "$out" | sed 's/^/  /'
-    ok_exit "coordinated launcher rename" $rc
-}
 mcp_rpc() { mcp_face "rpc unit tests" mcp_rpc_body; }
 # Too long for the fast set: a landing that changes src/mcp runs it here, after the fast checks.
 face_tests_body() { mcp_rpc_run "the MCP face's own tests" face.test.ts; }
@@ -4183,10 +4164,6 @@ face_tests() { mcp_face "its own tests" face_tests_body; }
 mcp_smoke() { mcp_face "mcp smoke" mcp_smoke_body; }
 mcp_push() { mcp_face "claude push" mcp_push_body; }
 mcp_codex() { mcp_face "codex adapter" mcp_codex_body; }
-mcp_launcher() { mcp_face "installed launcher, claude" mcp_launcher_body claude; }
-mcp_launcher_codex() { mcp_face "installed launcher, codex" mcp_launcher_body codex; }
-mcp_launcher_opencode() { mcp_face "installed launcher, opencode" mcp_launcher_body opencode; }
-mcp_rename() { mcp_face "coordinated launcher rename" mcp_rename_body; }
 # go_unit has these under -race; here a landing gets their fast part with a clock of its own.
 launcher_go() {
     sec "the Go launchers"

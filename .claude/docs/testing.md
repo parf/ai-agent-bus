@@ -66,8 +66,7 @@ A launcher, a runner, the CLI or an MCP server without an address looks for this
 
 | What the test starts | What keeps it on its bus |
 |---|---|
-| a launcher, `launcherCommand(…)` in `src/launchers/launcher-under-test.ts` | [the guard](../../src/launchers/bus-guard.ts), with the environment from `onBus` or `noBus`: it refuses, before anything connects, when the start would reach another bus than the one in `AB_TEST_BUS` |
-| a launcher or `agent-bus` from a build, or by its name in a test session's shell | the same guard in front of each: `guardedBuild`, `guardedPath` |
+| a launcher or `agent-bus` from a build, or by its name in a test session's shell | [the guard](../../src/launchers/bus-guard.ts) in front of each (`guardedBuild`, `guardedPath`) refuses a start that would reach a bus outside `AB_TEST_BUS` |
 | the MCP server or the light client's connector: `faceCommand(…)` in `src/mcp/face-under-test.ts`, or `server.ts` itself | the same check, before the start, `ownBus(env)`; or the start itself names the scratch address |
 | the person-mode MCP server that searches by itself | `withInstalled(…)` in `src/mcp/person.test.ts`: a root of its own with a scratch folder at `/run/agent-bus` |
 | a Go test binary, and copies of itself | `api.BlockHostSocketsForTests()` in an `init` or `TestMain` of its package |

@@ -1,9 +1,4 @@
-// Package abclaude is ab-claude in Go: the same names, locks and session files as
-// the TypeScript launcher's, so one can go back to that one at any time. `agent-bus
-// launcher claude` runs it, and so does ab-claude-go, without the rest of agent-bus.
-//
-// What it cannot do yet it refuses, and names the TypeScript launcher. Its sessions get the
-// light client and never another one.
+// Package abclaude implements `agent-bus launcher claude`.
 package abclaude
 
 import (

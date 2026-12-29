@@ -80,7 +80,6 @@ function liveLauncher(pid: number): boolean {
   try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("launcher"); } catch { return true; }
 }
 
-// Internal launcher helper, bundled with launcher.js; no command added to PATH.
 export class Terminal {
   // A launcher started inside another launcher's session leaves the outer
   // launcher's tab, title and window name alone.

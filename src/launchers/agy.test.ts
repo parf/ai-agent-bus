@@ -673,9 +673,6 @@ describe("control /bind and pushBinders bindAgy", () => {
     expect(AGY_SHARED_LOGIN_WARNING).toBe("account 2 shares account 1's agy login; -2 separates config and sessions only");
     expect(agyAccountHome("1", {}, "/home/u")).toEqual({ home: undefined });
     expect(agyAccountHome("1", { AGY_HOME: "/x/agy" }, "/home/u")).toEqual({ home: "/x/agy" });
-    // The launcher shows the warning on every -2 start.
-    const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
-    expect(launcher).toMatch(/const chosenHome = agyAccountHome\("2", process\.env\);[\s\S]{0,200}if \(chosenHome\.warning\) warn\(chosenHome\.warning\);/);
   });
 });
 

@@ -14,7 +14,6 @@ const parts: Record<string, () => Promise<unknown>> = {
   "agent-bus-mcp": () => import("./mcp/server.ts"),
   "agent-bus-web": async () => (await import("./web/server.ts")).main(),
   "agent-bus-admin-mcp": async () => (await import("./mcp/admin-mcp.ts")).main(),
-  "agent-bus-launcher": () => import("./launchers/launcher.ts"),
 };
 
 // A compiled binary's argv[1] is its own embedded path; argv0 is the name run.

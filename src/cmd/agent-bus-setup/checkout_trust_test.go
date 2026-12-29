@@ -11,7 +11,7 @@ import (
 
 func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	repo, git := checkoutTrustFixture(t)
-	const launcher = "src/launchers/launcher.ts"
+	const runner = "src/agent-bus-runner"
 	mode := func(root, name string) os.FileMode {
 		t.Helper()
 		info, err := os.Lstat(filepath.Join(root, name))
@@ -22,8 +22,8 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	}
 	rewrite := func(content string) {
 		t.Helper()
-		writeBuildFixture(t, filepath.Join(repo, launcher), []byte(content), 0o644)
-		git("add", launcher)
+		writeBuildFixture(t, filepath.Join(repo, runner), []byte(content), 0o755)
+		git("add", runner)
 		git("commit", "-qm", content)
 	}
 	// Prove the fixture's real merge reproduces the problem before installing hooks.
@@ -31,8 +31,8 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	rewrite("unprotected change")
 	git("checkout", "-q", "main")
 	git("merge", "--ff-only", "-q", "unprotected")
-	if got := mode(repo, launcher); got != 0o664 {
-		t.Fatalf("unprotected umask-002 merge mode = %#o, want 0664", got)
+	if got := mode(repo, runner); got != 0o775 {
+		t.Fatalf("unprotected umask-002 merge mode = %#o, want 0775", got)
 	}
 
 	installTrustHooks(t, repo)
@@ -45,7 +45,7 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	for _, hook := range []string{"post-merge", "post-checkout", "post-rewrite", "post-index-change", "post-commit", "agent-bus-checkout-trust"} {
 		checkBuildMode(t, repo, ".git/hooks/"+hook, 0o755)
 	}
-	for _, name := range []string{".", "src", "src/launchers", "src/agent-bus", "src/agent-bus-runner", launcher} {
+	for _, name := range []string{".", "src", "src/agent-bus", runner} {
 		if got := mode(repo, name); got&0o022 != 0 {
 			t.Errorf("Ask AI trust check FAIL on %s after hook install: %#o", name, got)
 		}
@@ -54,8 +54,8 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	git("checkout", "-qb", "protected")
 	rewrite("protected change")
 	git("checkout", "-q", "main")
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after checkout: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after checkout: runner mode %#o", got)
 	}
 	// A merge need not rewrite an already group-writable MCP directory.
 	for path, perm := range map[string]os.FileMode{"src/mcp": 0o775, "src/mcp/server.ts": 0o664} {
@@ -66,48 +66,48 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	git("merge", "--ff-only", "-q", "protected")
 	checkBuildMode(t, repo, "src/mcp", 0o755)
 	checkBuildMode(t, repo, "src/mcp/server.ts", 0o644)
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after merge: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after merge: runner mode %#o", got)
 	}
-	if err := os.Chmod(filepath.Join(repo, launcher), 0o664); err != nil {
+	if err := os.Chmod(filepath.Join(repo, runner), 0o775); err != nil {
 		t.Fatal(err)
 	}
 	git("commit", "--amend", "-qm", "rewritten")
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after rewrite: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after rewrite: runner mode %#o", got)
 	}
 	git("reset", "--hard", "unprotected")
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after reset --hard: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after reset --hard: runner mode %#o", got)
 	}
 	git("cherry-pick", "protected")
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after cherry-pick: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after cherry-pick: runner mode %#o", got)
 	}
-	writeBuildFixture(t, filepath.Join(repo, launcher), []byte("pending edit"), 0o644)
+	writeBuildFixture(t, filepath.Join(repo, runner), []byte("pending edit"), 0o755)
 	git("stash", "push", "-q")
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after stash: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after stash: runner mode %#o", got)
 	}
 	git("stash", "pop", "-q")
-	if got := mode(repo, launcher); got != 0o644 {
-		t.Errorf("Ask AI trust check FAIL after stash pop: launcher mode %#o", got)
+	if got := mode(repo, runner); got != 0o755 {
+		t.Errorf("Ask AI trust check FAIL after stash pop: runner mode %#o", got)
 	}
-	git("checkout", "-q", "--", launcher)
+	git("checkout", "-q", "--", runner)
 
 	worktree := filepath.Join(filepath.Dir(repo), "linked")
 	git("worktree", "add", "-q", "--detach", worktree)
-	if got := mode(worktree, launcher); got != 0o664 {
-		t.Errorf("a shared hook changed the linked worktree: launcher mode %#o", got)
+	if got := mode(worktree, runner); got != 0o775 {
+		t.Errorf("a shared hook changed the linked worktree: runner mode %#o", got)
 	}
 	// A merge may just have replaced the tracked normalizer. Hooks must
 	// still use the copy installed under the protected Git metadata.
 	writeBuildFixture(t, filepath.Join(repo, "src", "checkout-trust.sh"), []byte("#!/bin/sh\necho wrong-helper\nexit 1\n"), 0o664)
-	if err := os.Chmod(filepath.Join(repo, launcher), 0o664); err != nil {
+	if err := os.Chmod(filepath.Join(repo, runner), 0o775); err != nil {
 		t.Fatal(err)
 	}
-	if out := git("checkout", "-q", "main"); out != "" || mode(repo, launcher) != 0o644 {
-		t.Errorf("Git ran the tracked helper or surfaced hook output: %q, launcher mode %#o", out, mode(repo, launcher))
+	if out := git("checkout", "-q", "main"); out != "" || mode(repo, runner) != 0o755 {
+		t.Errorf("Git ran the tracked helper or surfaced hook output: %q, runner mode %#o", out, mode(repo, runner))
 	}
 	// Even when the protected helper refuses to chmod a link, Git succeeds
 	// and reports nothing about the refusal.
@@ -115,7 +115,7 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	if err := os.Remove(binary); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(repo, launcher), binary); err != nil {
+	if err := os.Symlink(filepath.Join(repo, runner), binary); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(filepath.Join(repo, ".git", "hooks", "post-checkout"))
@@ -201,21 +201,21 @@ func TestDevelopmentHookInstallerReplacesOlderManagedVersion(t *testing.T) {
 
 func TestDevelopmentCheckoutTrustRejectsHardLinks(t *testing.T) {
 	repo, _ := checkoutTrustFixture(t)
-	launcher := filepath.Join(repo, "src", "launchers", "launcher.ts")
+	runner := filepath.Join(repo, "src", "agent-bus-runner")
 	outside := filepath.Join(filepath.Dir(repo), "outside")
 	writeBuildFixture(t, outside, []byte("outside"), 0o644)
 	if err := os.Chmod(outside, 0o664); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(launcher); err != nil {
+	if err := os.Remove(runner); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(outside, launcher); err != nil {
+	if err := os.Link(outside, runner); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command("/bin/sh", filepath.Join(repo, "src", "checkout-trust.sh"), repo)
 	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "src/launchers/launcher.ts must be a regular file") ||
+	if err == nil || !strings.Contains(string(out), "src/agent-bus-runner must be a regular file") ||
 		!strings.Contains(string(out), "only one hard link") {
 		t.Errorf("normalizer did not refuse the hard link: %v, %s", err, out)
 	}
@@ -241,7 +241,7 @@ func TestDevelopmentCheckoutTrustSecuresParentsBeforeLookingAtChildren(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{repo, filepath.Join(repo, "src"), filepath.Join(repo, "src", "launchers")} {
+	for _, dir := range []string{repo, filepath.Join(repo, "src"), filepath.Join(repo, "src", "mcp")} {
 		if err := os.Chmod(dir, 0o775); err != nil {
 			t.Fatal(err)
 		}
@@ -357,7 +357,6 @@ func checkoutTrustFixture(t *testing.T) (string, func(...string) string) {
 		}
 		writeBuildFixture(t, filepath.Join(repo, "src", name), body, 0o644)
 	}
-	writeBuildFixture(t, filepath.Join(repo, "src/launchers/launcher.ts"), []byte("base"), 0o644)
 	for _, name := range []string{"agent-bus", "agent-bus-runner"} {
 		path := filepath.Join(repo, "src", name)
 		writeBuildFixture(t, path, []byte("binary"), 0o755)
