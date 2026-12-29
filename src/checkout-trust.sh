@@ -35,6 +35,8 @@ normalize_checkout() {
     # Secure each parent before inspecting or changing any of its children.
     secure_directory . || return
     secure_directory src || return
+    secure_directory src/mcp || return
+    secure_file src/mcp/server.ts || return
     secure_directory src/launchers || return
     secure_file src/launchers/launcher.ts || return
     for path in src/checkout-trust.sh src/checkout-trust-hook.sh src/agent-bus-runner src/agent-bus; do

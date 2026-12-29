@@ -57,7 +57,15 @@ func TestDevelopmentCheckoutHooksKeepAskAITrustAcrossGitWrites(t *testing.T) {
 	if got := mode(repo, launcher); got != 0o644 {
 		t.Errorf("Ask AI trust check FAIL after checkout: launcher mode %#o", got)
 	}
+	// A merge need not rewrite an already group-writable MCP directory.
+	for path, perm := range map[string]os.FileMode{"src/mcp": 0o775, "src/mcp/server.ts": 0o664} {
+		if err := os.Chmod(filepath.Join(repo, path), perm); err != nil {
+			t.Fatal(err)
+		}
+	}
 	git("merge", "--ff-only", "-q", "protected")
+	checkBuildMode(t, repo, "src/mcp", 0o755)
+	checkBuildMode(t, repo, "src/mcp/server.ts", 0o644)
 	if got := mode(repo, launcher); got != 0o644 {
 		t.Errorf("Ask AI trust check FAIL after merge: launcher mode %#o", got)
 	}
@@ -357,6 +365,7 @@ func checkoutTrustFixture(t *testing.T) (string, func(...string) string) {
 			t.Fatal(err)
 		}
 	}
+	writeBuildFixture(t, filepath.Join(repo, "src/mcp/server.ts"), []byte("mcp"), 0o644)
 	git("add", "src")
 	git("commit", "-qm", "base")
 	return repo, git

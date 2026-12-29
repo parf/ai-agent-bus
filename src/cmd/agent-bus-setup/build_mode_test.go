@@ -273,6 +273,7 @@ func buildModeFixture(t *testing.T) string {
 		}
 		writeBuildFixture(t, filepath.Join(src, name), body, 0600)
 	}
+	writeBuildFixture(t, filepath.Join(src, "mcp/server.ts"), nil, 0o644)
 	writeBuildFixture(t, filepath.Join(src, "go.mod"), []byte("module buildmode.test\n"), 0600)
 	for _, name := range []string{"agent-bus", "agent-busd"} {
 		writeBuildFixture(t, filepath.Join(src, "cmd", name, "main.go"), []byte("package main\nfunc main() {}\n"), 0600)
