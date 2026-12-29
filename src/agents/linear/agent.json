@@ -46,7 +46,7 @@
           "json_only": true
         }
       ],
-      "returns": "Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
+      "returns": "Issue JSON with updatedAt, Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
     },
     "fetch": {
       "help": "Read the issue named by an HTTPS linear.app issue URL.",
@@ -69,7 +69,7 @@
           "json_only": true
         }
       ],
-      "returns": "Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
+      "returns": "Issue JSON with updatedAt, Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
     },
     "list": {
       "help": "List visible issues, newest updated first.",
@@ -311,7 +311,7 @@
       "text": "create (JSON only)"
     },
     "update": {
-      "help": "Change supplied issue fields. Use priority 0 to clear priority and parent null to detach.",
+      "help": "Change supplied fields. Use add_labels and remove_labels for individual labels, if_updated_at to check for edits, priority 0 to clear priority and parent null to detach.",
       "args": [
         {
           "name": "id",
@@ -350,8 +350,28 @@
         },
         {
           "name": "labels",
-          "help": "List of Linear label UUIDs",
+          "help": "Replace all labels with these UUIDs. Use [] to clear. Omit when using add_labels or remove_labels.",
           "type": "list",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "add_labels",
+          "help": "Label UUIDs to add while keeping other labels",
+          "type": "list",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "remove_labels",
+          "help": "Label UUIDs to remove. Omit any UUID listed in add_labels.",
+          "type": "list",
+          "optional": true,
+          "json_only": true
+        },
+        {
+          "name": "if_updated_at",
+          "help": "Copy updatedAt from get. A mismatch returns issue_changed without writing. Another edit can still arrive after this check.",
           "optional": true,
           "json_only": true
         },

@@ -19,6 +19,8 @@ STATE = '33333333-3333-4333-8333-333333333333'
 ISSUE_ID = '44444444-4444-4444-8444-444444444444'
 COMMENT_ID = '55555555-5555-4555-8555-555555555555'
 USER = '66666666-6666-4666-8666-666666666666'
+LABEL = '77777777-7777-4777-8777-777777777777'
+NEW_LABEL = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
 SECOND_ID = '88888888-8888-4888-8888-888888888888'
 SECOND = 'EXAMPLE-124'
 ROOT_ID = '99999999-9999-4999-8999-999999999999'
@@ -41,7 +43,7 @@ def detail(**override):
             'project': None, 'assignee': {'id': USER, 'name': 'Example user'},
             'priority': 0, 'parent': None, 'relations': page([]), 'inverseRelations': page([]),
             'attachments': page([]),
-            'labels': page([{'id': '77777777-7777-4777-8777-777777777777', 'name': 'Example'}]),
+            'labels': page([{'id': LABEL, 'name': 'Example'}]),
             'comments': page([{'id': COMMENT_ID, 'parentId': None, 'body': '**Comment**', 'createdAt': '2026-03-01T00:00:00.000Z',
                                'updatedAt': '2026-03-01T00:00:00.000Z', 'user': {'id': USER, 'name': 'Example user'}}],
                              'comments-cursor'),
@@ -160,6 +162,41 @@ class LinearAgent(unittest.TestCase):
         self.fixture.routes['LinearCommentTarget'] = HTTPReply({'data': {'viewer': {'id': USER}, 'comment': comment}})
         self.fixture.data('LinearEditComment', 'commentUpdate', {'success': True, 'comment': comment})
 
+    def test_update_changes_labels_without_replacing_the_list(self):
+        self.mutation_responses()
+        issue = self.call('get ' + ISSUE)
+        self.fixture.data('LinearIssueTeam', 'issue', detail())
+        result = self.write('update', id=ISSUE, if_updated_at=issue['updatedAt'], add_labels=[NEW_LABEL],
+                            remove_labels=[issue['labels'][0]['id']], priority=2)
+        self.assertEqual(result.get('identifier'), ISSUE)
+        self.assertEqual(self.fixture.mutations(), ['LinearUpdate'])
+        self.assertIn('updatedAt', self.fixture.requests('LinearIssueTeam')[0]['query'])
+        self.assertEqual(self.fixture.requests('LinearUpdate')[0]['variables'], {
+            'id': ISSUE_ID, 'input': {'addedLabelIds': [NEW_LABEL], 'removedLabelIds': [LABEL], 'priority': 2}})
+
+    def test_changed_issue_refuses_update_before_mutation(self):
+        self.mutation_responses()
+        read = self.call('get ' + ISSUE)
+        self.fixture.data('LinearIssueTeam', 'issue', detail(updatedAt='2026-02-01T00:00:00.001Z'))
+        refused = self.write('update', id=ISSUE, if_updated_at=read['updatedAt'], title='New title')
+        self.assertEqual(self.fixture.mutations(), [])
+        self.assertEqual(refused.get('error'), 'issue_changed')
+
+    def test_update_accepts_each_label_change_or_full_replacement(self):
+        self.mutation_responses()
+        for field, target, labels in [('add_labels', 'addedLabelIds', [NEW_LABEL]),
+                                      ('remove_labels', 'removedLabelIds', [LABEL]), ('labels', 'labelIds', [])]:
+            result = self.write('update', id=ISSUE, **{field: labels})
+            self.assertEqual(result.get('identifier'), ISSUE)
+            self.assertEqual(self.fixture.requests('LinearUpdate')[-1]['variables']['input'], {target: labels})
+
+    def test_update_refuses_conflicting_labels_or_condition_without_edit(self):
+        for fields in [dict(labels=[], add_labels=[LABEL]), dict(labels=[LABEL], remove_labels=[LABEL]),
+                       dict(add_labels=[LABEL], remove_labels=[LABEL]), dict(if_updated_at=detail()['updatedAt']),
+                       dict(if_updated_at=None, title='Title')]:
+            self.assertEqual(self.write('update', id=ISSUE, **fields).get('error'), 'invalid_request')
+        self.assertEqual(self.fixture.seen, [])
+
     def test_priority_and_parent_use_resolved_ids_and_explicit_clears(self):
         self.linked_issues()
         created = self.write('create', title='Child', priority=4, parent=SECOND)
@@ -266,7 +303,8 @@ class LinearAgent(unittest.TestCase):
     def test_new_writes_check_role_and_never_retry_a_lost_answer(self):
         self.comment_target()
         self.linked_issues()
-        cases = [('LinearEditComment', dict(method='edit_comment', comment_id=COMMENT_ID, body='Edit')),
+        cases = [('LinearUpdate', dict(method='update', id=ISSUE, add_labels=[LABEL])),
+                 ('LinearEditComment', dict(method='edit_comment', comment_id=COMMENT_ID, body='Edit')),
                  ('LinearComment', dict(method='comment', id=ISSUE, parent=COMMENT_ID, body='Reply')),
                  ('LinearRelate', dict(method='relate', id=ISSUE, type='duplicate', related=SECOND)),
                  ('LinearAttach', dict(method='attach', id=ISSUE, title='Link', url='https://example.org'))]

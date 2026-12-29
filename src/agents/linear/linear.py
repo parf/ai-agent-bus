@@ -302,11 +302,24 @@ def prepare(value, workspace, default_team, max_items):
             raise invalid('create requires a title and a Linear team.')
         return method, {'input': {**data, 'teamId': team}}
     if method == 'update':
-        fields(value, EDIT_FIELDS | {'id'})
+        fields(value, EDIT_FIELDS | {'id', 'add_labels', 'remove_labels', 'if_updated_at'})
         data = issue_edits(value)
+        if 'labels' in value and ('add_labels' in value or 'remove_labels' in value):
+            raise invalid('Do not combine labels with add_labels or remove_labels.')
+        added = id_set(value.get('add_labels', []), 'add_labels')
+        removed = id_set(value.get('remove_labels', []), 'remove_labels')
+        if set(added).intersection(removed):
+            raise invalid('A label cannot be added and removed in the same update.')
+        if added:
+            data['addedLabelIds'] = added
+        if removed:
+            data['removedLabelIds'] = removed
         if not data:
             raise invalid('update needs at least one field to change.')
-        return method, {'id': issue_ref(value.get('id')), 'input': data}
+        variables = {'id': issue_ref(value.get('id')), 'input': data}
+        if 'if_updated_at' in value:
+            variables['if_updated_at'] = text_value(value['if_updated_at'], 'if_updated_at', 64)
+        return method, variables
     if method in ('comment', 'edit_comment'):
         fields(value, {'id', 'body', 'parent'} if method == 'comment' else {'comment_id', 'body'})
         data = {'body': text_value(value.get('body'), 'body', 32768)}
@@ -615,8 +628,11 @@ def write_variables(client, method, variables, allowed):
     if method != 'create':
         issue_id, issue = writable_issue(client, variables['id'], allowed)
     if method in ('create', 'update'):
-        if method == 'update' and 'parentId' in data:
-            check_old_parent(client, issue_id, issue, allowed)
+        if method == 'update':
+            if 'if_updated_at' in variables and issue.get('updatedAt') != variables['if_updated_at']:
+                raise Refusal('issue_changed', 'The issue changed. Read it again with get before updating.')
+            if 'parentId' in data:
+                check_old_parent(client, issue_id, issue, allowed)
         if data.get('parentId') is not None:
             data['parentId'], _ = writable_issue(client, data['parentId'], allowed)
         return {'id': issue_id, 'input': data} if method == 'update' else variables

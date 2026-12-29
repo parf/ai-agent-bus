@@ -89,7 +89,7 @@ query LinearUsers($first: Int!, $after: String) {
 """
 ISSUE_TEAM = """
 query LinearIssueTeam($id: String!) {
-  issue(id: $id) { id identifier team { id } parent { team { id } } }
+  issue(id: $id) { id identifier updatedAt team { id } parent { team { id } } }
 }
 """
 TOP_LEVEL = """

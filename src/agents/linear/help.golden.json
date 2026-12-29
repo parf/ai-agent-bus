@@ -1,5 +1,5 @@
 {
-  "text": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.\nAsks: help-config, help-secret, help-json, mcp, status\nget <id>: Read one issue and its comments. Use JSON for comment paging.; returns: Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots.\n  id (string): Full issue identifier or issue UUID\nfetch <url>: Read the issue named by an HTTPS linear.app issue URL.; returns: Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots.\n  url (string): Issue URL in this workspace\nlist (JSON only): List visible issues, newest updated first.; returns: JSON with items and the next cursor or null.\nsearch (JSON only): Search visible issues in relevance order.; returns: JSON with items and the next cursor or null.\nteams (JSON only): List accessible Linear teams.; returns: JSON with items and the next cursor or null.\nstatuses (JSON only): List accessible issue workflow statuses.; returns: JSON with items and the next cursor or null.\nlabels (JSON only): List accessible issue labels.; returns: JSON with items and the next cursor or null.\nprojects (JSON only): List accessible Linear projects.; returns: JSON with items and the next cursor or null.\nusers (JSON only): List active visible Linear users.; returns: JSON with items and the next cursor or null.\n[destructive] create (JSON only): Create an issue with optional priority and parent. Both teams must be in write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] update (JSON only): Change supplied issue fields. Use priority 0 to clear priority and parent null to detach.; returns: JSON with the issue identifier and URL. May include write_team_changed when Linear reports an issue team outside write_teams; role: write\n[destructive] comment (JSON only): Add a Markdown comment or reply to a thread on the same issue.; returns: JSON with the issue identifier and URL, and the new comment ID. May include write_team_changed when Linear reports an issue team outside write_teams; role: write\n[destructive] edit_comment (JSON only): Replace a comment written by the Linear user who owns this key.; returns: JSON with the issue identifier, URL and comment_id.; role: write\n[destructive] relate (JSON only): Link two allowed issues. The source blocks or duplicates the target. Duplicate closes the source and may move customer requests to the target.; returns: JSON with the issue identifier, URL and relation_id.; role: write\n[destructive] attach (JSON only): Attach a link to an issue. Reusing the URL updates its attachment.; returns: JSON with the issue identifier, URL and attachment_id.; role: write\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/linear.md\nMore: agent-bus help <name> config | secret | json",
+  "text": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.\nAsks: help-config, help-secret, help-json, mcp, status\nget <id>: Read one issue and its comments. Use JSON for comment paging.; returns: Issue JSON with updatedAt, Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots.\n  id (string): Full issue identifier or issue UUID\nfetch <url>: Read the issue named by an HTTPS linear.app issue URL.; returns: Issue JSON with updatedAt, Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots.\n  url (string): Issue URL in this workspace\nlist (JSON only): List visible issues, newest updated first.; returns: JSON with items and the next cursor or null.\nsearch (JSON only): Search visible issues in relevance order.; returns: JSON with items and the next cursor or null.\nteams (JSON only): List accessible Linear teams.; returns: JSON with items and the next cursor or null.\nstatuses (JSON only): List accessible issue workflow statuses.; returns: JSON with items and the next cursor or null.\nlabels (JSON only): List accessible issue labels.; returns: JSON with items and the next cursor or null.\nprojects (JSON only): List accessible Linear projects.; returns: JSON with items and the next cursor or null.\nusers (JSON only): List active visible Linear users.; returns: JSON with items and the next cursor or null.\n[destructive] create (JSON only): Create an issue with optional priority and parent. Both teams must be in write_teams.; returns: JSON with the issue identifier and URL; role: write\n[destructive] update (JSON only): Change supplied fields. Use add_labels and remove_labels for individual labels, if_updated_at to check for edits, priority 0 to clear priority and parent null to detach.; returns: JSON with the issue identifier and URL. May include write_team_changed when Linear reports an issue team outside write_teams; role: write\n[destructive] comment (JSON only): Add a Markdown comment or reply to a thread on the same issue.; returns: JSON with the issue identifier and URL, and the new comment ID. May include write_team_changed when Linear reports an issue team outside write_teams; role: write\n[destructive] edit_comment (JSON only): Replace a comment written by the Linear user who owns this key.; returns: JSON with the issue identifier, URL and comment_id.; role: write\n[destructive] relate (JSON only): Link two allowed issues. The source blocks or duplicates the target. Duplicate closes the source and may move customer requests to the target.; returns: JSON with the issue identifier, URL and relation_id.; role: write\n[destructive] attach (JSON only): Attach a link to an issue. Reusing the URL updates its attachment.; returns: JSON with the issue identifier, URL and attachment_id.; role: write\n\nv<version> · released <released> · PolyForm Strict · parf.dev/agent-bus/ · © Sergey Porfiriev\nDocs: https://github.com/parf/ai-agent-bus/blob/main/docs/agents/linear.md\nMore: agent-bus help <name> config | secret | json",
   "json": {
     "description": "Read and update issues in the configured Linear workspace. Start with teams or get and a full issue identifier. The status ask verifies the workspace.",
     "license": "LicenseRef-PolyForm-Strict-1.0.0",
@@ -33,7 +33,7 @@
             "json_only": true
           }
         ],
-        "returns": "Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
+        "returns": "Issue JSON with updatedAt, Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
       },
       "fetch": {
         "type": "string",
@@ -59,7 +59,7 @@
             "json_only": true
           }
         ],
-        "returns": "Issue JSON with Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
+        "returns": "Issue JSON with updatedAt, Markdown description, priority, parent, labels, incoming and outgoing relations, attachments and a page of comments with thread roots."
       },
       "list": {
         "type": "string",
@@ -330,7 +330,7 @@
       },
       "update": {
         "type": "string",
-        "help": "Change supplied issue fields. Use priority 0 to clear priority and parent null to detach.",
+        "help": "Change supplied fields. Use add_labels and remove_labels for individual labels, if_updated_at to check for edits, priority 0 to clear priority and parent null to detach.",
         "args": [
           {
             "type": "string",
@@ -376,7 +376,28 @@
           {
             "type": "list",
             "name": "labels",
-            "help": "List of Linear label UUIDs",
+            "help": "Replace all labels with these UUIDs. Use [] to clear. Omit when using add_labels or remove_labels.",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "list",
+            "name": "add_labels",
+            "help": "Label UUIDs to add while keeping other labels",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "list",
+            "name": "remove_labels",
+            "help": "Label UUIDs to remove. Omit any UUID listed in add_labels.",
+            "optional": true,
+            "json_only": true
+          },
+          {
+            "type": "string",
+            "name": "if_updated_at",
+            "help": "Copy updatedAt from get. A mismatch returns issue_changed without writing. Another edit can still arrive after this check.",
             "optional": true,
             "json_only": true
           },

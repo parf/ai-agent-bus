@@ -36,7 +36,7 @@ agent-bus call '#linear@node.example' 'get TEAM-123'
 | `search` | `text` and optional `team`. Linear orders matches by relevance. |
 | `teams`, `statuses`, `labels`, `projects`, `users` | Use the returned UUIDs in issue requests. `statuses` and `labels` accept an optional `team`. |
 | `create` | `title` and `team` or the default team. Optional `description`, `status`, `assignee`, `project`, `labels`, `priority` and `parent`. |
-| `update` | `id` and at least one field from `create` except `team`. Omitted fields stay unchanged. Use null to clear the description, assignee, project or parent, or an empty list to clear labels. |
+| `update` | `id` and at least one change. Use any `create` field except `team`, or [change individual labels](#updating-an-issue). Optional `if_updated_at` checks for edits. |
 | `comment` | `id` and Markdown `body`. Optionally set `parent` to a comment UUID on this issue. If it names a reply, the agent posts under the thread root. |
 | `edit_comment` | `comment_id` and replacement Markdown `body`. The agent looks up the issue from the comment. Only the configured Linear user's comments qualify. |
 | `relate` | `id` (source issue), `related` (target issue) and `type` (`related`, `blocks` or `duplicate`). |
@@ -52,6 +52,14 @@ JSON requests name the method. A collection page returns `items` and a `cursor`.
 agent-bus call '#linear@node.example' '{"method":"search","text":"duplicate notification","limit":5}'
 agent-bus call '#linear@node.example' '{"method":"comment","id":"TEAM-123","body":"Reproduced on the test node."}'
 ```
+
+### Updating an issue
+
+Omitted fields stay unchanged. Use null to clear the description, assignee, project or parent.
+
+- To change individual labels, pass lists of label UUIDs in `add_labels`, `remove_labels` or both. Keep each UUID in only one list. Other labels stay in place even when `get` returned a partial list.
+- To replace all labels, use `labels` instead. An empty list clears all labels.
+- To check for edits, copy the issue's `updatedAt` string from `get` exactly into `if_updated_at`. A mismatch returns `issue_changed` without sending a mutation. Linear offers no atomic timestamp check. Another edit can still arrive between the agent's check and the write.
 
 ### Reading `get` and `fetch` results
 
@@ -100,6 +108,7 @@ For a write-enabled deployment, restrict the key's Linear team access to those t
 | `write_role_required` | Ask the agent's owner for the write grant. |
 | `comment_author_required` | The comment has no recorded author or belongs to another Linear user. |
 | `write_teams_required` or `write_team_forbidden` | Ask the owner to review the deployment's allowed teams. The agent sent no mutation. |
+| `issue_changed` | Read the issue again with `get` and review the changes before updating. |
 | `write_team_changed` warning | The write succeeded. Linear's mutation response reported the issue in a team outside `write_teams`. |
 | `not_found` | Linear has no matching issue or comment, or the key cannot see it. A write to it sent no mutation. |
 | `rate_limited` | Linear's request limit is spent and nothing ran. `retry_after_seconds` gives the wait when Linear states it; otherwise retry within the hour. |
