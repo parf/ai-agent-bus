@@ -88,10 +88,9 @@ func (a AskConfig) claudeFlags(dir string) ([]string, string, error) {
 	file := filepath.Join(dir, "settings.json")
 	if err := privateSettings(dir, file, settings); err != nil {
 		a.Warn("Ask AI starts without its settings file: " + err.Error())
-		file = ""
-	} else {
-		flags = append(flags, "--settings", file)
+		file = settings // inline, so terminal hooks can still merge their settings
 	}
+	flags = append(flags, "--settings", file)
 	return flags, file, nil
 }
 

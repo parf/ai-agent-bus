@@ -52,3 +52,25 @@ func TestAskAIAdminListenerIsOwnedByTheUnitAlone(t *testing.T) {
 		t.Fatal("only the service UID may listen on the loopback port")
 	}
 }
+
+func TestAskAIClaudeKeepsPermissionsWithTerminalHooksWithoutAFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	a := AskConfig{client: []string{"client"}, Warn: func(s string) { t.Log(s) }}
+	flags, settings, err := a.claudeFlags(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Claude{settings: settings}
+	c.Hook("http://localhost")
+	args, err := c.hooked(flags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := args[slices.Index(args, "--settings")+1]
+	if !strings.Contains(got, "skipAutoPermissionPrompt") || !strings.Contains(got, "hooks") {
+		t.Fatal("permissions or terminal hooks missing")
+	}
+}

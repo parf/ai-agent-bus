@@ -226,7 +226,7 @@ A refusal names the program and the first unsafe path:
 | `The Ask AI runtime choice could not be saved.` | Check the runner's Ask AI state directory and retry. An open session stays ready |
 | `Ask AI needs a private directory owned by the runner user: <path> has mode <mode>; run: chmod go-w <path>` | Run the `chmod` it names, as the person, then start again. A folder made under `umask 0002` is group-writable; Ask AI refuses it and never changes it. The same form names a folder that is not a directory or belongs to another uid |
 | `Install Claude Code (claude) on your user-account runner to use Ask AI.` | Install Claude Code as the person |
-| `Install bun to run the Ask AI launcher from this checkout.` | A runner run from a source checkout needs `bun` for the launcher; install it as the person |
+| `Install bun to run the Ask AI MCP from this checkout.` | Install `bun` as the person running the checkout. The person-mode MCP uses it. |
 | `Ask AI refuses <program>: <path> is owned by uid <n>, not by you or root` | Fix the owner or mode of the named path. The same form reports a writable path, a missing file and a script line it will not run, for the launcher, Claude Code, tmux, the `agent-bus` CLI and the runner's own installation |
 | `Ask AI requires the Linux login's private runtime directory at /run/user/<uid>.` | The directory exists while that person has a login session or lingering enabled (`loginctl enable-linger`). A second form names a directory another login owns |
 | `Ask AI requires your private macOS temporary directory, and it is not usable: …` | Run the runner in the person's desktop login. `agent-bus cli` reports the same |

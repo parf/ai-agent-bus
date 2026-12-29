@@ -40,9 +40,8 @@ var askAILauncherConnect = 30 * time.Second
 var askAILauncherReady = askai.FirstReadyWithin
 
 // askAILaunch is what a launcher start runs: the launcher command, by
-// canonical paths, and the runtime the launcher runs as given. A release runs
-// its compiled agent-bus-ts; a checkout runs launcher.ts with bun. The ab-*
-// scripts stay the person's own terminal entry; a launch never runs them.
+// canonical paths, and the runtime the launcher runs as given. The ab-*
+// scripts are the person's own terminal entry. A launch never runs them.
 type askAILaunch struct {
 	command     []string
 	person      []string // checked person-mode MCP command
@@ -340,7 +339,7 @@ func askAICLIFor(exe string, uid int, resolve func(string) (string, error), stat
 }
 
 // The launch as the runner hands it over: the launcher runs the runtime as
-// given (launchers/ask-ai.ts), and only Reset's start retires a surviving server.
+// given. Only Reset's start retires a surviving server.
 func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux, cli string) askaiexec.LauncherOptions {
 	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime, "ASK_AI_CLI="+cli)
 	if goruntime.GOOS == "darwin" && slices.Contains(environ, "AGENT_BUS_USER_INSTALL=1") {
