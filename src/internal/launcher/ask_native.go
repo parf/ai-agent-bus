@@ -68,7 +68,7 @@ func (f *Foreground) askNative(kind string, makeRuntime func(AskConfig) AskRunti
 	out := json.NewEncoder(conn)
 	ctx, cancel := context.WithCancel(f.ctx)
 	defer cancel()
-	if !a.signedIn(ctx, kind) {
+	if a.signInRequired(ctx, kind) {
 		login := "codex login"
 		if kind == "opencode" {
 			login = "opencode auth login"

@@ -1,6 +1,7 @@
 package launcher
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,5 +73,32 @@ func TestAskAIClaudeKeepsPermissionsWithTerminalHooksWithoutAFile(t *testing.T) 
 	got := args[slices.Index(args, "--settings")+1]
 	if !strings.Contains(got, "skipAutoPermissionPrompt") || !strings.Contains(got, "hooks") {
 		t.Fatal("permissions or terminal hooks missing")
+	}
+}
+
+func TestAskAISignInRequiresAnExplicitAnswer(t *testing.T) {
+	expired, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	for _, kind := range []string{"opencode", "codex"} {
+		a := AskConfig{Env: []string{}, Program: []string{"/bin/sh", "-c", "exit 1"}}
+		if a.signInRequired(expired, kind) || a.signInRequired(t.Context(), kind) {
+			t.Errorf("%s timeout or failed check prompted for sign-in", kind)
+		}
+	}
+	for _, tc := range []struct {
+		kind, check string
+		prompt      bool
+	}{
+		{"codex", "echo 'Not logged in' >&2; exit 1", true},
+		{"codex", "echo 'Error reading credentials' >&2; exit 1", false},
+		{"opencode", "echo '[]'", true},
+		{"opencode", `echo '[{"connections":[{"type":"credential"}]}]'`, false},
+		{"opencode", "echo 'invalid'", false},
+		{"opencode", "echo '[{}]'", false},
+	} {
+		a := AskConfig{Env: []string{}, Program: []string{"/bin/sh", "-c", tc.check}}
+		if got := a.signInRequired(t.Context(), tc.kind); got != tc.prompt {
+			t.Errorf("%s %q: sign-in prompt = %t, want %t", tc.kind, tc.check, got, tc.prompt)
+		}
 	}
 }

@@ -187,7 +187,9 @@ func (a *AskConfig) nativeTools() {
 	}
 }
 
-func (a AskConfig) signedIn(ctx context.Context, kind string) bool {
+// Only an explicit signed-out answer warrants a prompt. If the probe fails
+// or times out, let the runtime handle its own authentication.
+func (a AskConfig) signInRequired(ctx context.Context, kind string) bool {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
 	args := []string{"login", "status"}
@@ -196,20 +198,25 @@ func (a AskConfig) signedIn(ctx context.Context, kind string) bool {
 	}
 	cmd := exec.CommandContext(ctx, a.Program[0], slices.Concat(a.Program[1:], args)...)
 	cmd.Env, cmd.Dir, cmd.WaitDelay = a.Env, a.Dir, 200*time.Millisecond
-	out, err := cmd.Output()
-	if err != nil || kind == "codex" {
-		return err == nil
+	if kind == "codex" {
+		out, err := cmd.CombinedOutput()
+		exit, ok := err.(*exec.ExitError)
+		return ctx.Err() == nil && ok && exit.ExitCode() == 1 && strings.TrimSpace(string(out)) == "Not logged in"
 	}
+	out, err := cmd.Output()
 	var rows []struct{ Connections []struct{ Type string } }
-	if json.Unmarshal(out, &rows) != nil {
+	if err != nil || json.Unmarshal(out, &rows) != nil || rows == nil {
 		return false
 	}
 	for _, row := range rows {
+		if row.Connections == nil {
+			return false
+		}
 		for _, c := range row.Connections {
-			if c.Type == "credential" {
-				return true
+			if c.Type == "" || c.Type == "credential" {
+				return false
 			}
 		}
 	}
-	return false
+	return true
 }
