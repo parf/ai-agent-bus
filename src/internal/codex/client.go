@@ -65,14 +65,18 @@ type question struct {
 // Dial opens the connection and says who is there. told gets what the server says
 // by itself.
 func Dial(ctx context.Context, socket string, told func(method string, params json.RawMessage)) (*Client, error) {
+	return dial(ctx, socket, told, false)
+}
+
+func dial(ctx context.Context, socket string, told func(string, json.RawMessage), panel bool) (*Client, error) {
 	conn, err := (&net.Dialer{Timeout: askWait}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		return nil, err
 	}
-	return greet(ctx, conn, told)
+	return greet(ctx, conn, told, panel)
 }
 
-func greet(ctx context.Context, conn net.Conn, told func(method string, params json.RawMessage)) (*Client, error) {
+func greet(ctx context.Context, conn net.Conn, told func(method string, params json.RawMessage), panel bool) (*Client, error) {
 	config, err := websocket.NewConfig("ws://localhost/", "http://localhost")
 	if err != nil {
 		return nil, errors.Join(err, conn.Close())
@@ -85,13 +89,18 @@ func greet(ctx context.Context, conn net.Conn, told func(method string, params j
 	}
 	conn.SetDeadline(time.Time{})
 	c := &Client{ws: ws, told: told, done: make(chan struct{}), waiting: map[int]*question{}}
-	go c.read()
+	go c.read(panel)
+	// Ask AI alone needs the user item's client ID and each answer part's start.
+	skip := "item/started"
+	if panel {
+		skip = ""
+	}
 	err = c.ask(ctx, askWait, "initialize", map[string]any{
 		"clientInfo": map[string]any{"name": "agent-bus", "title": "agent-bus", "version": version.String},
 		// What a turn does, piece by piece, is the terminal program's. The answers come
 		// whole, with item/completed.
-		"capabilities": map[string]any{"experimentalApi": false, "optOutNotificationMethods": strings.Fields(`
-			item/started item/agentMessage/delta item/commandExecution/outputDelta item/fileChange/outputDelta item/fileChange/patchUpdated
+		"capabilities": map[string]any{"experimentalApi": false, "optOutNotificationMethods": strings.Fields(skip + `
+			item/agentMessage/delta item/commandExecution/outputDelta item/fileChange/outputDelta item/fileChange/patchUpdated
 			item/mcpToolCall/progress item/plan/delta item/reasoning/summaryPartAdded item/reasoning/summaryTextDelta item/reasoning/textDelta
 			rawResponse/completed rawResponseItem/completed turn/diff/updated turn/plan/updated thread/tokenUsage/updated account/rateLimits/updated`)},
 	}, nil)
@@ -110,7 +119,7 @@ func (c *Client) Done() <-chan struct{} { return c.done }
 
 func (c *Client) Close() { c.ws.Close() }
 
-func (c *Client) read() {
+func (c *Client) read(panel bool) {
 	defer close(c.done)
 	defer c.ws.Close()
 	most := &limit{from: c.ws}
@@ -147,6 +156,10 @@ func (c *Client) read() {
 			}
 		case m.ID == nil:
 			c.told(m.Method, m.Params)
+		case panel:
+			if c.write(panelResponse(m.ID, m.Method, m.Params)) != nil {
+				return
+			}
 		}
 		// A question of the server's, an approval say, is for the person: the terminal
 		// program gets it too, and the first answer counts.

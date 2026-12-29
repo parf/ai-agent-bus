@@ -366,29 +366,36 @@ func (r *Runtime) look(ctx context.Context, id string) error {
 	return nil
 }
 
+type notification struct {
+	ThreadID, TurnID string
+	Thread           thread
+	Status           struct {
+		Type        string
+		ActiveFlags []string
+	}
+	Turn turn
+	Item turnItem
+}
+
+type turnItem struct {
+	ID, Type, ClientID, Phase, Text string
+	Questions, Content              json.RawMessage
+}
+
 // told is what the server says by itself. Every connection hears which
 // conversations begin and what state they are in, and only one that watches hears
 // of the turns.
 func (r *Runtime) told(method string, params json.RawMessage) {
-	var p struct {
-		ThreadID, TurnID string
-		Thread           thread
-		Status           struct {
-			Type        string
-			ActiveFlags []string
-		}
-		Turn turn
-		Item struct {
-			Type, Text string
-			Questions  json.RawMessage // apart: a form that is not known costs nothing else of the event
-			Content    json.RawMessage
-		}
-	}
+	var p notification
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.observe(method, p)
+}
+
+func (r *Runtime) observe(method string, p notification) {
 	switch method {
 	case "thread/started": // at the start, or by /new or /fork
 		r.open[p.Thread.ID] = true
@@ -610,6 +617,15 @@ func (r *Runtime) Answers() time.Duration { return endWait }
 
 var _ launcher.Answering = (*Runtime)(nil)
 
+func turnRequest(id, turn string, m launcher.Message) (string, map[string]any) {
+	method, params := "turn/start", map[string]any{"threadId": id, "clientUserMessageId": "agent-bus:" + m.ID,
+		"input": []any{map[string]any{"type": "text", "text": m.Text, "text_elements": []any{}}}}
+	if turn != "" {
+		method, params["expectedTurnId"] = "turn/steer", turn
+	}
+	return method, params
+}
+
 // Deliver gives a running turn the message, or begins one with it. Once it is sent,
 // the answer is waited for even if the session is ending, but then not for as long:
 // without one, nobody could tell whether the message is there.
@@ -626,11 +642,7 @@ func (r *Runtime) Deliver(ctx context.Context, session string, m launcher.Messag
 	case ctx.Err() != nil:
 		return later(ctx.Err())
 	}
-	method, params := "turn/start", map[string]any{"threadId": id, "clientUserMessageId": "agent-bus:" + m.ID,
-		"input": []any{map[string]any{"type": "text", "text": m.Text, "text_elements": []any{}}}}
-	if turn != "" {
-		method, params["expectedTurnId"] = "turn/steer", turn
-	}
+	method, params := turnRequest(id, turn, m)
 	waiting, enough := context.WithCancel(context.WithoutCancel(ctx))
 	defer enough()
 	sent := time.Now()

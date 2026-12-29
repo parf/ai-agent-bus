@@ -55,7 +55,7 @@ func slow(t *testing.T, takes func(method string) time.Duration) (r *Runtime, en
 		}
 	}})
 	r = &Runtime{dir: "/w", id: "x", watched: true, status: "idle", woken: make(chan struct{}, 1), open: map[string]bool{}}
-	r.client, err = greet(t.Context(), ours, func(string, json.RawMessage) {})
+	r.client, err = greet(t.Context(), ours, func(string, json.RawMessage) {}, false)
 	if err == nil {
 		t.Cleanup(r.client.Close)
 	}

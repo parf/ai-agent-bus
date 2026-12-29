@@ -23,6 +23,9 @@ with its own login, sessions and threads.
 
 // Main starts Codex as args say, and gives the exit status when it has ended.
 func Main(args []string) int {
+	if launcher.Asked() {
+		return launcher.AskNative("codex", codex.NewAskRuntime)
+	}
 	flags := args
 	if i := slices.Index(args, "--"); i >= 0 {
 		flags = args[:i]
