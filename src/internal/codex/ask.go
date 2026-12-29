@@ -110,7 +110,19 @@ func (p *panel) Ask(ctx context.Context, m launcher.Message, finish func(string,
 	p.mu.Unlock()
 
 	method, params := turnRequest(id, active, m)
-	err := p.client.ask(ctx, askWait, method, params, nil)
+	// A stop can arrive before the first user item. Record the server's
+	// turn ID for it, but only the user item can open the answer boundary.
+	reply, err := get[struct {
+		Turn   turn
+		TurnID string
+	}](ctx, p.client, askWait, method, params)
+	if err == nil {
+		p.mu.Lock()
+		if p.pending == job && job.turn == "" {
+			job.turn = cmp.Or(reply.Turn.ID, reply.TurnID)
+		}
+		p.mu.Unlock()
+	}
 	if err == nil && !watch {
 		err = p.subscribe(ctx, id)
 	}
@@ -118,13 +130,15 @@ func (p *panel) Ask(ctx context.Context, m launcher.Message, finish func(string,
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if p.pending != job {
-			return nil
-		} // already answered by the stream
+			return nil // already answered by the stream
+		}
 		p.pending, p.held = nil, nil
 		return launcher.ErrUnknown
 	}
 	return nil
 }
+
+type turnPage struct{ Data []snapshot }
 
 type snapshot struct {
 	turn
@@ -142,7 +156,12 @@ func (p *panel) subscribe(ctx context.Context, id string) error {
 	for {
 		err := p.client.ask(ctx, openWait, "thread/resume", map[string]any{"threadId": id, "excludeTurns": true}, nil)
 		if err == nil {
-			break
+			var page turnPage
+			page, err = get[turnPage](ctx, p.client, openWait, "thread/turns/list", map[string]any{"threadId": id, "limit": 5, "sortDirection": "desc", "itemsView": "full"})
+			if err == nil {
+				p.catchUp(page.Data)
+				return nil
+			}
 		}
 		var no *Refused
 		if !errors.As(err, &no) {
@@ -154,15 +173,14 @@ func (p *panel) subscribe(ctx context.Context, id string) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
-	page, err := get[struct{ Data []snapshot }](ctx, p.client, openWait, "thread/turns/list", map[string]any{"threadId": id, "limit": 5, "sortDirection": "desc", "itemsView": "full"})
-	if err != nil {
-		return err
-	}
+}
+
+func (p *panel) catchUp(turns []snapshot) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.watched = true
 	ended := map[string]bool{}
-	for _, t := range slices.Backward(page.Data) {
+	for _, t := range slices.Backward(turns) {
 		if t.Status == "inProgress" {
 			p.turn = t.ID
 		} else {
@@ -180,7 +198,7 @@ func (p *panel) subscribe(ctx context.Context, id string) error {
 			}
 		}
 		if ended[t.ID] {
-			p.complete(t)
+			p.complete(t.turn)
 		}
 	}
 	for _, e := range p.held {
@@ -189,7 +207,6 @@ func (p *panel) subscribe(ctx context.Context, id string) error {
 		}
 	}
 	p.held = nil
-	return nil
 }
 
 func (p *panel) toldPanel(method string, params json.RawMessage) {
@@ -215,7 +232,7 @@ func (p *panel) apply(e event) {
 	case "item/started", "item/completed":
 		p.item(e.TurnID, e.Item, e.method == "item/started")
 	case "turn/completed":
-		p.complete(snapshot{turn: e.Turn})
+		p.complete(e.Turn)
 	}
 }
 
@@ -245,7 +262,7 @@ func (p *panel) item(id string, item turnItem, start bool) {
 	}
 }
 
-func (p *panel) complete(t snapshot) {
+func (p *panel) complete(t turn) {
 	j := p.pending
 	if j == nil || j.turn != t.ID || t.ID == "" {
 		return
@@ -275,19 +292,56 @@ func (p *panel) Compact(ctx context.Context) error {
 	return p.client.ask(ctx, askWait, "thread/compact/start", map[string]string{"threadId": id}, nil)
 }
 
-func (p *panel) Stop(ctx context.Context) error {
+// An interrupt acknowledgement is not the end of a turn. Wait for its
+// completion event or an idle thread. Never interrupt a later TUI turn.
+func (p *panel) Stop(ctx context.Context, question string) error {
 	p.mu.Lock()
 	j, id := p.pending, p.id
-	if j == nil {
+	if j == nil || j.client != "agent-bus:"+question {
 		p.mu.Unlock()
-		return nil
-	}
-	turnID := j.turn
-	p.mu.Unlock()
-	if turnID == "" {
 		return launcher.ErrUnknown
 	}
-	return p.client.ask(ctx, askWait, "turn/interrupt", map[string]string{"threadId": id, "turnId": turnID}, nil)
+	target := j.turn
+	p.mu.Unlock()
+	if target == "" {
+		return launcher.ErrUnknown
+	}
+	sent := false
+	for {
+		state, err := get[struct{ Thread thread }](ctx, p.client, askWait, "thread/read", map[string]string{"threadId": id})
+		if err != nil {
+			return err
+		}
+		running, err := p.running(ctx, id)
+		if err != nil {
+			return err
+		}
+		p.mu.Lock()
+		if p.pending != j {
+			p.mu.Unlock()
+			return launcher.ErrUnknown
+		}
+		if status := state.Thread.Status.Type; len(running) == 0 && (status == "idle" || status == "notLoaded") {
+			if p.turn == target {
+				p.turn = ""
+			}
+			p.pending = nil
+			p.mu.Unlock()
+			return nil
+		}
+		p.mu.Unlock()
+		if !sent && slices.Contains(running, target) {
+			if err := p.client.ask(ctx, askWait, "turn/interrupt", map[string]string{"threadId": id, "turnId": target}, nil); err != nil {
+				return err
+			}
+			sent = true
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -307,10 +361,10 @@ func panelResponse(id json.RawMessage, method string, params json.RawMessage) ma
 			Tool string `json:"tool_name"`
 		} `json:"_meta"`
 	}
-	json.Unmarshal(params, &request)
+	valid := json.Unmarshal(params, &request) == nil
 	action := "decline"
 	tool := request.Meta.Tool
-	if request.ServerName == "agent-bus" && request.Meta.Kind == "mcp_tool_call" && toolName.MatchString(tool) && tool != "ab_bigfile_put" && tool != "ab_bigfile_get" {
+	if valid && request.ServerName == "agent-bus" && request.Meta.Kind == "mcp_tool_call" && toolName.MatchString(tool) && tool != "ab_bigfile_put" && tool != "ab_bigfile_get" {
 		action = "accept"
 	}
 	out["result"] = map[string]any{"action": action, "content": struct{}{}}
