@@ -37,7 +37,7 @@ type AskRuntime interface {
 	Runtime
 	Ready(ctx context.Context) (string, error)
 	Ask(ctx context.Context, question Message, finish func(answer string, err error)) error
-	Stop(ctx context.Context) error
+	Stop(ctx context.Context, id string) error
 	Compact(ctx context.Context) error
 }
 
@@ -231,7 +231,7 @@ func serveNative(parent context.Context, conn net.Conn, out *json.Encoder, r Ask
 				lock.Lock()
 				same := pending == p.ID
 				lock.Unlock()
-				if same && stop.Err() == nil && r.Stop(stop) == nil {
+				if same && stop.Err() == nil && r.Stop(stop, p.ID) == nil {
 					finish(askai.Packet{Kind: "failed", ID: p.ID, Text: "The question was stopped."})
 				}
 			})
