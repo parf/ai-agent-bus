@@ -85,8 +85,15 @@ func Start(t *testing.T, kind, bin string) *Bridge {
 	return b
 }
 
-func (b *Bridge) Exchange(t *testing.T, wantID, question, wantAnswer string) {
-	t.Helper()
+// AcceptRaw takes the bridge's next connection without the ready and prompt
+// exchange, for a test that reads the packets themselves. deadline bounds the
+// accept and lets the caller bound its reads.
+func (b *Bridge) AcceptRaw(deadline time.Time) (net.Conn, error) {
+	b.listener.SetDeadline(deadline)
+	return b.listener.Accept()
+}
+
+func (b *Bridge) Exchange(t *testing.T, wantID, question, wantAnswer string) {	t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	b.listener.SetDeadline(deadline)
 	conn, err := b.listener.Accept()
