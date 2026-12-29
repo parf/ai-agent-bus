@@ -385,6 +385,20 @@ def leaked():
     return [line.split()[0] for line in listing.stdout.splitlines() if dead((line.split() + [''])[1])]
 
 
+def persistent_leaks():
+    """Give a killed run's watcher time to finish without picking up a later neighbour's containers."""
+    pending = leaked()
+    deadline = time.monotonic() + 30
+    while pending:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(1, remaining))
+        current = leaked()
+        pending = [name for name in pending if name in current]
+    return pending
+
+
 def clickhouse():
     logging = os.path.join(private(), 'logging.xml')
     Path(logging).write_text(LOGGING)
@@ -412,7 +426,7 @@ def clickhouse():
 
 if __name__ == '__main__' and sys.argv[1:] == ['leaked']:
     try:
-        print('\n'.join(leaked()))
+        print('\n'.join(persistent_leaks()))
     except RuntimeError as error:
         print(f'cannot tell: {error}')
         sys.exit(1)

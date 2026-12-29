@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fixtures
@@ -289,6 +290,25 @@ class Leaks(Patched):
         fixtures.podman = lambda *a, check=True: subprocess.CompletedProcess(
             a, 0, 'mine %s\ngone 999999999-5\nreused %s\nold\n' % (fixtures.RUN, reused), '')
         self.assertEqual(fixtures.leaked(), ['gone', 'reused', 'old'])
+
+    def test_the_leak_report_gives_the_watcher_time_to_remove_a_killed_runs_container(self):
+        with patch.object(fixtures, 'time') as clock, patch.object(fixtures, 'leaked') as listing:
+            clock.monotonic.return_value = 0
+            listing.side_effect = [['killed'], ['killed'], ['neighbour']]
+            self.assertEqual(fixtures.persistent_leaks(), [])
+            self.assertEqual(clock.sleep.call_count, 2)
+
+    def test_the_leak_report_names_only_original_containers_still_there_after_30_seconds(self):
+        with patch.object(fixtures, 'time') as clock, patch.object(fixtures, 'leaked') as listing:
+            clock.monotonic.return_value = 0
+
+            def sleep(seconds):
+                clock.monotonic.return_value += seconds
+
+            clock.sleep.side_effect = sleep
+            listing.side_effect = lambda: ['stuck', 'killed' if clock.monotonic() < 30 else 'neighbour']
+            self.assertEqual(fixtures.persistent_leaks(), ['stuck'])
+            self.assertEqual(clock.monotonic(), 30)
 
     def test_a_dead_runs_private_dirs_are_swept_and_a_live_ones_kept(self):
         made = [Path(fixtures.SCRATCH) / n for n in ('ab-db-fixture-999999999-5-a', 'ab-db-maria-%d-0-b' % os.getpid(),
