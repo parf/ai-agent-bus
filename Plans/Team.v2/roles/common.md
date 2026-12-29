@@ -88,7 +88,9 @@ Agreed with #ab-dir, 2026-12-04, after [J177](../../issues/done/2026-12/2026-12-
 
 ## Mac cleanup
 
-Owner, 2026-12-06: the Mac is short on disk.
+Do not access Parf’s Mac in any way, including SSH or port checks, until Parf explicitly authorizes access again. This overrides all earlier permissions.
+
+The cleanup rules below apply only after that authorization (the Mac is short on disk, owner, 2026-12-06).
 
 - Every Mac job removes what it put in `~/agent-bus-dev` before it reports: archives, unpacked bundles, proof files and backups.
 - Copy the evidence back to `tmp/` here first.
