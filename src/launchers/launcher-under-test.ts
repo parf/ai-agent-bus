@@ -2,7 +2,6 @@
 // AB_LAUNCHER_PROGRAM=<program> that program in its `launcher` role
 // (`<program> launcher claude …`). The smokes take LAUNCHER_BUILD instead,
 // the directory of the ab-* commands.
-// Ask AI stays on bun: two tests in ask-ai.test.ts expect a checkout's plugin and fail with a packaged launcher.
 import { isAbsolute, join } from "node:path";
 import { guarded } from "./bus-guard.ts";
 

@@ -118,12 +118,6 @@ export class Opencode {
     });
   }
 
-  async messages(): Promise<unknown> {
-    if (!this.#session) throw new Error("opencode: no session bound yet");
-    const page = await this.#request<{ data: unknown }>("GET", `/api/session/${encodeURIComponent(this.#session)}/message?limit=100`, undefined, 3000);
-    return page.data;
-  }
-
   /** Interrupts a session's running turn without resuming it and returns once the server says it is idle.
    *  Throws when the server refuses either step or does not answer within waitMs. */
   async quiesce(id: string, waitMs = 10_000): Promise<void> {
@@ -131,16 +125,11 @@ export class Opencode {
     await this.#request("POST", `/api/experimental/session/${encodeURIComponent(id)}/wait`, undefined, waitMs);
   }
 
-  async compact(): Promise<void> {
-    if (!this.#session) throw new Error("opencode: no session bound yet");
-    await this.#request("POST", `/api/session/${encodeURIComponent(this.#session)}/compact`, {}, 3000);
-  }
-
   // Delivery needs no event stream. The launcher's tab marker reads one: the
   // stream is volatile by contract, so every reconnect starts from a clear
   // state (onReset) rather than a guess, and nothing is polled.
   #watching?: AbortController;
-  watch(onEvent: (event: Record<string, unknown>) => void, onReset: () => void, onConnect?: () => Promise<void>): void {
+  watch(onEvent: (event: Record<string, unknown>) => void, onReset: () => void): void {
     const abort = this.#watching = new AbortController();
     void (async () => {
       while (!abort.signal.aborted) {
@@ -151,7 +140,6 @@ export class Opencode {
             signal: AbortSignal.any([abort.signal, attempt.signal]),
           });
           if (!response.ok || !response.body) throw new Error(`answered ${response.status}`);
-          await onConnect?.();
           let buffer = "";
           for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
             buffer += chunk;

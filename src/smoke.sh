@@ -4123,8 +4123,8 @@ mcp_rpc_body() {
     ok_exit "MCP standalone typecheck" "$rc"
     mcp_rpc_run "rpc unit tests" \
         ../launchers/restart.test.ts ../launchers/no-bus-restart.test.ts ../launchers/sessions.test.ts \
-        ../launchers/plugin-steps.test.ts rpc.test.ts person.test.ts ask-ai-bridge.test.ts \
-        ask-ai-native-turns.test.ts messages.test.ts catalogue.test.ts ../launchers/local.test.ts \
+        ../launchers/plugin-steps.test.ts rpc.test.ts person.test.ts \
+        messages.test.ts catalogue.test.ts ../launchers/local.test.ts \
         ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts \
         adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts \
         resources.test.ts ../launchers/held.test.ts ../launchers/review-settings.test.ts \
@@ -4133,7 +4133,7 @@ mcp_rpc_body() {
         inbox.test.ts tags.test.ts tool-access.test.ts version.test.ts session-image.test.ts admin-mcp.test.ts
     # The real-launcher fixtures have their own deadline so a busy gate can
     # finish the other RPC checks even when starting those processes is slow.
-    mcp_rpc_run "Ask AI launcher tests" ../launchers/ask-ai.test.ts
+    mcp_rpc_run "Terminal launcher tests" ../launchers/native-launcher.test.ts
 }
 mcp_smoke_body() {
     mcp_names

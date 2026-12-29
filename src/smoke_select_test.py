@@ -102,12 +102,12 @@ class Selection(unittest.TestCase):
                     self.assertEqual([name for name in alone if order(both[name]) < order(alone[name])], [])
 
     def test_a_landing_that_changes_the_mcp_code_runs_the_faces_own_tests_whole(self):
-        for path, whole in (('src/mcp/server.ts', ['face_tests']), ('src/mcp/face.test.ts', ['face_tests']), ('src/launchers/ask-ai.ts', []),
+        for path, whole in (('src/mcp/server.ts', ['face_tests']), ('src/mcp/face.test.ts', ['face_tests']), ('src/launchers/native-config.ts', []),
                             ('src/internal/core/core.go', [])):
             with self.subTest(path=path):
                 p = self.plan([path], 'fast')
                 self.assertEqual((p['whole'], p['checks']['face_tests'], p['checks']['mcp_rpc']), (whole, 'normal' if whole else 'skip', 'fast'))
-        self.assertEqual(self.plan(['src/launchers/ask-ai.ts'])['checks']['face_tests'], 'normal')
+        self.assertEqual(self.plan(['src/launchers/native-config.ts'])['checks']['face_tests'], 'normal')
 
     def test_an_agent_change_runs_setups_bundle_contract(self):
         # An agent file setup's bundle contract does not list makes setup refuse the release archive,

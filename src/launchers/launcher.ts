@@ -6,10 +6,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
-import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, codexFaceArgs, opencodeFaceServers, shellIdentity, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
-import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
-import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
+import { ASK_AI_LABEL, askAISession } from "../mcp/session-marks.ts";
+import { codexFaceArgs, codexTrustArgs, opencodeFaceServers, shellIdentity } from "./native-config.ts";
 import { Agy, validateAgyBinding } from "../mcp/agy.ts";
 import { AppServerError, Codex, type Thread } from "../mcp/codex.ts";
 import { Opencode } from "../mcp/opencode.ts";
@@ -49,9 +47,7 @@ import { tagOption } from "./tags.ts";
 import { descriptionOption } from "./description.ts";
 import { ownedListener, startRuntimeServer } from "./runtime-listener.ts";
 
-// Claude's auto mode, always: the person's own --permission-mode is stripped,
-// so a start without Ask AI's settings file still runs in auto (Claude dropped
-// the old --enable-auto-mode, and ignoring it starts in manual mode).
+// Claude's auto mode, always: the person's own --permission-mode is stripped.
 const CLAUDE_AUTO = ["--permission-mode", "auto"];
 
 loopbackDirect();
@@ -215,8 +211,6 @@ let bindings: Bindings | undefined, runDir: string | undefined, codex: Codex | u
 let codexSocketDir: string | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 let terminal: Terminal | undefined;
-// Codex and OpenCode serve an Ask AI start's bridge here.
-let askBridge: AskAIBridge | undefined;
 let control: ReturnType<typeof serveControl> | undefined;
 // The messages the launcher's pushes consumed and could not deliver yet (J60b): told on exit, as nothing else will.
 let held: Held | undefined;
@@ -233,7 +227,6 @@ function cleanup(): Promise<void> {
       stopping = true;
       clearInterval(poll);
       control?.stop();
-      askBridge?.stop.abort();
       push?.stop();
       codex?.stop();
       opencode?.stop();
@@ -348,13 +341,9 @@ ${COPYRIGHT}`);
     account = chosen.length ? Number(chosen[0]!.slice(1)) : runtime === "claude" || runtime === "codex" ? accountOf(process.env, runtime) : 1;
     if (runtime === "claude") claudeOrigin = claudeHomes(configured, chosen.length ? account : undefined);
   }
-  // An Ask AI start runs the runtime the runner named, never one found on PATH.
-  // The runtime's command: its executable, or an Ask AI start's checked interpreter and script.
-  const found = process.env.AGENT_BUS_ASK_AI_BRIDGE !== undefined
-    ? askAIRuntime(runtime, process.env)
-    : runtimeBinary(runtime, process.env);
+  const found = runtimeBinary(runtime, process.env);
   if (!found) throw new Error(`${runtime} executable not found; install the runtime or set ${runtime.toUpperCase()}_BIN`);
-  const binary = typeof found === "string" ? [found] : found;
+  const binary = [found];
   const dirOption = runtime === "codex" ? option(["-C", "--cd"]) : runtime === "opencode" ? option(["--dir"]) : undefined;
   const cwd = realpathSync(dirOption ? resolve(dirOption) : process.cwd());
   process.chdir(cwd);
@@ -362,40 +351,17 @@ ${COPYRIGHT}`);
   const address = localAddress(process.env);
   if (address) process.env.AGENT_BUS_ADDR = address;
   checkTokenBus(process.env);
-  // Read before the bus environment is cleared below.
-  const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE);
-  // ab-claude starts without questions, in the selected account; Ask AI keeps its own handling.
   const quiet = runtime === "claude";
   if (quiet) {
     answerClaudeQuestions(cwd);
     args = withLaunchSettings(args);
   }
-  // An Ask AI Codex or OpenCode session acts as the person: it holds the person's fixed Ask AI name,
-  // reachable only by the person, but takes no token and speaks only as the person (J178, T-96).
-  const asPerson = !!askAI;
-  // What the client face may take of this environment, read before the bus environment is cleared below.
-  const askClient = { ...process.env };
   const cleanEnv = runtime === "agy" ? stripOuterAntigravityEnv(process.env) : { ...process.env };
   if (runtime === "agy" && agyHome) cleanEnv.HOME = agyHome;
   for (const key of Object.keys(cleanEnv)) if (key.startsWith("AGENT_BUS_")) delete cleanEnv[key];
   // The label is this launcher's; a launcher nested inside it leaves the tab alone.
   delete cleanEnv.AB_TAB_TITLE;
   if (quiet) quietClaudeEnv(cleanEnv, args);
-  // Ask AI acts as the person: their own token, from the account socket,
-  // reaches the admin MCP through the environment of the process that holds
-  // the MCP servers and nothing else's (an inherited one is gone above):
-  // Claude itself, or the Codex or OpenCode server, not their terminal client.
-  const admin = askAI ? askAIAdminToken(process.env, process.env.AGENT_BUS_ADDR) : {};
-  const adminToken = admin.token;
-  if (askAI && !adminToken) warn(`Ask AI has no admin MCP: ${admin.reason}`);
-  const adminEnv = adminToken ? askAIAdminEnv(adminToken, cleanEnv) : {};
-  // The session's own `agent-bus`, for the instructions' person form: the
-  // runner's checked CLI ahead of the launch's fixed PATH.
-  const askCLI = askAI ? askAICLI(process.env) : undefined;
-  const askAIPath = askAI ? {
-    ...askAIUserInstallBus(process.env),
-    ...(askCLI ? { PATH: [dirname(askCLI), process.env.PATH].filter(Boolean).join(":") } : {}),
-  } : {};
   if (terminal.active) {
     cleanEnv.AGENT_BUS_TITLE_OWNER = String(process.pid);
     // Herdr's Agents list needs OSC 7501, which Claude disables along with its terminal title.
@@ -414,10 +380,6 @@ ${COPYRIGHT}`);
   const configured = !!process.env.AGENT_BUS_TOKEN || !!process.env.AGENT_BUS_ADDR;
   if (startFresh && (!configured || has(...(runtime === "claude" ? ["-r", "--resume", "-c", "--continue", "--session-id"] : runtime === "codex" ? ["resume"] : runtime === "agy" ? ["-r", "--resume", "--conversation", "-c", "--continue"] : ["-c", "--continue", "-s", "--session"]))))
     throw new Error(configured ? "--fresh starts a new session; it cannot be combined with a resume selector" : "--fresh starts a named session, and the bus is not configured");
-  if (askAI && !configured) throw new Error("an Ask AI start needs the bus: set AGENT_BUS_ADDR or AGENT_BUS_TOKEN");
-  // Every Ask AI runtime runs under the person's one fixed name, #bus/ask-ai-<login> (@<realm> only under a realm-named runner),
-  // which the runner hands it (askai.SessionName); there is no derived or numbered one.
-  if (askAI && !process.env.AGENT_BUS_NAME?.trim()) throw new Error("an Ask AI start needs its bus name: the runner sets AGENT_BUS_NAME");
   let agyModel: string | undefined;
   if (runtime === "agy" && agy3p && !has("--model")) {
     const res = spawnSync(binary[0]!, [...binary.slice(1), "models"], { env: cleanEnv, encoding: "utf8", timeout: 10_000 });
@@ -448,7 +410,6 @@ ${COPYRIGHT}`);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
-  if (askAI) askBridge = new AskAIBridge(askAI);
   const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-bus/sessions");
   bindings = new Bindings(state, runtime);
   const runs = join(state, "runs");
@@ -461,9 +422,7 @@ ${COPYRIGHT}`);
   // How a runtime starts the MCP face: the release binary in its mcp role, or bun on the source.
   const faceCommand = compiled ? [process.execPath, "mcp"] : [process.execPath, face];
   let session: Session, fresh = false;
-  // Ask AI acts as the person, in their directory beside their own sessions. Each start opens a new session, as
-  // Claude's does under the runner's new id, and never takes one of the person's (J185). An ordinary start, in turn,
-  // never takes one Ask AI opened: not as the newest, and not by its id or name.
+  // An ordinary start leaves sessions opened by Ask AI alone.
   const ordinary = (sessions: Session[], requested?: string) => {
     // A mark that cannot be read refuses the start that takes its session (bindings.saved below), not every start here.
     const theirs = sessions.filter(s => { try { return !askAISession(state, runtime, s.id); } catch { return true; } });
@@ -471,7 +430,6 @@ ${COPYRIGHT}`);
       throw new Error("that session was opened by Ask AI; an ordinary start does not resume it");
     return theirs;
   };
-  let codexTurns: CodexTurns | undefined;
   let codexThread: Thread | undefined;
   const explicit = process.env.AGENT_BUS_NAME?.trim().toLowerCase();
   let remote: string | undefined;
@@ -494,7 +452,7 @@ ${COPYRIGHT}`);
     const newID = option(["--session-id"]);
     if (newID) {
       if (!/^[0-9a-f-]{36}$/i.test(newID)) throw new Error("invalid session ID");
-      if (!askAI) ordinary([{ id: newID }], newID); // Ask AI's own start names its session so, and a restart finds its mark
+      ordinary([{ id: newID }], newID);
       if (!bindings.lock(`${runtime}:${newID}`)) throw new Error("session already has a launcher");
       session = { id: newID };
     } else {
@@ -523,13 +481,12 @@ ${COPYRIGHT}`);
     // argument is world-readable in ps.
     const password = randomUUID();
     // The launcher's enforced mode, the same promise the other two make.
-    const servers = { ...opencodeFaceServers(!!askAI, faceCommand, envFile, askClient), ...opencodeAdminServers(!!adminToken) };
+    const servers = opencodeFaceServers(faceCommand, envFile);
     const serverConfig = {
       permission: "allow",
       mcp: { servers },
     };
-    // An Ask AI turn runs in the server, so it finds the person's agent-bus CLI there too.
-    const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
+    const serverEnv = { ...cleanEnv, ...shellIdentity(envFile, process.env.AGENT_BUS_ADDR), OPENCODE_SERVER_PASSWORD: password, OPENCODE_CONFIG_CONTENT: JSON.stringify(serverConfig) };
     const startupLog = join(runDir, "server.log");
     const fd = openSync(startupLog, "wx", 0o600);
     try {
@@ -560,7 +517,7 @@ ${COPYRIGHT}`);
     const sessions: Session[] = listed.map(o => ({ id: o.id, name: o.title }));
     const requested = option(["-s", "--session"]);
     if (has("--fork")) throw new Error("a forked session cannot be bound by the launcher; start or resume one");
-    session = bindings.select(asPerson ? [] : requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
+    session = bindings.select(requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
     if (fresh) {
       // OpenCode persists a new session before the first prompt, so attach
@@ -573,7 +530,6 @@ ${COPYRIGHT}`);
     // Session selection is resolved here, so it must not be forwarded twice.
     runtimeArgs = tuiArgs.filter((a, i) => !["-c", "--continue", "-s", "--session"].includes(a) && !a.startsWith("--session=") && !a.startsWith("-s=") && !["-s", "--session"].includes(tuiArgs[i - 1] ?? ""));
   } else if (runtime === "agy") {
-    if (askAI) throw new Error("Ask AI does not support agy yet");
     if (has("-p", "--print", "--prompt") || findDisallowedAgySubcommand(args)) {
       throw new Error("ab-agy supports interactive sessions only");
     }
@@ -648,11 +604,11 @@ ${COPYRIGHT}`);
       serverArgs.push(...authentication.args);
       tuiEnv.AGENT_BUS_CODEX_AUTH_TOKEN = authentication.token;
     }
-    serverArgs.push(...codexFaceArgs(!!askAI, faceCommand, envFile, askClient), ...codexAdminArgs(!!adminToken), ...codexTrustArgs(cwd));
+    serverArgs.push(...codexFaceArgs(faceCommand, envFile), ...codexTrustArgs(cwd));
     const startupLog = join(runDir, "app-server.log");
     const fd = openSync(startupLog, "ax", 0o600); // the launcher writes to it too
     try {
-      const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv };
+      const serverEnv = { ...cleanEnv, ...shellIdentity(envFile, process.env.AGENT_BUS_ADDR) };
       const startCodex = (listen: string) => start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd);
       let socket: string | undefined;
       let owned: Awaited<ReturnType<typeof startRuntimeServer<Child>>> | undefined;
@@ -682,13 +638,11 @@ ${COPYRIGHT}`);
       if (owned && (!serverChild.proc.pid || !ownedListener(owned, serverChild.proc.pid))) throw new Error("App Server no longer owns its listener");
       codex = new Codex(cwd, adapterLog, socket ? `ws+unix://${socket}` : remote, authentication?.token);
       // A question that waits for the person leaves a trace in the session's log, none on the screen.
-      if (!askAI) codex.terminal = method => { try { appendFileSync(startupLog, `agent-bus: left to the terminal: ${method}\n`); } catch {} };
+      codex.terminal = method => { try { appendFileSync(startupLog, `agent-bus: left to the terminal: ${method}\n`); } catch {} };
       const codexState = new CodexState();
-      if (askBridge) codexTurns = new CodexTurns();
       codex.onEvent = (method, params) => {
         const next = codexState.event(method, params);
         if (next !== undefined) terminal?.setState(next);
-        codexTurns?.observe({ method, params });
       };
       try { await codex.start(); } catch { throw new Error("App Server did not complete its WebSocket handshake"); }
     } catch (error) {
@@ -698,7 +652,7 @@ ${COPYRIGHT}`);
     const resumeIndex = tuiArgs.indexOf("resume");
     const requested = resumeIndex >= 0 && tuiArgs[resumeIndex + 1] && !tuiArgs[resumeIndex + 1]!.startsWith("-") ? tuiArgs[resumeIndex + 1] : undefined;
     if (tuiArgs.includes("fork") || tuiArgs.includes("exec")) throw new Error("the launcher supports interactive start and resume");
-    session = bindings.select(asPerson ? [] : requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
+    session = bindings.select(requested ? ordinary(sessions, requested) : bindings.candidates(ordinary(sessions), explicit, startFresh), requested);
     fresh = !sessions.some(s => s.id === session.id);
     if (!fresh) {
       // Let Codex acquire the writer before changing this conversation's bus identity.
@@ -721,60 +675,49 @@ ${COPYRIGHT}`);
     }
     runtimeArgs = tuiArgs.filter((a, i) => a !== "--last" && i !== resumeIndex && !(requested && i === resumeIndex + 1));
   }
-  // A new OpenCode session is saved as Ask AI's now, a new Codex thread when the TUI opens it.
-  if (asPerson && !fresh) bindings.save(session.id, ASK_AI_NO_NAME, ASK_AI_NO_NAME);
-  const bound = asPerson ? undefined : bindings.saved(session, explicit);
+  const bound = bindings.saved(session, explicit);
   // Ask AI's label is no bus name to carry over or release.
-  const previous = bound?.name === ASK_AI_NO_NAME ? undefined : bound;
-  let base = asPerson ? "" : explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
+  const previous = bound?.name === ASK_AI_LABEL ? undefined : bound;
+  let base = explicit || await automaticBase(owner, process.env, runtime, session.name || cwd, previous);
   const saved = explicit || (previous && sameBase(previous, base) ? previous.name : undefined);
   // Before a name can move here: a start that fails on it costs a running session nothing.
   if (runtime === "claude" && takeOver) ensureClaudePlugin(binary, cleanEnv);
-  // A Codex or OpenCode Ask AI session holds the person's fixed name and still acts as the
-  // person: the record is its presence, reachable only by the person (owner-only allow, J178).
-  // A second live session under the name is refused by claimIdentity, by name.
-  let { name, label, description: purpose } = asPerson
-    ? await claimIdentity(owner, bindings, explicit!, ASK_AI_NO_NAME, undefined, explicit, runtime, undefined, description, tags, cwd, false, true)
-    : await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver, !!askAI, () => { tookOver = saved!; });
+  let { name, label, description: purpose } = await claimIdentity(owner, bindings, base, session.name || `${runtime}(${cwd})`, previous?.name, saved, runtime, undefined, description, tags, cwd, takeOver, () => { tookOver = saved!; });
   description = purpose;
-  if (!asPerson) bindings.save(session.id, name, base);
+  bindings.save(session.id, name, base);
   terminal.setBus(name);
-  // The tab names the tool; the bus name is the same for all three (T-96).
-  if (askAI) terminal.setLabel(askAITabLabel(runtime));
   if (previous && previous.name !== name) {
     try { await owner.unregister(previous.name); }
     catch (e) {
       if (!(e instanceof BusError && e.status === 404)) warn(`new address ${name}; old address ${previous.name} retained: ${e}`);
     }
   }
-  const token = asPerson ? undefined : await owner.token(name);
+  const token = await owner.token(name);
   const addr = process.env.AGENT_BUS_ADDR;
   let env: Record<string, string | undefined> = {
-    ...process.env, AGENT_BUS_NAME: asPerson ? undefined : name, AGENT_BUS_TOKEN: token, AGENT_BUS_RUNTIME: runtime,
+    ...process.env, AGENT_BUS_NAME: name, AGENT_BUS_TOKEN: token, AGENT_BUS_RUNTIME: runtime,
     AGENT_BUS_DESCR: description, AGENT_BUS_CWD: cwd, AGENT_BUS_PUSH: runtime === "claude" ? "claude" : "off",
   };
-  if (asPerson) delete env.AGENT_BUS_SESSION_FILE;
-  // The person's session speaks only as the launcher's caller, who reads titles and nothing else.
-  let bus = asPerson ? owner : new Bus(env);
+  let bus = new Bus(env);
   // On your own socket the daemon takes the session agent's token, so the
   // session stays on the one socket — all that is forwarded to a remote host
   // (docs/02-access.md#local-socket). A daemon from before that answers as
   // you instead, and then the session moves to the shared socket beside it.
-  if (!asPerson && addr && /^user-.*\.sock$/.test(basename(addr))) {
+  if (addr && /^user-.*\.sock$/.test(basename(addr))) {
     const you = await bus.status().then((s) => s.you, () => "");
     if (you !== name) {
       env = { ...env, AGENT_BUS_ADDR: join(dirname(addr), "bus.sock") };
       bus = new Bus(env);
     }
   }
-  if (!asPerson && (await bus.status()).you !== name) throw new Error("bus listener did not authenticate the session identity");
+  if ((await bus.status()).you !== name) throw new Error("bus listener did not authenticate the session identity");
   const faceEnv: Record<string, string> = {};
   // The id this launcher bound: a face whose runtime reports another id is a
   // fork of this session, not the session itself (RD129).
   faceEnv.AGENT_BUS_SESSION_ID = session.id;
   if (takeOver) faceEnv.AGENT_BUS_TAKEOVER = "1";
-  // What ab_reset shows this launcher, and nobody else, to say which session asks. An Ask AI session is never reset.
-  if (!askAI) faceEnv.AGENT_BUS_RESET_PROOF = randomUUID();
+  // What ab_reset shows this launcher, and nobody else, to say which session asks.
+  faceEnv.AGENT_BUS_RESET_PROOF = randomUUID();
   for (const key of ["AGENT_BUS_NAME", "AGENT_BUS_TOKEN", "AGENT_BUS_RUNTIME", "AGENT_BUS_DESCR", "AGENT_BUS_CWD", "AGENT_BUS_PUSH", "AGENT_BUS_ADDR", "AGENT_BUS_TLS_FINGERPRINT", "AGENT_BUS_BIGFILE_DIR"] as const) {
     const v = env[key];
     if (v !== undefined) faceEnv[key] = v;
@@ -784,10 +727,9 @@ ${COPYRIGHT}`);
     renameSync(envFile + ".new", envFile);
   };
   saveEnv();
-  // An Ask AI thread acts as the person: no other agent's message is pushed into it (J178).
   const binders = pushBinders({
     runtime, session, bindings: bindings!, bus: () => bus, env: () => env, name: () => name, base: () => base, log, warn,
-    codex, opencode, agy, setPush: (p) => { push = p; }, inbox: !askAI, lost: () => !!lost,
+    codex, opencode, agy, setPush: (p) => { push = p; }, lost: () => !!lost,
   });
   const { bindThread, bindSession, bindAgy } = binders;
   held = binders.held;
@@ -849,7 +791,6 @@ ${COPYRIGHT}`);
   // lock is passed on, and nothing after it can take the name back.
   const handOver = (wanted: string) => exclusive(async () => {
     const own = !lost && wanted === name, fork = own ? undefined : forks.get(wanted);
-    if (askAI) throw new Error("an Ask AI session keeps its name; end it from Ask AI");
     if (stopping) throw new Error("the session that holds it is ending; try again");
     if (resetGate.busy || resetting) throw new Error("a reset of the session that holds it is under way; try again");
     if (!startTime(process.pid)) throw new Error("a running session cannot be told to let go on this system; end it first");
@@ -892,7 +833,7 @@ ${COPYRIGHT}`);
   // Read anew for every check: what a reset asks may take a moment, and the session goes on meanwhile.
   const resetState = (account: number | undefined): ResetState => ({
     current: { name, proof: faceEnv.AGENT_BUS_RESET_PROOF ?? "" }, stopping,
-    refusal: lost ? `${takenOver()}; nothing was reset` : askAI ? "an Ask AI session is not reset; start Ask AI again"
+    refusal: lost ? `${takenOver()}; nothing was reset`
       : agy ? "ab-agy does not reset a session yet; start it again with --fresh"
       : !faceEnv.AGENT_BUS_TOKEN ? "this session has no bus credential to reset under"
       : waitingToRestart ? "the session is between runs; nothing is running to reset"
@@ -903,7 +844,6 @@ ${COPYRIGHT}`);
     if (stopping) throw new Error("launcher is stopping");
     if (lost) throw new Error(`${takenOver()}; it is not renamed`);
     if (resetGate.busy) throw new Error("a reset of this session is under way; rename after it");
-    if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not renamed");
     if (explicit) throw new Error("AGENT_BUS_NAME pins this address; remove it and restart the launcher before renaming");
     if (codex && !codex.thread) {
       const thread = await codex.loadedThread(id => retired.has(id));
@@ -958,7 +898,6 @@ ${COPYRIGHT}`);
     if (stopping) throw new Error("launcher is stopping");
     if (lost) throw new Error(`${takenOver()}; nothing was forked`);
     if (resetGate.busy) throw new Error("a reset of this session is under way; nothing was forked");
-    if (asPerson) throw new Error("an Ask AI session keeps the person's fixed Ask AI name; it is not forked");
     const claimed = await claimFork(owner, bindings!, session, base, forkId, `${label} fork`, runtime, description, tags, cwd);
     const forkToken = await owner.token(claimed.name);
     // The fork's own credential, beside this launcher's: the parent's file and
@@ -1189,8 +1128,7 @@ ${COPYRIGHT}`);
   faceEnv.AGENT_BUS_TAB_LABEL = terminal.recommended();
   saveEnv();
   // The same session, the same binding: what to type when this one cannot recover in place.
-  // An Ask AI session comes back only through Ask AI: a plain resume would open an ordinary session with a bus name.
-  const resumeHint = () => asPerson ? "start Ask AI again (Start again in the panel, or agent-bus cli)" : `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : agy ? `--conversation ${agy.session ?? session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
+  const resumeHint = () => `resume this session with \`ab-${runtime} ${codex ? `resume ${session.id}` : opencode ? `--session ${session.id}` : agy ? `--conversation ${agy.session ?? session.id}` : `--resume ${session.id}`}\` in ${cwd}`;
   sayLost = () => warn(`not restarting: ${takenOver()}. To go on with this conversation${explicit ? " under another AGENT_BUS_NAME" : ""}, ${resumeHint()}`);
   // The MCP face runs under the runtime, which neither restarts it nor tells us
   // when it dies: the session keeps typing, its bus tools fail, and a pushed
@@ -1205,7 +1143,6 @@ ${COPYRIGHT}`);
     if (stopping || waitingToRestart || lost) return; // faces end with the session; that is no loss
     const marks = faceMarks(runDir!);
     const event = faceEvent(!!faceLost, marks);
-    // An Ask AI session runs the bridge channel and no bus face by design.
     const absent = runtime === "claude" ? absence(faceAbsent, marks.live, Date.now()) : "none";
     if (absent === "alarm") {
       terminal?.setDeaf(true);
@@ -1214,8 +1151,7 @@ ${COPYRIGHT}`);
       terminal?.setDeaf(false);
       if (!faceLost) note(`the agent-bus MCP server is running; bus delivery is open for ${name}`);
     }
-    // An Ask AI Codex or OpenCode session has no bus face to lose or reload (J178).
-    if (event === "lost" && !askAI) {
+    if (event === "lost") {
       const wasPushing = !!push?.running();
       push?.stop();
       await push?.done;
@@ -1282,49 +1218,23 @@ ${COPYRIGHT}`);
   if (terminal.active && runtime === "claude") {
     runtimeArgs = withStateHooks(runtimeArgs, control.env.AGENT_BUS_CONTROL_ADDR);
   }
-  // A local copy, so the callbacks below keep its narrowed type.
-  const oc = opencode;
-  const opencodeTurns = askBridge && oc ? new OpenCodeTurns(session.id) : undefined;
-  let opencodeConnected = false;
-  if ((terminal.active || opencodeTurns) && oc) oc.watch(event => {
+  if (terminal.active && opencode) opencode.watch(event => {
     const next = opencodeEvent(event, session.id);
     if (next !== undefined && terminal?.active) terminal.setState(next);
-    opencodeTurns?.observe(event);
-  }, () => { terminal?.setState(""); opencodeConnected = false; }, opencodeTurns && (async () => {
-    // A lost stream may have missed the end of a turn: catch up from its history.
-    await opencodeTurns.recover(await oc.messages());
-    opencodeConnected = true;
-  }));
-  if (askBridge) {
-    const bridge = askBridge, kind = runtime === "codex" ? "codex" : "opencode";
-    void bridge.serve(async () => {
-      askAILogin(kind, binary, cleanEnv);
-      if (codex) {
-        // A fresh Codex TUI opens its thread itself; the poll below binds it.
-        const c = codex;
-        codexTurns!.thread = await askAIBound(() => c.thread, ASK_AI_BIND_MS, CODEX_UNBOUND);
-        return codexControls(codex, codexTurns!);
-      }
-      await askAIBound(() => opencodeConnected || undefined, ASK_AI_BIND_MS, OPENCODE_UNBOUND);
-      return opencodeControls(oc!, opencodeTurns!, () => opencodeConnected);
-    }, `${kind === "codex" ? "Codex" : "OpenCode"} could not open the Ask AI session.`).then(() => {
-      if (!stopping) warn("the Ask AI bridge closed; the panel no longer reaches this session");
-    });
-  }
+  }, () => terminal?.setState(""));
   note(`${label} → ${name}`);
   terminal.set(session.name ? label : undefined);
   const serverExit = serverChild?.exited.then(() => {
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tokenBus(faceEnv), ...tuiEnv, ...askAIPath }), () => name, async () => {
+  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tokenBus(faceEnv), ...tuiEnv }), () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {
       const thread = await codex.loadedThread(id => retired.has(id));
       if (thread) bindThread(thread);
     }
-    if (asPerson) return [...binary, ...codexTuiArgs, ...resumedArgs()];
     const record = (await owner.ls()).find(r => r.name === name);
     if (!record || (record.readers || 0) > (push?.running() ? 1 : 0)) throw new Error(`${name} is already live or no longer reserved`);
     if ((await bus.status()).you !== name) throw new Error(`${name} no longer authenticates as this session`);

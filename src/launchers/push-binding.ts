@@ -6,7 +6,6 @@ import type { Bus } from "../mcp/bus.ts";
 import { label, sidecarMessage } from "../mcp/messages.ts";
 import { transientDelivery } from "../mcp/codex.ts";
 import { startPush, type Deliver, type Held, type Push } from "../mcp/push.ts";
-import { ASK_AI_LABEL } from "../mcp/session-marks.ts";
 
 export type PushBinding = {
   runtime: string;
@@ -23,9 +22,6 @@ export type PushBinding = {
   opencode?: { bind(id: string): void; deliver(text: string, id: string): Promise<unknown> };
   agy?: { bind(info: AgyBinding): void; deliver(text: string, id: string, title?: string): Promise<unknown> };
   setPush: (push: Push) => void;
-  // False for an Ask AI session, which acts as the person: the thread is still claimed and saved as Ask AI's,
-  // and no inbox is read into it (J178).
-  inbox?: boolean;
   // True once another session has taken the name over: a thread is still claimed, but never saved under the name,
   // and no inbox is read into it any more.
   lost?: () => boolean;
@@ -77,16 +73,14 @@ export function pushBinders(b: PushBinding) {
   };
   const pushInto = (deliver: Deliver, readerReleaseMs: number): Push =>
     startPush(b.bus(), deliver, b.log, undefined, readerReleaseMs, b.env(), undefined, undefined, held);
-  const deaf = () => b.inbox === false || !!b.lost?.();
+  const deaf = () => !!b.lost?.();
   const claim = (id: string) => {
     if (id !== b.session.id) {
       if (!b.bindings.lock(`${b.runtime}:${id}`)) throw new Error("runtime selected an already launched session");
       const prev = b.session.id;
       // Release any placeholder/previous lock once the real runtime ID is locked.
       if (prev) b.bindings.unlock?.(`${b.runtime}:${prev}`);
-      // An Ask AI thread is saved under the Ask AI mark, never its bus name, so an ordinary start leaves it alone (J185, T-96).
-      if (b.inbox === false) b.bindings.save(id, ASK_AI_LABEL, ASK_AI_LABEL);
-      else if (!b.lost?.()) b.bindings.save(id, b.name(), b.base());
+      if (!b.lost?.()) b.bindings.save(id, b.name(), b.base());
       b.session.id = id;
     }
   };

@@ -971,7 +971,6 @@
         "argv": [
           "bun",
           "test",
-          "mcp/ask-ai-bridge.test.ts",
           "mcp/codex-compact.test.ts",
           "mcp/push-supervise.test.ts",
           "mcp/push.test.ts",
@@ -986,7 +985,6 @@
           "test",
           "mcp/adapter-status.test.ts",
           "mcp/admin-mcp.test.ts",
-          "mcp/ask-ai-native-turns.test.ts",
           "mcp/bigfile-fence.test.ts",
           "mcp/bus.test.ts",
           "mcp/canonical-args.test.ts",
@@ -1007,7 +1005,7 @@
         "argv": [
           "bun",
           "test",
-          "launchers/ask-ai.test.ts",
+          "launchers/native-launcher.test.ts",
           "-t",
           "opens a new session|retries its"
         ],
@@ -1017,9 +1015,9 @@
         "argv": [
           "bun",
           "test",
-          "launchers/ask-ai.test.ts",
+          "launchers/native-launcher.test.ts",
           "-t",
-          "answers a panel question|leaves Codex's questions"
+          "gives its shell|leaves Codex's questions"
         ],
         "beside": true
       },
@@ -1027,9 +1025,9 @@
         "argv": [
           "bun",
           "test",
-          "launchers/ask-ai.test.ts",
+          "launchers/native-launcher.test.ts",
           "-t",
-          "^(?!.*(opens a new session|retries its|answers a panel question|leaves Codex's questions))"
+          "^(?!.*(opens a new session|retries its|gives its shell|leaves Codex's questions))"
         ],
         "beside": true
       }
