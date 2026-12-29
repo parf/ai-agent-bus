@@ -59,7 +59,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		say(`{"id":"msg_1"}`)
 	case "POST /api/session/ses_1/interrupt":
 		say(`{"interrupted":true}`)
-	case "POST /api/experimental/session/ses_1/wait", "POST /api/experimental/mcp/agent-bus/disconnect", "POST /api/experimental/mcp/agent-bus/connect":
+	case "POST /api/session/ses_1/compact", "POST /api/experimental/session/ses_1/wait", "POST /api/experimental/mcp/agent-bus/disconnect", "POST /api/experimental/mcp/agent-bus/connect":
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		http.NotFound(w, r)

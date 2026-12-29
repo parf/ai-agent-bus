@@ -28,16 +28,17 @@ var arity = launcher.Arity{
 // Runtime is OpenCode as a launcher.Runtime: a server with the conversations,
 // and a terminal program that is its client.
 type Runtime struct {
-	program, dir string
-	args         []string // the person's own, with "--" and the first prompt
-	env          []string
-	password     string
-	server       *runtimeserver.Server
-	client       *Client
-	unwatch      context.CancelFunc
-	warn         func(string)
-	slow         time.Duration // after this long a start says what it waits for
-	late         *time.Timer   // that says it
+	program  []string
+	dir      string
+	args     []string // the person's own, with "--" and the first prompt
+	env      []string
+	password string
+	server   *runtimeserver.Server
+	client   *Client
+	unwatch  context.CancelFunc
+	warn     func(string)
+	slow     time.Duration // after this long a start says what it waits for
+	late     *time.Timer   // that says it
 
 	mu    sync.Mutex
 	id    string // the conversation in the terminal program
@@ -49,7 +50,11 @@ type Runtime struct {
 // and the first prompt behind "--". env is the person's, of which the launcher's own settings are left out, and
 // warn says one line to them.
 func NewRuntime(program, dir string, args, env []string, warn func(string)) *Runtime {
-	return &Runtime{program: program, dir: dir, args: args, env: personal(env, dir), password: rand.Text(), warn: warn, slow: 5 * time.Second}
+	return newRuntime([]string{program}, dir, args, personal(env, dir), warn)
+}
+
+func newRuntime(program []string, dir string, args, env []string, warn func(string)) *Runtime {
+	return &Runtime{program: program, dir: dir, args: args, env: env, password: rand.Text(), warn: warn, slow: 5 * time.Second}
 }
 
 func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
@@ -66,6 +71,22 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 	if err != nil {
 		return err
 	}
+	if err := r.open(ctx, place, env, log); err != nil {
+		return err
+	}
+	watching, stop := context.WithCancel(context.Background())
+	r.unwatch = stop
+	go r.client.watch(watching, nil, r.marker, func() { r.mark("", launcher.MarkNone) })
+	return nil
+}
+
+func (r *Runtime) marker(e event) {
+	if mark, changes := marker(e.Type); changes && e.Data.Session != "" {
+		r.mark(e.Data.Session, mark)
+	}
+}
+
+func (r *Runtime) open(ctx context.Context, place launcher.Place, env []string, log string) error {
 	r.saySlow(ctx)
 	defer r.late.Stop()
 	server, err := runtimeserver.Start(ctx, runtimeserver.Options{Name: "OpenCode server", Command: Serve(r.program), Env: env, Dir: r.dir, Log: log, Prefix: Prefix, Scheme: Scheme})
@@ -77,14 +98,7 @@ func (r *Runtime) Open(ctx context.Context, place launcher.Place) error {
 		r.late.Stop() // Failed takes a moment
 		return server.Failed(err)
 	}
-	r.server, r.client = server, client
-	watching, stop := context.WithCancel(context.Background())
-	r.unwatch, r.state = stop, place.State
-	go client.Watch(watching, func(kind, session string) {
-		if mark, changes := marker(kind); changes && session != "" {
-			r.mark(session, mark)
-		}
-	}, func() { r.mark("", launcher.MarkNone) })
+	r.server, r.client, r.state = server, client, place.State
 	return nil
 }
 
@@ -230,8 +244,10 @@ func (r *Runtime) Tools() launcher.Tools { return launcher.ToolsServe }
 func (r *Runtime) Down() <-chan struct{} { return r.server.Done() }
 
 func (r *Runtime) Close() error {
-	if r.server != nil {
+	if r.unwatch != nil {
 		r.unwatch()
+	}
+	if r.server != nil {
 		r.server.Stop()
 	}
 	return nil

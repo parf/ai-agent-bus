@@ -13,6 +13,9 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if os.Getenv("AB_OPENCODE_GO") == "ask" && len(os.Args) > 1 {
+		os.Exit(standIn(os.Args[1:]))
+	}
 	if os.Getenv("AB_OPENCODE_GO") != "" {
 		os.Exit(Main(os.Args[1:]))
 	}

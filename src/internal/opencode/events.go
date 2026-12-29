@@ -17,12 +17,27 @@ const (
 	eventAgain = time.Second
 )
 
-// Watch gives heard the kind of each event and the session it is about, until ctx
-// ends. OpenCode keeps no event for a connection that broke: lost says that some may
-// be missing, and Watch connects again.
-func (c *Client) Watch(ctx context.Context, heard func(kind, session string), lost func()) {
+type event struct {
+	Type    string
+	Durable struct{ Seq *int64 }
+	Data    struct {
+		Session string `json:"sessionID"`
+		Form    struct {
+			Session string `json:"sessionID"`
+		}
+		InboxID            string
+		Item               struct{ Payload struct{ Metadata metadata } }
+		AssistantMessageID string
+		Ordinal            *int
+		Text, Finish       string
+	}
+}
+
+// watch connects again after a break. Once subscribed, catch up from
+// history before reading events that arrived during that request.
+func (c *Client) watch(ctx context.Context, catchUp func() error, heard func(event), lost func()) {
 	for ctx.Err() == nil {
-		c.events(ctx, heard) // whatever the error, the next try tells
+		c.events(ctx, catchUp, heard) // whatever the error, the next try tells
 		lost()
 		select {
 		case <-ctx.Done():
@@ -31,7 +46,7 @@ func (c *Client) Watch(ctx context.Context, heard func(kind, session string), lo
 	}
 }
 
-func (c *Client) events(ctx context.Context, heard func(kind, session string)) error {
+func (c *Client) events(ctx context.Context, catchUp func() error, heard func(event)) error {
 	r, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url+"/api/event", nil)
 	if err != nil {
 		return err
@@ -45,6 +60,11 @@ func (c *Client) events(ctx context.Context, heard func(kind, session string)) e
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("OpenCode answered %d", resp.StatusCode)
 	}
+	if catchUp != nil {
+		if err := catchUp(); err != nil {
+			return err
+		}
+	}
 	lines := bufio.NewScanner(resp.Body)
 	lines.Buffer(nil, eventMost)
 	for lines.Scan() {
@@ -52,22 +72,14 @@ func (c *Client) events(ctx context.Context, heard func(kind, session string)) e
 		if !ok {
 			continue
 		}
-		var e struct {
-			Type string `json:"type"`
-			Data struct {
-				Session string `json:"sessionID"`
-				Form    struct {
-					Session string `json:"sessionID"`
-				} `json:"form"`
-			} `json:"data"`
-		}
+		var e event
 		if json.Unmarshal([]byte(data), &e) != nil {
 			continue
 		}
 		if e.Data.Session == "" {
 			e.Data.Session = e.Data.Form.Session
 		}
-		heard(e.Type, e.Data.Session)
+		heard(e)
 	}
 	return lines.Err()
 }

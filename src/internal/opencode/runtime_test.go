@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 
 func serve() {
 	time.AfterFunc(time.Minute, func() { os.Exit(3) }) // also when nobody ends it
-	if want := Serve("")[1:]; !slices.Equal(os.Args[1:], want) {
+	if want := Serve(nil); !slices.Equal(os.Args[1:], want) {
 		fmt.Printf("no such arguments: %q\n", os.Args[1:])
 		os.Exit(2)
 	}

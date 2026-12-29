@@ -107,10 +107,10 @@ func TestCommands(t *testing.T) {
 	if got == nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the server's settings: %s", config)
 	}
-	if got, want := Terminal("/bin/opencode", url, "ses_1", []string{"--auto", "--", "hello"}), []string{"/bin/opencode", "--server", url, "--session", "ses_1", "--auto", "--", "hello"}; !reflect.DeepEqual(got, want) {
+	if got, want := Terminal([]string{"/bin/opencode"}, url, "ses_1", []string{"--auto", "--", "hello"}), []string{"/bin/opencode", "--server", url, "--session", "ses_1", "--auto", "--", "hello"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("got %q", got)
 	}
-	for _, command := range [][]string{Serve("/bin/opencode"), Terminal("/bin/opencode", url, "ses_1", nil)} {
+	for _, command := range [][]string{Serve([]string{"/bin/opencode"}), Terminal([]string{"/bin/opencode"}, url, "ses_1", nil)} {
 		if strings.Contains(strings.Join(command, " "), password) {
 			t.Errorf("everybody can read the password in %q", command)
 		}

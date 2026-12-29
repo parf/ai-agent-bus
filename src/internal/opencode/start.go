@@ -123,8 +123,8 @@ func Plain(program, dir string, options launcher.Options, own Args, env []string
 // Terminal is the command of the terminal program, in the conversation id of the
 // server at url. rest is Args.Rest and the first prompt, or what is left of them
 // after a reset.
-func Terminal(program, url, id string, rest []string) []string {
-	return append([]string{program, "--server", url, "--session", id}, rest...)
+func Terminal(program []string, url, id string, rest []string) []string {
+	return slices.Concat(program, []string{"--server", url, "--session", id}, rest)
 }
 
 // TerminalEnv is its environment, made of env.
@@ -168,8 +168,8 @@ const toolsName = "agent-bus"
 const passwordName = "OPENCODE_SERVER_PASSWORD"
 
 // Serve is the command of the server. It picks its port itself and prints it.
-func Serve(program string) []string {
-	return []string{program, "serve", "--port", "0", "--hostname", "127.0.0.1"}
+func Serve(program []string) []string {
+	return append(slices.Clone(program), "serve", "--port", "0", "--hostname", "127.0.0.1")
 }
 
 // The line in which the server prints its address.
@@ -191,14 +191,18 @@ func ServerEnv(env, settings []string, password string, tools []string) ([]strin
 		name, value, _ := strings.Cut(set, "=")
 		own[name] = value
 	}
+	return serverEnv(slices.Concat(env, settings), password, map[string]any{
+		toolsName: map[string]any{"type": "local", "command": tools, "environment": own},
+	})
+}
+
+func serverEnv(env []string, password string, servers map[string]any) ([]string, error) {
 	config, err := json.Marshal(map[string]any{
-		"permission": "allow", // as the other launchers start theirs
-		"mcp": map[string]any{"servers": map[string]any{toolsName: map[string]any{
-			"type": "local", "command": tools, "environment": own,
-		}}},
+		"permission": "allow",
+		"mcp":        map[string]any{"servers": servers},
 	})
 	if err != nil {
 		return nil, err
 	}
-	return slices.Concat(env, settings, []string{passwordName + "=" + password, "OPENCODE_CONFIG_CONTENT=" + string(config)}), nil
+	return append(slices.Clone(env), passwordName+"="+password, "OPENCODE_CONFIG_CONTENT="+string(config)), nil
 }

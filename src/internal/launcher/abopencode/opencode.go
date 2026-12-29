@@ -16,6 +16,9 @@ import (
 
 // Main runs one ab-opencode start with args to its end and returns its exit status.
 func Main(args []string) int {
+	if launcher.Asked() {
+		return launcher.AskNative("opencode", opencode.NewAskRuntime)
+	}
 	own := args
 	if i := slices.Index(own, "--"); i >= 0 {
 		own = own[:i]

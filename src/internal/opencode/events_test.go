@@ -50,7 +50,8 @@ func TestWatch(t *testing.T) {
 	defer cancel()
 	var marks []string
 	session, breaks := "", 0
-	New(server.URL, password, func() error { return nil }).Watch(ctx, func(kind, of string) {
+	New(server.URL, password, func() error { return nil }).watch(ctx, nil, func(e event) {
+		kind, of := e.Type, e.Data.Session
 		if mark, changes := marker(kind); changes {
 			marks = append(marks, mark)
 			if session == "" {
