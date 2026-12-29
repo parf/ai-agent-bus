@@ -574,7 +574,7 @@ Claude Code does not tell the plugin whether the session listens to its channel.
 
 With the light client a session runs a small connector instead of a full bus client of its own, and one background process of your account serves all such sessions of the same release.
 
-The [terminal launchers](#which-launcher-starts) use the light client. Ask AI uses the full client.
+The [terminal launchers](#which-launcher-starts) use the light client. Ask AI uses a dedicated reply channel for Claude Code and the person-mode MCP for bus tools.
 
 | Limit | What happens |
 |---|---|
