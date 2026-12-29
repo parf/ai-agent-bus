@@ -393,7 +393,7 @@ func TestAskAILauncherForEachRuntime(t *testing.T) {
 			"/opt/agent-bus/bin/agent-bus-runner":     {"/opt/agent-bus/bin/agent-bus-ts", "launcher", string(runtime)},
 			"/home/alice/src/ab/src/agent-bus-runner": {"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", string(runtime)},
 		} {
-			if runtime == askai.Claude {
+			if runtime == askai.Claude || runtime == askai.OpenCode {
 				want = []string{filepath.Join(filepath.Dir(exe), "agent-bus"), "launcher", string(runtime)}
 			}
 			got, err := askAILaunchFor(exe, string(runtime), "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat, nativeHead)

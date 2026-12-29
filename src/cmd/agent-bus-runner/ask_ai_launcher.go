@@ -62,7 +62,7 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 	var launch askAILaunch
 	// A checkout uses Bun for the person-mode MCP. A release ships the
 	// same face compiled. Neither command receives credentials in argv.
-	goLauncher := runtime == "claude"
+	goLauncher := runtime == "claude" || runtime == "opencode"
 	_, _, checkout := stat(filepath.Join(dir, "go.mod"))
 	if checkout != nil {
 		ts, err := askai.CheckProgram(filepath.Join(dir, "agent-bus-ts"), uid, true, resolve, stat)
