@@ -79,6 +79,7 @@ A lead sends the gate only a branch whose tip is the commit that was reviewed.
 
 Agreed with #ab-dir, 2026-12-04, after [J177](../../issues/done/2026-12/2026-12-03.md#gate-scratch-cleanup):
 
+- Whoever finishes a task removes their own branch, worktree and tmp folder within the same hour (#ab-dir, 2026-12-28).
 - Remove only the exact worktree path you created, confirmed in `git worktree list` in the same command. Never a pattern, never a sweep, never a bare `git worktree prune`.
 - Remove your own worktree with `.ai-team/clean.sh <full path>`: it shows what would go, and `--remove` removes it. It does not take a stale "prunable" entry, whose folder is gone; for that, run `git worktree remove <full path>` by hand. A Codex or OpenCode role does the same, because its shell has no bus name and the script refuses.
 - A reader never removes a writer's worktree; the writer cleans its own.
