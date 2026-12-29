@@ -93,7 +93,9 @@ Use the record's [Allow list](../03-records-agent.md#roles) to grant callers acc
 - `@example-editors(write)` grants reads and writes.
 - The agent's Owner and Maintainers have the write role's authority.
 
-The agent checks the chosen team for a new issue and looks up the current team of each existing issue. This includes both ends of a relation, the issue containing a comment and the old and new parents when reparenting. If the agent cannot verify the old parent or confirm the issue has none, it refuses the parent change.
+The agent checks the chosen team for a new issue and looks up the current team of each existing issue. This includes both ends of a relation, the issue containing a comment and the old and new parents when reparenting.
+
+If the agent cannot verify the old parent or confirm the issue has none, it refuses the parent change.
 
 An issue can move between the team lookup and the write.
 
