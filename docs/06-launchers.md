@@ -118,8 +118,8 @@ Launchers set terminal titles and colors when the terminal supports them.
 | Label text | Every label, the launch directory included: control characters (C0, C1, ESC, BEL) and bidi overrides are removed and whitespace collapsed; at most 24 whole graphemes and 96 UTF-16 units |
 | State | `<glyph> ❓ <label>` while the session waits on the operator (a permission, an approval, an elicitation or a form); `<glyph> 🟥 <label>` when its last answer ends with `🟥🟥🟥`. Both clear on new input, a new turn or a tool call, except ❓ for a question that Codex asks while it goes on working (below); there is no busy marker. The tmux window name carries the same marker |
 | State: Claude | HTTP hooks (`Notification`, `Stop`, `UserPromptSubmit`, `PreToolUse`) post to the launcher's control endpoint under its bearer token, with a one-second timeout and an always-empty answer. They join the user's own `--settings` (an unreadable one fails the start); loopback is added to `NO_PROXY` when a proxy is set. `Stop` uses its last message, else reads only the last 64 KiB of a transcript under the account's `projects/` |
-| No bus | `<glyph> 🔇 <label>` while nobody has read the session's bus name for 45 s, for every runtime; it outranks ❓ and 🟥 and clears when the name is read again ([recovery](#runtime-isolation-and-recovery)). `AB_LAUNCHER=old` marks only Claude, after 20 s with no running agent-bus MCP server, and clears when the server runs |
-| State: Codex | App Server notifications of the bound thread: thread status flags for ❓, the turn's last agent message for 🟥. A question that the model asks while it goes on working has ❓ too, until Codex passes on your answer or the turn ends; a restart after a crash ends it too, as Codex then takes no answer any more. Codex does not say that you skipped one: ❓ then stays until the turn ends. Not with `AB_LAUNCHER=old` |
+| No bus | `<glyph> 🔇 <label>` while nobody has read the session's bus name for 45 s, for every runtime; it outranks ❓ and 🟥 and clears when the name is read again ([recovery](#runtime-isolation-and-recovery)). |
+| State: Codex | App Server notifications of the bound thread: thread status flags for ❓, the turn's last agent message for 🟥. A question that the model asks while it goes on working has ❓ too, until Codex passes on your answer or the turn ends; a restart after a crash ends it too, as Codex then takes no answer any more. Codex does not say that you skipped one: ❓ then stays until the turn ends. |
 | State: OpenCode | Its server's event stream: permission and form requests for ❓. No 🟥: no turn-end event was observable without a model turn. The launcher runs OpenCode with permission `allow`, so ❓ comes from forms. A reconnect starts clear. |
 | tmux | The window is renamed `<name> <glyph>`; its name before the launcher is saved on the window and put back on exit. After a crash, the next launcher in that window starts from the saved name. A `#` is passed literally, never as a tmux format |
 | Nesting | A launcher started inside another live launcher's session leaves its tab, title and window name alone, and `AB_TAB_TITLE` is not passed on. In a tmux window another live launcher owns, from another pane, only the window name is left alone; that launcher still sets its own terminal and kitty title |
@@ -431,7 +431,7 @@ settings even when an interactive shell function hides a system executable.
 An explicit override that cannot run is an error, not a fallback.
 
 - Run the installed `ab-claude`, `ab-codex`, `ab-opencode` or `ab-agy`.
-- The selected runtime must be installed. In a checkout, the [`old` launcher](#which-launcher-starts) also needs Bun.
+- The selected runtime must be installed.
 - Local socket discovery needs no environment setup; explicit addresses and tokens use the [face environment](../src/mcp/README.md#environment).
 
 - The launcher registers the session as its owner, obtains the session's own token and passes only that credential to its tools.
@@ -452,37 +452,19 @@ An explicit override that cannot run is an error, not a fallback.
 
 ### Which launcher starts
 
-`AB_LAUNCHER` chooses the launcher for one start, for example `AB_LAUNCHER=new ab-claude`:
+On Linux and macOS, `ab-claude`, `ab-codex`, `ab-opencode` and `ab-agy` run the launcher inside the same installation's `agent-bus`.
+If that file is missing or not executable, the script stops and names the path.
+[Ask AI](user/ask-ai.md#how-a-session-is-started) starts its own launcher directly.
 
-| Value | What starts |
-|---|---|
-| `old` | The TypeScript launcher |
-| `new` | The launcher inside `agent-bus`, from the same installation. On Linux only; a Mac refuses it |
+- The launcher takes the `agent-bus` on `PATH` for the bus tools. When that one is missing, older than the launcher or does not answer within 15 seconds, the session uses the launcher's own `agent-bus` instead, in its shell too. If it passed one over, it says why.
+- In a source checkout, the launcher stops when the installed Claude plugin does not know the light client, and prints the commands that update it.
 
-Without the variable:
-
-- `ab-claude` starts `new` on Linux and `old` on a Mac.
-
-- `ab-codex` starts `new` on Linux and `old` on a Mac.
-
-- `ab-opencode` starts `new` on Linux and `old` on a Mac.
-
-- `ab-agy` starts `new` on Linux and `old` on a Mac.
-
-Ask AI always uses `old`.
-
-- Both use the same names and sessions. To change over, or to go back, start the session again with the other value.
-- Programs started inside the session inherit the variable.
-- `new` never falls back to `old` by itself.
-- `new` takes the `agent-bus` on `PATH` for the bus tools. When that one is missing, older than the launcher or does not answer within 15 seconds, the session uses the launcher's own `agent-bus` instead, in its shell too. If it passed one over, it says why.
-- In a source checkout, `new` stops when the installed Claude plugin does not know the light client, and prints the commands that update it.
-
-`new` always uses the [light client](#light-client), so that client's limits hold for every session.
+The launcher always uses the [light client](#light-client), so that client's limits hold for every session.
 
 - With a Codex older than 0.151.0, `ab-codex` does not start: update Codex.
 - With Codex 0.151 to 0.153 it starts with a warning. That Codex keeps a conversation open for 30 minutes after you leave it. If you go back to it with `/resume` in that time, messages still go to the other one.
 
-`new` takes an HTTP proxy and own certificates from the environment, for the bus, cards and Services, each session its own:
+The launcher takes an HTTP proxy and own certificates from the environment, for the bus, cards and Services, each session its own:
 
 | Variable | Rule |
 |---|---|
@@ -592,20 +574,7 @@ Claude Code does not tell the plugin whether the session listens to its channel.
 
 With the light client a session runs a small connector instead of a full bus client of its own, and one background process of your account serves all such sessions of the same release.
 
-- The [`new` launcher](#which-launcher-starts) always uses it.
-- The `old` launcher uses the full client. `ab-claude` takes the light one with `AGENT_BUS_LIGHT=1`:
-
-```sh
-AB_LAUNCHER=old AGENT_BUS_LIGHT=1 ab-claude
-```
-
-For `AGENT_BUS_LIGHT`:
-
-- It counts for this one start. Without it nothing changes, and an `ab-claude` started inside the session does not get it. A plain `claude` started there does.
-- It needs `1` as the value, `agent-bus` on `PATH` in the launcher's own version, and an installed plugin that knows it. Otherwise the launcher says so and uses the usual client.
-- No other launcher takes it. An Ask AI session always uses the usual client.
-- If the connector cannot start or stops, the launcher [says so in the terminal](#runtime-isolation-and-recovery).
-- To go back, restart the session without the variable.
+The [terminal launchers](#which-launcher-starts) use the light client. Ask AI uses the full client.
 
 | Limit | What happens |
 |---|---|
@@ -613,21 +582,15 @@ For `AGENT_BUS_LIGHT`:
 | Planned stop | It gives work in hand at most 30 seconds, then cuts it off |
 | Rename | It waits up to 15 seconds for a message that is being delivered; if that takes longer, nothing is renamed and the message still arrives. A call still running goes on under the old name and is answered. An `ab_lock` that still waits is ended and says so. A call still running 5 seconds later is cut, and its outcome is reported as unknown, if the rename fails, leaves the address as it is, or the session cannot connect under the new name by then |
 | Redirecting Service | A redirect to another scheme, host or port is refused, `http` to `https` included. Put the final address in the Service's record |
-| Private certificate authority | Under the `old` launcher only: an `https` card or Service signed by one needs that authority in the system's certificate store. The light client reads no `SSL_CERT_FILE` or `NODE_EXTRA_CA_CERTS`; the usual client needs one of them, because it does not read the system's store |
-| HTTP proxy | Under the `old` launcher only: the light client uses none: not for the bus, a card or a Service. The usual client takes `HTTP_PROXY` and the like from the environment, except for [this machine's own addresses](#smart-launchers) |
 | Inbox that may not be read | A refused read is tried again every 30 minutes. The usual client tries again only while its user is suspended |
 
 ## Runtime isolation and recovery
 
-Session control is private to its OS account. Launcher-owned Codex and OpenCode servers use per-run credentials over TCP. Codex inside Herdr on Linux uses a Unix socket in a directory private to the launching user. Launcher rename control requires its own capability.
+Session control is private to its OS account. Codex uses a Unix socket in a directory private to the launching user. OpenCode uses a per-run password over TCP. Launcher rename control requires its own capability.
 
 <details>
 <summary>Credentials and limits</summary>
 
-- Codex uses native capability-token authentication before WebSocket upgrade on TCP.
-- Its token file is private inside the launcher's private run directory; the pusher supplies an Authorization header and the TUI reads its token from an environment variable.
-- It requires a runtime supporting `--ws-auth capability-token` and `--remote-auth-token-env`; unsupported versions fail startup, with no unauthenticated fallback.
-- OpenCode uses its native server password.
 - Before sending a TCP credential, the launcher verifies that the listening socket belongs to its spawned runtime or a descendant, using Linux `/proc` or `lsof` and `ps` on other systems. An unknown or foreign owner causes a startup error before any authenticated probe.
 - Malformed session listings are refused by name rather than treated as empty history.
 - Secrets never appear in launcher-supplied command-line arguments.
@@ -638,33 +601,27 @@ Session control is private to its OS account. Launcher-owned Codex and OpenCode 
 
 The launcher reports recovery or the action needed to reconnect. `<name>` is the session's bus name, `<dir>` its folder and `<id>` its runtime session:
 
-| Failure | What the session does, `AB_LAUNCHER=new` | `old`, where it differs |
-|---|---|---|
-| Graceful daemon restart; bus-child crash | Stays open and resumes by itself, under the same name and runtime session: push keeps asking after a short backoff, each tool call is its own request, and names and credentials are durable | |
-| MCP face dies under Codex or OpenCode | Once nobody has read `<name>` for 45 s, the launcher prints `nobody reads <name>; its messages wait, and its bus tools are started again`, marks the tab 🔇 and asks the runtime for new bus tools. Messages stay queued. When the name is read again it prints `<name> is read again; its messages arrive` | At once it reports the bus tools inactive (`the agent-bus MCP server of this session stopped…`) and stops push, restarts the face through the runtime, and reports `the agent-bus MCP server is back; bus delivery resumed` |
-| MCP face dies under Claude | Once nobody has read `<name>` for 45 s: `nobody reads <name>; its messages wait, and this session may have no bus tools: type /mcp and connect agent-bus, or start again in <dir> to go on with this session, or resume it there with` `ab-claude --resume <id>`, and the tab is marked 🔇. Claude owns its MCP servers, so the launcher starts none | At once it reports tools and channel inactive and says to type `/mcp`, select agent-bus and choose Reconnect |
-| Claude never starts the face, or lets it go and does not start it again | The same line after 45 s with no reader | After 20 s with no running face, it prints `NO BUS` with the `/mcp` and resume steps, names the face's program when `PATH` has none that can run, and marks the tab 🔇; both clear when a face runs |
-| Codex or OpenCode tools still unread 45 s after they were started again | `nobody reads <name>; its messages wait, and this session may have no bus tools: start again in <dir> to go on with this session, or resume it there with` `ab-codex resume <id>` or `ab-opencode --session <id>`. A runtime that refuses the call first prints `the bus tools are not started again: <why>` | The resume command, once the face has been down for 20 s with push inactive |
-| Codex App Server or OpenCode server dies | The session ends with exit code 1: `the server behind this session has stopped; start again in <dir> to go on with this session, or resume it there with` `ab-codex resume <id>` or `ab-opencode --session <id>`. That reopens the same session under the same name | It prints `resume this session with` `ab-codex resume <id>` or `ab-opencode --session <id>` `in <dir>` |
+| Failure | What the session does |
+|---|---|
+| Graceful daemon restart; bus-child crash | Stays open and resumes by itself, under the same name and runtime session: push keeps asking after a short backoff, each tool call is its own request, and names and credentials are durable |
+| MCP face dies under Codex or OpenCode | Once nobody has read `<name>` for 45 s, the launcher prints `nobody reads <name>; its messages wait, and its bus tools are started again`, marks the tab 🔇 and asks the runtime for new bus tools. Messages stay queued. When the name is read again it prints `<name> is read again; its messages arrive` |
+| MCP face dies under Claude | Once nobody has read `<name>` for 45 s: `nobody reads <name>; its messages wait, and this session may have no bus tools: type /mcp and connect agent-bus, or start again in <dir> to go on with this session, or resume it there with` `ab-claude --resume <id>`, and the tab is marked 🔇. Claude owns its MCP servers, so the launcher starts none |
+| Claude never starts the face, or lets it go and does not start it again | The same line after 45 s with no reader |
+| Codex or OpenCode tools still unread 45 s after they were started again | `nobody reads <name>; its messages wait, and this session may have no bus tools: start again in <dir> to go on with this session, or resume it there with` `ab-codex resume <id>` or `ab-opencode --session <id>`. A runtime that refuses the call first prints `the bus tools are not started again: <why>` |
+| Codex App Server or OpenCode server dies | The session ends with exit code 1: `the server behind this session has stopped; start again in <dir> to go on with this session, or resume it there with` `ab-codex resume <id>` or `ab-opencode --session <id>`. That reopens the same session under the same name |
 
 <details>
 <summary>How a lost face is noticed</summary>
 
-- `new` watches the bus, not the faces: every 5 s it asks whether `<name>` has a reader. While it holds a message for the session it counts the name as read; while the bus does not answer, the 45 s start again. Each line is said once, until the name is read again.
-- `old` watches the faces, as below.
-- The face runs under the runtime, not the launcher, and no runtime reports its death or restarts it unasked.
-- Each face leaves a mark in the launcher's private run directory and clears it when its runtime lets it go; a mark whose process is gone is a face that died.
-- A face Claude never starts, or lets go and never restarts, leaves no dead mark, so for Claude the launcher also counts running faces: none for 20 s, from start or since one last ran, is the alarm.
-- Codex restarts it on `config/mcpServer/reload`, OpenCode on an MCP disconnect and connect.
+- Every 5 s the launcher asks whether `<name>` has a reader. While it holds a message for the session it counts the name as read; while the bus does not answer, the 45 s start again. Each line is said once, until the name is read again.
+- Codex restarts the face on `config/mcpServer/reload`, OpenCode on an MCP disconnect and connect.
 
 </details>
 
 - This adds no replay or exactly-once guarantee: [consumption](04-messaging.md#one-reader-per-inbox) and [queue checkpoints](04-messaging.md#durability) retain their loss boundaries.
 - A message consumed at the moment of a failure may be lost, and after a crash one consumed since the last flush may arrive again under its own `message_id`.
-- `ab-codex`, `ab-opencode` and `ab-agy` hold a message only in memory until the conversation has it. When the session ends with one that the conversation did not take, or did not answer for within 2 s, the launcher prints its id and sender, never its body, as "may not have been delivered". Who gets it then depends on [the launcher](#which-launcher-starts):
-  - `new`: the next session of that name, with a word that it may have been shown already. When that session starts with `old`, the message comes after a minute or two and without that word.
-  - `old`: nobody. Ask its sender to send it again.
-- With `ab-claude`, a message that Claude was handed and had not read when it ended can be lost, with either launcher. Ask its sender to send it again.
+- `ab-codex`, `ab-opencode` and `ab-agy` hold a message only in memory until the conversation has it. When the session ends with one that the conversation did not take, or did not answer for within 2 s, the launcher prints its id and sender, never its body, as "may not have been delivered". The next session of that name receives it with a warning that it may have appeared before.
+- With `ab-claude`, a message that Claude was handed and had not read when it ended can be lost. Ask its sender to send it again.
 
 ### Read-only review
 

@@ -1,21 +1,6 @@
 #!/bin/sh
 set -eu
 dir=$(dirname "$(readlink -f "$0")")
-AB_LAUNCHER_DEFAULT=new # which launcher runs without AB_LAUNCHER: old is the TypeScript one, new the one in agent-bus
-if [ "$(uname)" = Darwin ]; then
-  AB_LAUNCHER_DEFAULT=old
-  [ "${AB_LAUNCHER:-}" != new ] || { echo 'ab-opencode: AB_LAUNCHER=new does not work on macOS yet' >&2; exit 1; }
-fi
-case ${AB_LAUNCHER:-$AB_LAUNCHER_DEFAULT} in
-  old) ;;
-  new)
-    # The agent-bus of this same release or checkout, never one from PATH.
-    [ -f "${dir%/*}/agent-bus" ] && [ -x "${dir%/*}/agent-bus" ] || { echo "ab-opencode: ${dir%/*}/agent-bus is missing or not executable; AB_LAUNCHER=old ab-opencode starts without it" >&2; exit 1; }
-    exec "${dir%/*}/agent-bus" launcher opencode "$@" ;;
-  *) echo "ab-opencode: AB_LAUNCHER is old or new, not '$AB_LAUNCHER'" >&2; exit 1 ;;
-esac
-# A release tree carries the compiled binary beside launchers/; a checkout (its
-# go.mod beside them) runs the source with bun, even with a stray binary there.
-[ -x "$dir/../agent-bus-ts" ] && [ ! -e "$dir/../go.mod" ] && exec "$dir/../agent-bus-ts" launcher opencode "$@"
-command -v bun >/dev/null 2>&1 || { echo 'ab-opencode: install bun to run the launcher' >&2; exit 1; }
-exec bun "$dir/launcher.ts" opencode "$@"
+cli="${dir%/*}/agent-bus"
+[ -f "$cli" ] && [ -x "$cli" ] || { echo "ab-opencode: $cli is missing or not executable" >&2; exit 1; }
+exec "$cli" launcher opencode "$@"

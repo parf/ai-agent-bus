@@ -44,7 +44,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh -s ses_1", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--dir nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
-		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-opencode starts without it\n"},
+		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH\n"},
 		{"--fork", "", 1, "agent-bus: a forked session cannot be bound by the launcher; start or resume one\n"},
 		{"", "HOME= OPENCODE_BIN=/nonexistent/opencode", 1, "agent-bus: opencode executable not found; install the runtime or set OPENCODE_BIN\n"}, // and not that HOME is missing
 		{"--help", "", 0, launcher.Help("opencode", "")},

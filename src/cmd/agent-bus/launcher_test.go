@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -70,16 +69,15 @@ func TestLauncherCommand(t *testing.T) {
 	}
 }
 
-// A script may start agent-bus by default only for a runtime that it can start.
+// Every installed script needs its runtime in the launcher table.
 func TestLauncherScriptsDefaultToOneThatIsThere(t *testing.T) {
-	for runtime, start := range launchers {
-		text, err := os.ReadFile("../../launchers/ab-" + runtime)
-		if err != nil {
-			t.Fatal(err)
-		}
-		set := regexp.MustCompile(`(?m)^AB_LAUNCHER_DEFAULT=(old|new)\b`).FindAllStringSubmatch(string(text), -1)
-		if len(set) != 1 || set[0][1] == "new" && start == nil {
-			t.Errorf("ab-%s: default %q, in the table: %t", runtime, set, start != nil)
+	scripts, err := filepath.Glob("../../launchers/ab-*")
+	if err != nil || len(scripts) != len(launchers) {
+		t.Fatalf("launcher scripts %v, want %d: %v", scripts, len(launchers), err)
+	}
+	for _, script := range scripts {
+		if launchers[strings.TrimPrefix(filepath.Base(script), "ab-")] == nil {
+			t.Errorf("%s has no launcher", script)
 		}
 	}
 }

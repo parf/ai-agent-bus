@@ -64,11 +64,10 @@ const isSocket = (path: string) => { try { return statSync(path).isSocket(); } c
  *  `id` for the account, and passes over a socket where nobody listens, so each one that is there counts. Its --addr
  *  before the command is the address, and `agent-bus cli` drops the session and goes on as the person. The connector
  *  goes by the session's file alone. The Go launcher's programs and `agent-bus launcher` search as `agent-bus` does,
- *  but have no session and no --addr. An ab-* script starts either launcher. */
+ *  but have no session and no --addr. An ab-* script starts the Go launcher. */
 export function reaches(env: Env, program = "launcher", args: string[] = []): string[] {
-  if (GO.includes(program) || (program === "agent-bus" && args[0] === "launcher")) return env.AGENT_BUS_ADDR ? [env.AGENT_BUS_ADDR] : found(env);
+  if (program.startsWith("ab-") || GO.includes(program) || (program === "agent-bus" && args[0] === "launcher")) return env.AGENT_BUS_ADDR ? [env.AGENT_BUS_ADDR] : found(env);
   if (program !== "agent-bus") {
-    if (program.startsWith("ab-") && !env.AGENT_BUS_ADDR && (env.AB_LAUNCHER || scriptDefault(program)) !== "old") return found(env);
     return [localAddress(env as NodeJS.ProcessEnv)].filter(a => a !== undefined);
   }
   const named = args[0] === "--addr" ? args[1] : args[0]?.match(/^--addr=(.*)$/)?.[1];
@@ -83,9 +82,6 @@ export function reaches(env: Env, program = "launcher", args: string[] = []): st
   if (env.AGENT_BUS_ADDR && !connector) return [env.AGENT_BUS_ADDR];
   return found(env);
 }
-
-/** The launcher that a script starts without AB_LAUNCHER, from the script itself. */
-const scriptDefault = (script: string) => readFileSync(join(dirname(HERE), script), "utf8").match(/^AB_LAUNCHER_DEFAULT=(\w+)/m)?.[1];
 
 /** Every socket that Go's search could take. */
 const found = (env: Env): string[] => [...socketDirs(env as NodeJS.ProcessEnv), ...macTempDir()]
@@ -177,12 +173,16 @@ export function guardedPath(path = "", place = guardedPlace(process.env)): strin
 
 /** A copy of a directory of built programs in which every launcher and `agent-bus` has the guard before it. What
  *  starts them from there, a command in a session's shell too, cannot leave the guard out. */
-export function guardedBuild(build: string, copy: string): string {
+export function guardedBuild(build: string, copy: string, launcher?: "typescript"): string {
   mkdirSync(copy, { recursive: true });
   for (const name of readdirSync(build)) {
     const program = join(build, name), own = join(copy, name);
     if (!COMMANDS.test(name)) { symlinkSync(program, own); continue; }
-    writeFileSync(own, shim(name, program));
+    // The TypeScript smoke fixtures exercise launcher.ts directly, including nested starts.
+    const runtime = launcher === "typescript" && /^ab-(claude|codex|opencode|agy)$/.exec(name)?.[1];
+    writeFileSync(own, runtime
+      ? `#!/bin/sh\nexec ${quoted(process.execPath)} --preload ${quoted(HERE)} ${quoted(join(dirname(HERE), "launcher.ts"))} ${runtime} "$@"\n`
+      : shim(name, program));
     chmodSync(own, 0o700);
   }
   return copy;

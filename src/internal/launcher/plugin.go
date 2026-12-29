@@ -85,7 +85,7 @@ func busTools(ctx context.Context, env []string, runtime, version, dir string, w
 	}
 	old := program
 	if program = ownProgram(); program == "" || ctx.Err() != nil {
-		return "", "", fmt.Errorf("%w; AB_LAUNCHER=old ab-%s starts without it", err, runtime)
+		return "", "", err
 	}
 	if old != "" {
 		warn(fmt.Sprintf("%v; this session uses %s", err, program))

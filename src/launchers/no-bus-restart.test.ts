@@ -198,8 +198,7 @@ test("the guard goes by the address a program would really reach, and never lets
   expect(trial({}, "--addr=http://127.0.0.1:1")).toContain(`would reach ${join(dir, "run/agent-bus/bus.sock")}`);
   expect(trial({ AGENT_BUS_ADDR: "http://127.0.0.1:2" })).toContain("would reach http://127.0.0.1:2");
   expect(trial({ AGENT_BUS_ADDR: "http://127.0.0.1:1" })).toBe("passed");
-  // A script goes by the launcher that it starts: the old one takes the first socket, and another one that is there too,
-  // such as this machine's, is no reason to refuse. An unset AB_LAUNCHER is the script's own default.
+  // The scripts always use Go's search, even with an old environment.
   const mine = join(dir, "mine/agent-bus"), taken = join(mine, `user-${userInfo().username}.sock`);
   mkdirSync(mine, { recursive: true });
   const first = Bun.serve({ unix: taken, fetch: () => new Response() });
@@ -207,12 +206,8 @@ test("the guard goes by the address a program would really reach, and never lets
     symlinkSync(socket, join(mine, "bus.sock"));
     for (const script of ["ab-claude", "ab-codex", "ab-opencode", "ab-agy"]) {
       const choice = (AB_LAUNCHER?: string) => refusal({ ...env, XDG_RUNTIME_DIR: join(dir, "mine"), AB_TEST_BUS: taken, AB_LAUNCHER }, script, other) ?? "passed";
-      const standard = readFileSync(join(import.meta.dir, script), "utf8").match(/^AB_LAUNCHER_DEFAULT=(old|new)\b/m)?.[1];
-      expect([script, choice("old")]).toEqual([script, "passed"]);
-      expect(choice("new")).toContain(`would reach ${join(mine, "bus.sock")}`);
-      expect(standard).toBeString();
-      expect([script, choice()]).toEqual([script, choice(standard)]);
-      expect([script, choice("")]).toEqual([script, choice(standard)]);
+      expect(choice()).toContain(`would reach ${join(mine, "bus.sock")}`);
+      expect(choice("old")).toEqual(choice());
     }
   } finally { first.stop(true); }
   // agent-bus launcher itself searches as the trial program does.

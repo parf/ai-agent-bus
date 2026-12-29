@@ -603,7 +603,7 @@ func TestAStartWithAnOldAgentBus(t *testing.T) {
 	if code := s.code(); code != 1 {
 		t.Error("exit code", code)
 	}
-	s.says("is not of version " + version.String + " or later; AB_LAUNCHER=old ab-claude starts without it")
+	s.says("is not of version " + version.String + " or later")
 	s.left()
 	if asked := s.server(); len(asked) != 1 || asked[0] != "close" || len(o.records()) != 0 || s.pid("up") > 0 {
 		t.Errorf("the server was asked %q; registered: %d", asked, len(o.records()))

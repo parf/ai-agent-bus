@@ -52,7 +52,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"resume --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"--fresh resume an-id", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{"-C nowhere", "", 1, "agent-bus: lstat " + home + "/nowhere: no such file or directory\n"},
-		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-codex starts without it\n"},
+		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH\n"},
 		{"--profile work", "", 1, "agent-bus: select profiles with CODEX_HOME before using the launcher\n"},
 		{"", "HOME= CODEX_BIN=/nonexistent/codex", 1, "agent-bus: codex executable not found; install the runtime or set CODEX_BIN\n"}, // and not that HOME is missing
 		{"--help", "", 0, launcher.Help("codex", own)},

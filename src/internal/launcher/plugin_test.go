@@ -47,13 +47,13 @@ func TestASessionNeedsAnAgentBusThatServesIt(t *testing.T) {
 	for _, c := range []struct{ what, runtime, version, hands, want string }{
 		{"the same", "claude", "1.2.3", "exit 1", ""},
 		{"a later one", "claude", "1.10.0", "exit 1", ""},
-		{"an older one", "claude", "1.2.2", "echo yes", "is not of version 1.2.3 or later; AB_LAUNCHER=old ab-claude starts without it"},
-		{"one without a version", "claude", "what", "echo yes", "is not of version 1.2.3 or later; AB_LAUNCHER=old ab-claude starts without it"},
-		{"none", "agy", "", "", "there is no agent-bus on PATH; AB_LAUNCHER=old ab-agy starts without it"},
+		{"an older one", "claude", "1.2.2", "echo yes", "is not of version 1.2.3 or later"},
+		{"one without a version", "claude", "what", "echo yes", "is not of version 1.2.3 or later"},
+		{"none", "agy", "", "", "there is no agent-bus on PATH"},
 		{"one that hands messages over", "codex", "1.2.3", "echo yes", ""},
-		{"an older one that says it does", "codex", "1.2.2", "echo yes", "is not of version 1.2.3 or later; AB_LAUNCHER=old ab-codex starts without it"},
-		{"one that knows nothing of it", "codex", "1.2.3", "echo yes; exit 1", "cannot hand messages to this launcher; AB_LAUNCHER=old ab-codex starts without it"},
-		{"one that starts as a connector", "opencode", "1.2.3", "exit 0", "cannot hand messages to this launcher; AB_LAUNCHER=old ab-opencode starts without it"},
+		{"an older one that says it does", "codex", "1.2.2", "echo yes", "is not of version 1.2.3 or later"},
+		{"one that knows nothing of it", "codex", "1.2.3", "echo yes; exit 1", "cannot hand messages to this launcher"},
+		{"one that starts as a connector", "opencode", "1.2.3", "exit 0", "cannot hand messages to this launcher"},
 	} {
 		dir := t.TempDir()
 		if c.version != "" {
@@ -88,7 +88,7 @@ func TestASlowAgentBus(t *testing.T) {
 		if err := writeProgram(filepath.Join(dir, "agent-bus"), "#!/bin/sh\n"+script+"\n"); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := busTools(ctx, []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3", t.TempDir(), func(string) {}); err == nil || !strings.HasSuffix(err.Error(), want+"; AB_LAUNCHER=old ab-codex starts without it") {
+		if _, _, err := busTools(ctx, []string{"PATH=" + dir + ":/usr/bin:/bin"}, "codex", "1.2.3", t.TempDir(), func(string) {}); err == nil || !strings.HasSuffix(err.Error(), want) {
 			t.Errorf("got %v, want %s", err, want)
 		}
 	}

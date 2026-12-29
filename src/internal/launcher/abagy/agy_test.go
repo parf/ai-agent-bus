@@ -52,7 +52,7 @@ func TestWhatItRefuses(t *testing.T) {
 		{"models", "", 1, "agent-bus: ab-agy starts sessions only; for this, use agy models\n"},
 		{"-c --fresh", "", 1, "agent-bus: --fresh starts a new session; it cannot be combined with a resume selector\n"},
 		{bindWord, "", 1, "agent-bus: this is no ab-agy session: AGENT_BUS_SESSION_FILE is not set\n"},
-		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH; AB_LAUNCHER=old ab-agy starts without it\n"},
+		{"", "PATH=" + alone, 1, "agent-bus: there is no agent-bus on PATH\n"},
 		{"", "HOME= AGY_BIN=/nonexistent/agy", 1, "agent-bus: agy executable not found; install the runtime or set AGY_BIN\n"}, // and not that HOME is missing
 		{"--help", "", 0, help},
 	} {

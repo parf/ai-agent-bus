@@ -1,9 +1,7 @@
 // H.9.6 live-runtime recovery: one launcher-owned native TUI on a PTY against a
 // disposable daemon, kept open across a graceful daemon restart and a bus-child
 // crash, then a killed MCP face whose printed recovery is followed.
-// [RECOVERY_LAUNCHER=old|new] bun runtime-recovery.ts BUILT_PROGRAM_DIR NEW_EVIDENCE_DIR codex|opencode|claude [SIGNED_IN_CLAUDE_CONFIG_DIR]
-// RECOVERY_LAUNCHER picks the launcher an ab-* script runs: old, the default, is
-// the TypeScript one; new is `agent-bus launcher`.
+// bun runtime-recovery.ts BUILT_PROGRAM_DIR NEW_EVIDENCE_DIR codex|opencode|claude [SIGNED_IN_CLAUDE_CONFIG_DIR]
 //
 // Codex and OpenCode take model decisions from a deterministic loopback
 // fixture; Claude uses the real model under a copied claude.ai login. The
@@ -23,30 +21,19 @@ if (!["codex", "opencode", "claude"].includes(runtime)) throw new Error("expecte
 const signedIn = runtime === "claude" ? resolve(process.argv[5] ?? "") : "";
 const live = runtime === "claude";
 const name = `#${runtime}/recovery@fixture`;
-const launcher = process.env.RECOVERY_LAUNCHER || "old";
-if (launcher !== "old" && launcher !== "new") throw new Error(`RECOVERY_LAUNCHER is old or new, not ${launcher}`);
-// What each launcher says when the MCP face dies and comes back, and after how long
-// (old: src/launchers/launcher.ts face watch; new: internal/launcher/readers.go,
-// which acts when the name has had no reader for 45 s, looking every 5 s).
-const faceLines = launcher === "old" ? {
-  lost: "the agent-bus MCP server of this session stopped", lostMs: 10000,
-  restoring: runtime === "codex" ? "reloading the agent-bus MCP server" : "reconnecting the agent-bus MCP server",
-  claudeHint: "to restore it, type /mcp in this session, select agent-bus and choose Reconnect",
-  back: "the agent-bus MCP server is back; bus delivery resumed", backMs: 60000,
-} : {
+// internal/launcher/readers.go checks every five seconds for a name with no reader.
+const faceLines = {
   lost: `nobody reads ${name}; its messages wait, and ${live ? "this session may have no bus tools" : "its bus tools are started again"}`,
   // 45 s unread + one 5 s look + up to 5 s for that look's lookup = 55 s, rounded up.
   lostMs: 60000,
-  restoring: "", // the lost line says it
   claudeHint: "type /mcp and connect agent-bus",
   back: `${name} is read again; its messages arrive`, backMs: 60000,
 };
 // How the launcher says to resume once the runtime's server has died
-// (old: launcher.ts resumeHint; new: internal/launcher/runtime.go resuming).
-const resumeHint = launcher === "old" ? new RegExp(`resume this session with \`ab-${runtime} ([^\`]+)\` in`) : new RegExp(`resume it there with \`ab-${runtime} ([^\`]+)\``);
+const resumeHint = new RegExp(`resume it there with \`ab-${runtime} ([^\`]+)\``);
 const home = join(out, "home"), cwd = join(out, "work with spaces"), config = join(out, "config");
 for (const d of [home, cwd]) mkdirSync(d, { mode: 0o700 });
-// The built programs come first: the new launcher's runtimes start the face as the
+// The built programs come first: the launcher's runtimes start the face as the
 // `agent-bus` they find on PATH.
 const env: Record<string, string> = { PATH: `${bin}:${process.env.PATH}`, TERM: "xterm-256color", LANG: "C.UTF-8" };
 const say = (s: string) => { const line = `${new Date().toISOString()} ${s}`; console.log(line); appendFileSync(join(out, "phases.log"), line + "\n"); };
@@ -167,8 +154,7 @@ async function ready(label: string) {
 }
 
 // ---- Claude's disposable signed-in profile ---------------------------------
-// AB_LAUNCHER: what is tested here, in that launcher's own words, whatever an ab-* script runs by default.
-const runtimeEnv: Record<string, string> = { AB_LAUNCHER: launcher, HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: join(home, "cache") };
+const runtimeEnv: Record<string, string> = { HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_STATE_HOME: join(home, "state"), XDG_CACHE_HOME: join(home, "cache") };
 if (runtime === "claude") {
   mkdirSync(config, { mode: 0o700 });
   copyFileSync(join(signedIn, ".credentials.json"), join(config, ".credentials.json"));
@@ -379,8 +365,7 @@ try {
   await exchange(3);
 
   phase = "face-kill";
-  // Today's launcher has a bun face; the one inside agent-bus has a connector.
-  const faceProcs = () => descendants(proc!.pid).filter(p => /^\S*bun \S*mcp\/server\.(js|ts) ?$|^(\S*\/)?agent-bus connector\b/.test(cmdline(p)));
+  const faceProcs = () => descendants(proc!.pid).filter(p => /^(\S*\/)?agent-bus connector\b/.test(cmdline(p)));
   const faces = faceProcs();
   check(faces.length === 1, `one MCP face under the runtime (${faces})`);
   let mark = output.length;
@@ -394,7 +379,7 @@ try {
     check(said(faceLines.claudeHint), "the report says how to restore it");
     check(!(await owner.ls()).find(r => r.name === name)?.readers, "the inbox has no reader while the face is down");
     await followClaudeRecovery();
-  } else if (faceLines.restoring) check(said(faceLines.restoring), "the launcher restores the face through the runtime");
+  }
   await until(() => said(faceLines.back), "the launcher reports the face back", faceLines.backMs);
   check(true, "the launcher reports bus delivery resumed");
   await reading();
@@ -419,11 +404,11 @@ try {
     await exchange(5);
   }
 
-  writeFileSync(join(out, "result.json"), JSON.stringify({ runtime, launcher, version: Bun.spawnSync([runtime, "--version"]).stdout.toString().trim(), checks, failed, results }, null, 2));
+  writeFileSync(join(out, "result.json"), JSON.stringify({ runtime, launcher: "new", version: Bun.spawnSync([runtime, "--version"]).stdout.toString().trim(), checks, failed, results }, null, 2));
   console.log(`checks ${checks}, failed ${failed}`);
 } catch (e) {
   failed++;
-  console.log(`FAIL [${launcher} ${phase}] ${e}`);
+  console.log(`FAIL [${phase}] ${e}`);
 } finally {
   writeFileSync(join(out, "tui.txt"), screen());
   await stopLauncher();
