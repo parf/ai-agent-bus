@@ -3,6 +3,12 @@
 📌 **TL;DR:** Changes on the stable 1.1 line, newest first.
 The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-10).
 
+## 1.1.48 — 2026-12-28
+
+- Every `ab-*` command and Ask AI start through the launcher inside `agent-bus`, on macOS too; the old launcher and `AB_LAUNCHER=old` are gone.
+- An Ask AI start waits for the session just stopped, asks for a sign-in only when there is none, and says why it failed.
+- `ab-claude` keeps its bus name when a conversation moves to the background.
+
 ## 1.1.47 — 2026-12-28
 
 - #linear sets priority and parent, answers in comment threads, edits comments, relates issues and attaches links.

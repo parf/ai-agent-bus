@@ -1,5 +1,9 @@
 # Linear changelog
 
+## 1.0.4
+
+Adds and removes single labels, and on request refuses an update when the issue changed since it was read.
+
 ## 1.0.3
 
 Priority and parent on create and update; thread replies, comment edits, issue relations and links. get shows them.
