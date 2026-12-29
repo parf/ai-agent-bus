@@ -90,6 +90,12 @@ func (f *Foreground) askNative(kind string, makeRuntime func(AskConfig) AskRunti
 	defer os.RemoveAll(a.RunDir)
 	a.admin(ctx, c)
 	a.nativeTools()
+	tab := OpenTab(kind, c.Cwd, os.Getenv("HOME"), f.tty.out >= 0, os.Getenv, func(text string) { f.put(os.Stdout, text) })
+	defer tab.Close()
+	tab.Bus(n.Name)
+	label := "Ask AI · " + called(kind)
+	tab.Label(&label)
+	a.Env = append(a.Env, tab.Env()...)
 	r := makeRuntime(a)
 	defer r.Close()
 	var mu sync.Mutex
@@ -114,7 +120,7 @@ func (f *Foreground) askNative(kind string, makeRuntime func(AskConfig) AskRunti
 		bound = id
 		return nil
 	}
-	if err := r.Open(ctx, Place{State: func(string) {}, Rebind: bind}); err != nil {
+	if err := r.Open(ctx, Place{State: tab.State, Rebind: bind}); err != nil {
 		return 1, err
 	}
 	session, err := r.New(ctx, "")
@@ -152,6 +158,7 @@ func (f *Foreground) askNative(kind string, makeRuntime func(AskConfig) AskRunti
 			serveNative(ctx, conn, out, r)
 		}
 	}()
+	tab.Again()
 	ran := f.program(cmd, ended, r.Down(), cancel)
 	cancel()
 	conn.Close()
@@ -164,6 +171,9 @@ func (f *Foreground) askNative(kind string, makeRuntime func(AskConfig) AskRunti
 	}
 	return ran.code, nil
 }
+
+// ErrReconnecting is safe to show before any attempt at delivery.
+var ErrReconnecting = errors.New("OpenCode's native event stream is reconnecting. Try again when the session is ready.")
 
 var questionID = regexp.MustCompile(`^[A-Z2-7]{26}$`)
 
@@ -242,6 +252,9 @@ func serveNative(parent context.Context, conn net.Conn, out *json.Encoder, r Ask
 					reply := askai.Packet{Kind: "answer", ID: p.ID, Text: asktext.Bound(answer)}
 					if err != nil || strings.TrimSpace(answer) == "" {
 						reply.Kind, reply.Text = "failed", asktext.UnknownDelivery
+						if errors.Is(err, ErrReconnecting) {
+							reply.Text = ErrReconnecting.Error()
+						}
 					}
 					finish(reply)
 				}
