@@ -2,6 +2,12 @@
 
 ## Light client
 
+Launcher work completed 2026-12-28. Reviewed by `#ab-lead1`.
+
+- ✅ T-160 All four `ab-*` shims use Go on Linux and macOS (`b59b82c5f`). Hosted [macos-15 run 52418292251](https://github.com/parf/ai-agent-bus/actions/runs/52418292251) passed with stand-ins.
+- ✅ T-161 Ask AI uses Go for Claude (`e4dff1592`), OpenCode (`1f42eb65d`) and Codex (`4cfd7539b`). The CEO verified live questions and answers on all three. `807ac82b5` fixed sign-in checks and checkout trust. After the CEO installed `44ec12aa7` for the CLI and both runners, successful immediate OpenCode restarts rose from 5/8 to 8/8.
+- ✅ T-162 Retired the Bun launcher (`6f78c3f8f`). The web face, admin MCP, Claude channel and published client remain.
+
 - ✅ LC.0 [light client study](light-client.md#study-results), 2026-12-22: named homes for all launcher jobs; direct Streamable HTTP MCP proven for Claude Code (handshake + `tools/list`, channel keeps stdio connector), Codex (handshake + `tools/list`/`resources/list` via `codex app-server`) and OpenCode (end-to-end `tools/call`), while `agy` is unproven without a login (keyring shared across homes); Linux `flock` + pre-bound Unix socket backend start proved (macOS unproven); revised estimate 26–34 agent-hours (12–19 h elapsed with 2–3 workers across 25 tasks, 40 reviews, 10–11 gates).
 
 ## Read-only service secrets
