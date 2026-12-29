@@ -48,12 +48,15 @@ type turn struct {
 	stopping bool // the person asked to stop it
 }
 
-type packet struct {
+// Packet is one message on the private runner–launcher bridge.
+type Packet struct {
 	Kind  string `json:"kind"`
 	ID    string `json:"id,omitempty"` // a turn's request id; on ready, the runtime's own session id, unused for now
 	Text  string `json:"text,omitempty"`
 	Login string `json:"login,omitempty"`
 }
+
+type packet = Packet
 
 type Runtime struct {
 	// Name is empty for the original Claude channel. Native adapters answer
