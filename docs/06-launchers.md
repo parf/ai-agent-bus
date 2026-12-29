@@ -200,7 +200,7 @@ its collision suffix, even after a crash or long idle period.
 
 - A bus name has one live reader ([one reader per inbox](04-messaging.md#one-reader-per-inbox)).
 - A session whose name is already read does not start quietly deaf: every tool says so and names the holder.
-- It takes the name only on an explicit `--take-over`, and a forked or background session gets a name of its own.
+- A separate session takes the name only on an explicit `--take-over`. Moving the same Claude conversation to the background keeps its name.
 
 | Case | What happens |
 |---|---|
@@ -210,7 +210,8 @@ its collision suffix, even after a crash or long idle period.
 | A take-over that is refused | Nothing changes, and the new launcher says why: the old one does not answer within 5 seconds (it hangs, or was stopped with Ctrl-Z), is still starting, ending or in the middle of a reset, is an [Ask AI](user/ask-ai.md#how-a-session-is-started) session, was started by a version that cannot hand its name over, or another take-over of the name is under way |
 | `--take-over` with no bus configured | A notice: a plain session has no name to take |
 | `--take-over` where no launcher holds the name | After a crash of the old launcher the new one takes the name at once, and its face asks each verified face that still reads it to let go. A taker ignores that signal until it reads the name itself, so of two takers one keeps it. A session that has lost the name never takes it back by itself, one started with `--take-over` neither: only a person who starts it again can. A taker's forks take nothing over and do let go of their own names. A holder the launchers cannot see (another machine, a plain-environment face) is not reached, and on macOS none is: a face cannot be matched to its mark there, so quit the old session first |
-| A fork or background session | A face whose runtime session id differs from the one its launcher bound, and whose name is held, asks the launcher for a name of its own: the parent's name with `.job` before the realm, numbered when two forks share a parent. The launcher registers it, writes the fork's credential beside its own and answers with the name only. The binding is keyed by the parent and fork ids, so a resumed fork gets its name back. The name stays registered when the fork ends; releasing it is explicit, as for every name |
+| Claude `/background` or `/bg` | When the Go launcher can verify the move from Claude’s job and supervisor records, the foreground reader lets go. The moved conversation keeps its bus name and waiting messages. Resuming by that name opens the moved conversation. Without clear evidence of a move the usual fork rule applies |
+| A side fork, including Claude `/fork` | A face whose runtime session id differs from the one its launcher bound, and whose name is held, asks the launcher for a name of its own: the parent's name with `.job` before the realm, numbered when two forks share a parent. The launcher registers it, writes the fork's credential beside its own and answers with the name only. The binding is keyed by the parent and fork ids, so a resumed fork gets its name back. The name stays registered when the fork ends; releasing it is explicit, as for every name |
 | A changed session id on a free name | Nothing: `/clear` and an MCP reconnect change the id and keep the name |
 
 - A face never changes its parent's session file, and nothing sets takeover automatically.

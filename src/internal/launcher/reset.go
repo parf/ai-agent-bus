@@ -176,7 +176,7 @@ func (h *Held) move(ctx context.Context) (where string, err error) {
 	turn := func() error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.turnTo(next.ID, "the new session id is already in use")
+		return h.turnTo(next.ID, "the new session id is already in use", false)
 	}
 	if account == 0 {
 		return "", turn()
@@ -222,7 +222,7 @@ func (h *Held) Rebind(id string) error {
 	case h.moving || h.committed != nil:
 		return errors.New("a reset of this session is under way")
 	}
-	if err := h.turnTo(id, "another launcher has that session"); err != nil {
+	if err := h.turnTo(id, "another launcher has that session", false); err != nil {
 		return err
 	}
 	h.Fresh()
@@ -238,7 +238,7 @@ func (h *Held) conversation() string {
 
 // turnTo makes id the session's conversation, all of it or nothing. A session that
 // has lost its name binds nothing any more. The caller has h.mu.
-func (h *Held) turnTo(id, held string) error {
+func (h *Held) turnTo(id, held string, forgetOld bool) error {
 	old, before := h.Session, h.env
 	lock := func(id string) string { return h.Bindings.runtime + ":" + id }
 	if ok, err := h.Locks.Lock(lock(id)); err != nil {
@@ -256,6 +256,13 @@ func (h *Held) turnTo(id, held string) error {
 		return errors.Join(err, WriteSession(h.File(), before), h.Locks.Unlock(lock(id)))
 	}
 	h.Session, h.env = id, env
+	// A background move leaves two transcripts. Only the new one should
+	// match a resume by name, even if the foreground wrote last.
+	if forgetOld {
+		if err := h.Bindings.Forget(old); err != nil {
+			h.Warn(fmt.Sprintf("the previous session %s stays bound: %v", old, err))
+		}
+	}
 	if err := h.Locks.Unlock(lock(old)); err != nil {
 		h.Warn(fmt.Sprintf("the previous session %s stays locked: %v", old, err))
 	}

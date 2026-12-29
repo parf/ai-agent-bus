@@ -154,6 +154,15 @@ func (s *session) run(parent context.Context, in io.Reader) error {
 	if s.handed = link.Handed(initial.Runtime); s.handed {
 		s.runtimeID = ""
 	}
+	// Claude starts the moved conversation before the foreground one exits.
+	// Ask before marking this connector so only the old one is told to let go.
+	// attach reads the resulting session file. A copy stays on the fork path.
+	if !lost && initial.Runtime == "claude" && os.Getenv("CLAUDE_JOB_DIR") != "" &&
+		s.runtimeID != initial.SessionID && uuid.MatchString(s.runtimeID) {
+		ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+		s.post(ctx, "/bind", []byte(`"`+s.runtimeID+`"`))
+		cancel()
+	}
 	markPath, err := mark(s.file)
 	if err != nil {
 		return err

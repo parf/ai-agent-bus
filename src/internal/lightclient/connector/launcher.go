@@ -25,7 +25,7 @@ const (
 func (s *session) hand(ctx context.Context, message []byte) bool {
 	said := ""
 	for pause := handFirst; ; pause = min(2*pause, handMost) {
-		status, err := s.post(ctx, message)
+		status, err := s.post(ctx, "/deliver", message)
 		switch status {
 		case http.StatusNoContent:
 			return true
@@ -57,10 +57,10 @@ func (s *session) hand(ctx context.Context, message []byte) bool {
 	}
 }
 
-// post is one try. It goes to this machine alone, by no proxy and through no
+// post sends one request to the launcher. It goes to this machine alone, by no proxy and through no
 // redirect: it carries a credential. The file is read each time, as it says
 // where the launcher is now.
-func (s *session) post(ctx context.Context, message []byte) (status int, err error) {
+func (s *session) post(ctx context.Context, path string, message []byte) (status int, err error) {
 	a, err := readSession(s.file, "")
 	if err != nil {
 		return 0, err
@@ -72,7 +72,7 @@ func (s *session) post(ctx context.Context, message []byte) (status int, err err
 	if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
 		return 0, errors.New("the launcher's control address is not on this machine")
 	}
-	r, err := http.NewRequestWithContext(ctx, http.MethodPost, u.JoinPath("/deliver").String(), bytes.NewReader(message))
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, u.JoinPath(path).String(), bytes.NewReader(message))
 	if err != nil {
 		return 0, errors.New("the launcher's control address cannot be used")
 	}

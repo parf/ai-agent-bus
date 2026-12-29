@@ -435,7 +435,7 @@ type mailed struct {
 	place link.Place
 }
 
-func withMail(t *testing.T) *mailed {
+func withBackend(t *testing.T) (*office, link.Place) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "lcr-") // a socket's path must be short
 	if err != nil {
@@ -459,16 +459,24 @@ func withMail(t *testing.T) *mailed {
 			t.Errorf("no backend was started: %s", log)
 		}
 	})
-	const tools = `start() {
+	return o, place
+}
+
+const startConnector = `start() {
 in="$HOME/in.$$.$1"; out="$HOME/out.$$.$1"; mkfifo "$in"
 agent-bus connector --dir="$CLIENT_DIR" <"$in" >"$out" 2>>"$HOME/err" & c=$!
 echo $c > "$HOME/connector"
 exec 3>"$in"
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}' >&3
 until [ -s "$out" ]; do sleep 0.05; done
-echo '{"jsonrpc":"2.0","method":"notifications/initialized"}' >&3
+[ "$1" = parent ] || echo '{"jsonrpc":"2.0","method":"notifications/initialized"}' >&3
 }
-n=1; start $n
+`
+
+func withMail(t *testing.T) *mailed {
+	t.Helper()
+	o, place := withBackend(t)
+	const tools = startConnector + `n=1; start $n
 trap 'exec 3>&-; wait $c; exit 0' TERM
 until [ -e "$HOME/quit" ]; do
 [ -e "$HOME/mcp" ] && { rm "$HOME/mcp"; exec 3>&-; n=$((n+1)); start $n; }

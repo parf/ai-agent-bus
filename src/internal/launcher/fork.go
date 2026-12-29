@@ -3,12 +3,77 @@ package launcher
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 )
+
+// Both /fork and /background start an interactive job with a new ID.
+// Only a move resumes the bound transcript directly, without a fork parent.
+func (c *Claude) background(old, id string) bool {
+	var job struct {
+		SessionID                           string
+		InteractiveLineage                  bool
+		ForkParentSessionID, ForkBoundaryAt json.RawMessage
+	}
+	data, err := os.ReadFile(filepath.Join(c.home, "jobs", id[:8], "state.json"))
+	if err != nil || json.Unmarshal(data, &job) != nil || job.SessionID != id || !job.InteractiveLineage ||
+		job.ForkParentSessionID != nil || job.ForkBoundaryAt != nil {
+		return false
+	}
+	var roster struct {
+		Workers map[string]struct {
+			SessionID string
+			Dispatch  struct {
+				SessionID, Source string
+				Launch            struct {
+					Mode, SessionID string
+					Fork            bool
+				}
+			}
+		}
+	}
+	data, err = os.ReadFile(filepath.Join(c.home, "daemon", "roster.json"))
+	if err != nil || json.Unmarshal(data, &roster) != nil {
+		return false
+	}
+	found := false
+	for _, w := range roster.Workers {
+		if w.SessionID != id {
+			continue
+		}
+		d := w.Dispatch
+		if found || d.SessionID != id || d.Source != "slash" || d.Launch.Mode != "resume" ||
+			!d.Launch.Fork || filepath.Base(d.Launch.SessionID) != old+".jsonl" {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// bindBackground runs before the new connector marks itself. The foreground
+// connector may already be gone. Either way the name stays locked here.
+func (h *Held) bindBackground(c *Claude, sent []byte) (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var id string
+	if h.AskAI || h.ending() || h.busy() || h.name == "" || h.env["AGENT_BUS_LOST"] == "1" ||
+		json.Unmarshal(sent, &id) != nil || !sessionID.MatchString(id) || id == h.Session || !c.background(h.Session, id) {
+		return "", errors.New("no background move for this session")
+	}
+	if err := h.turnTo(id, "another launcher has that session", true); err != nil {
+		return "", err
+	}
+	letGo(h.Dir, h.name, syscall.Kill)
+	h.Fresh()
+	return h.name, nil
+}
 
 // forkWait is for the name of a fork: its bus tools wait ten seconds for the answer.
 const forkWait = 9 * time.Second

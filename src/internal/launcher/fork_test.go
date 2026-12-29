@@ -3,6 +3,7 @@ package launcher
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -116,4 +117,55 @@ func TestTheEndDuringARename(t *testing.T) {
 			h.is(o, mine, label)
 		}
 	}
+}
+
+// /fork leaves the original connector attached. /background replaces it, even
+// when it is still attached and has not begun reading its waiting messages.
+func TestClaudeBackground(t *testing.T) {
+	handsOver(t)
+	o, place := withBackend(t)
+	const side = "33333333-3333-4333-8333-333333333333"
+	const run = startConnector + `
+export CLAUDE_CODE_SESSION_ID="$AGENT_BUS_SESSION_ID"
+start parent
+exec 4>&3
+echo $$ > "$HOME/parent"
+until [ -f "$HOME/go" ]; do sleep 0.02; done
+export CLAUDE_CODE_SESSION_ID="` + side + `" CLAUDE_JOB_DIR="$CLAUDE_CONFIG_DIR/jobs/33333333"
+start side
+exec 5>&3
+export CLAUDE_CODE_SESSION_ID="` + morning + `" CLAUDE_JOB_DIR="$CLAUDE_CONFIG_DIR/jobs/22222222"
+start moved
+echo $$ > "$HOME/moved"
+read done`
+	account := transcripts(t)
+	home := strings.TrimPrefix(account, "CLAUDE_CONFIG_DIR=")
+	s := o.open("go", run, "", account, "CLIENT_DIR="+place.Dir)
+	m := &mailed{s, place}
+	pid := s.up("parent")
+	m.send("waiting for the move")
+	job := func(id, marker, path string) string {
+		write(t, filepath.Join(home, "jobs", id[:8], "state.json"), `{"sessionId":"`+id+`","interactiveLineage":true`+marker+`}`)
+		return `"` + id[:8] + `":{"sessionId":"` + id + `","dispatch":{"sessionId":"` + id + `","source":"slash","launch":{"mode":"resume","fork":true,"sessionId":"/project/` + path + `.jsonl"}}}`
+	}
+	copyJob := job(side, `,"forkParentSessionId":"`+night+`","forkBoundaryAt":123`, "parent-transcript")
+	move := job(morning, "", night)
+	write(t, filepath.Join(home, "daemon", "roster.json"), `{"workers":{`+copyJob+`,`+move+`}}`)
+	write(t, filepath.Join(s.home, "go"), "")
+	s.up("moved")
+	if o.bound(night+"+"+side) != mine+".job" || o.bound(morning) != mine || s.session()["AGENT_BUS_SESSION_ID"] != morning {
+		t.Fatalf("side %q, moved %q, moved as fork %q", o.bound(night+"+"+side), o.bound(morning), o.bound(night+"+"+morning))
+	}
+	m.until("the moved conversation did not get the waiting message", func() bool {
+		out, _ := os.ReadFile(filepath.Join(s.home, "out."+strconv.Itoa(pid)+".moved"))
+		return strings.Contains(string(out), "waiting for the move")
+	})
+	s.keys.Write([]byte("done\n"))
+	s.code()
+	// The foreground transcript is newer in this fixture.
+	resumed := o.open("go", "exit 0", "", account)
+	if args := resumed.args(); !strings.Contains(strings.Join(args, " "), "--resume "+morning) {
+		t.Fatalf("resume by name: %q", args)
+	}
+	resumed.code()
 }

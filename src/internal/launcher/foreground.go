@@ -289,6 +289,8 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	var bind func([]byte) (string, error)
 	if b, ok := runtime.(Binder); ok {
 		bind = b.Bind
+	} else if c, ok := runtime.(*Claude); ok {
+		bind = func(sent []byte) (string, error) { return held.bindBackground(c, sent) }
 	}
 	var state func([]byte)
 	hooked, reports := runtime.(Hooked)

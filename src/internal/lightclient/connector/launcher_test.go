@@ -165,7 +165,7 @@ func TestAMessageStaysOnThisMachine(t *testing.T) {
 		file := t.TempDir() + "/s"
 		env, _ := json.Marshal(map[string]string{"AGENT_BUS_NAME": "#parent", "AGENT_BUS_TOKEN": token, "AGENT_BUS_CONTROL_TOKEN": "control-secret", "AGENT_BUS_CONTROL_ADDR": addr})
 		check(t, os.WriteFile(file, env, 0600))
-		if status, err := (&session{file: file}).post(t.Context(), []byte(mail)); err == nil || status != 0 || !strings.Contains(err.Error(), "control address is not") {
+		if status, err := (&session{file: file}).post(t.Context(), "/deliver", []byte(mail)); err == nil || status != 0 || !strings.Contains(err.Error(), "control address is not") {
 			t.Errorf("%q: %d, %v", addr, status, err)
 		}
 	}
