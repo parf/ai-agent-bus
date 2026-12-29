@@ -16,6 +16,7 @@ import (
 
 // Claude is Claude as a Runtime. It has no server: its conversations are files.
 type Claude struct {
+	askFlags  []string
 	program   []string
 	env, more []string
 	start     Start
@@ -228,7 +229,11 @@ func (c *Claude) New(context.Context, string) (Session, error) {
 }
 
 func (c *Claude) Command(session Session, settings []string, first bool) (*exec.Cmd, error) {
-	args := append(BusArgs(), c.start.claudeArgs(session)...)
+	flags := c.askFlags
+	if flags == nil {
+		flags = BusArgs()
+	}
+	args := slices.Concat(flags, c.start.claudeArgs(session))
 	if !first {
 		var unsure error
 		if args, unsure = c.again(args, session.ID); unsure != nil && settings == nil {

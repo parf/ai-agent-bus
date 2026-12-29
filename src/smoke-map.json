@@ -986,7 +986,6 @@
           "test",
           "mcp/adapter-status.test.ts",
           "mcp/admin-mcp.test.ts",
-          "mcp/ask-ai-channel.test.ts",
           "mcp/ask-ai-native-turns.test.ts",
           "mcp/bigfile-fence.test.ts",
           "mcp/bus.test.ts",

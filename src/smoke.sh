@@ -4123,7 +4123,7 @@ mcp_rpc_body() {
     ok_exit "MCP standalone typecheck" "$rc"
     mcp_rpc_run "rpc unit tests" \
         ../launchers/restart.test.ts ../launchers/no-bus-restart.test.ts ../launchers/sessions.test.ts \
-        ../launchers/plugin-steps.test.ts rpc.test.ts ask-ai-channel.test.ts person.test.ts ask-ai-bridge.test.ts \
+        ../launchers/plugin-steps.test.ts rpc.test.ts person.test.ts ask-ai-bridge.test.ts \
         ask-ai-native-turns.test.ts messages.test.ts catalogue.test.ts ../launchers/local.test.ts \
         ../launchers/terminal.test.ts ../launchers/state-events.test.ts ../launchers/runtime-auth.test.ts \
         adapter-status.test.ts push.test.ts codex-compact.test.ts push-supervise.test.ts face-mark.test.ts \

@@ -234,6 +234,10 @@ func askAILaunchTree(me int) (fakeDirs, map[string]string) {
 	return fakeDirs{
 			"/opt/agent-bus/bin/agent-bus-runner":           {0, exe},
 			"/opt/agent-bus/bin/agent-bus-ts":               {0, exe},
+			"/opt/agent-bus/bin/agent-bus":                  {0, exe},
+			"/home/alice/src/ab/src/agent-bus":              {me, exe},
+			"/home/alice/src/ab/src/mcp":                    {me, fs.ModeDir | 0o755},
+			"/home/alice/src/ab/src/mcp/server.ts":          {me, read},
 			"/opt/agent-bus/bin/launchers/ab-claude":        {0, exe},
 			"/home/alice":                                   {me, fs.ModeDir | 0o700},
 			"/home/alice/src":                               {me, fs.ModeDir | 0o755},
@@ -322,7 +326,7 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 		command      []string
 		binary       string
 	}{
-		{"/opt/agent-bus/bin/agent-bus-runner", "claude", []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"},
+		{"/opt/agent-bus/bin/agent-bus-runner", "claude", []string{"/opt/agent-bus/bin/agent-bus", "launcher", "claude"},
 			"/home/alice/.local/share/claude/versions/2/cl"},
 		// A checkout runs launcher.ts with bun, even where a built agent-bus-ts sits beside it.
 		{"/home/alice/src/ab/src/agent-bus-runner", "codex", []string{"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", "codex"},
@@ -353,8 +357,8 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 			"Ask AI refuses this runner's own installation: /opt/agent-bus is writable by group or others",
 			fakeDirs{"/opt/agent-bus": {0, fs.ModeDir | 0o775}}, ""},
 		{"a checkout's launcher another login can change", "/home/alice/src/ab/src/agent-bus-runner", "claude",
-			"Ask AI refuses the launcher: /home/alice/src/ab/src/launchers/launcher.ts is writable by group or others",
-			fakeDirs{"/home/alice/src/ab/src/launchers/launcher.ts": {me, 0o664}}, ""},
+			"Ask AI refuses the agent-bus CLI: /home/alice/src/ab/src/agent-bus is writable by group or others",
+			fakeDirs{"/home/alice/src/ab/src/agent-bus": {me, 0o775}}, ""},
 		{"a checkout without bun", "/home/alice/src/ab/src/agent-bus-runner", "claude", "Install bun", nil, "bun"},
 	} {
 		tree := fakeDirs{}
@@ -377,8 +381,7 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 	}
 }
 
-// The launcher inside agent-bus cannot start Ask AI, whatever the ab-* scripts start by default.
-func TestAskAINeverStartsTheLauncherInsideAgentBus(t *testing.T) {
+func TestAskAILauncherForEachRuntime(t *testing.T) {
 	const me = 1000
 	files, links := askAILaunchTree(me)
 	files["/srv/bob/opencode"] = files["/opt/agent-bus/bin/agent-bus-ts"]
@@ -390,6 +393,9 @@ func TestAskAINeverStartsTheLauncherInsideAgentBus(t *testing.T) {
 			"/opt/agent-bus/bin/agent-bus-runner":     {"/opt/agent-bus/bin/agent-bus-ts", "launcher", string(runtime)},
 			"/home/alice/src/ab/src/agent-bus-runner": {"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", string(runtime)},
 		} {
+			if runtime == askai.Claude {
+				want = []string{filepath.Join(filepath.Dir(exe), "agent-bus"), "launcher", string(runtime)}
+			}
 			got, err := askAILaunchFor(exe, string(runtime), "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat, nativeHead)
 			if err != nil || !slices.Equal(got.command, want) {
 				t.Errorf("%s, %s: %q, %v, want %q", exe, runtime, got.command, err, want)
@@ -799,7 +805,7 @@ func TestAskAIPostSocketIsTheSessionsOwnAndThePersonsOnly(t *testing.T) {
 func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus-ts", "launcher", "claude"}, runtime: "/opt/claude/claude"}
+	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus", "launcher", "claude"}, runtime: "/opt/claude/claude"}
 	retire := make(chan askaiexec.LauncherOptions, 2)
 	controller := testAskAIController(ctx, askAILease, func(start context.Context) (*askai.Session, error) {
 		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux", "/opt/agent-bus/bin/agent-bus")

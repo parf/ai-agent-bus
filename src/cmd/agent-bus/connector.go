@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/parf/ai-agent-bus/internal/api"
+	"github.com/parf/ai-agent-bus/internal/launcher"
 	"github.com/parf/ai-agent-bus/internal/lightclient/connector"
 	clientlink "github.com/parf/ai-agent-bus/internal/lightclient/link"
 )
@@ -48,6 +49,9 @@ func connectorConfig(args []string) (connector.Config, error) {
 }
 
 func runConnector(args []string) error {
+	if path, ask := os.LookupEnv("AGENT_BUS_ASK_AI_BRIDGE"); ask {
+		return launcher.AskChannel(path, os.Stdin, os.Stdout)
+	}
 	if len(args) == 1 && args[0] == "--hands-over" { // a launcher asks whether this one hands messages to it
 		_, err := os.Stdout.WriteString("yes\n")
 		return err

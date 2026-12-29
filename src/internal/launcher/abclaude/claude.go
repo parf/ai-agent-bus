@@ -36,6 +36,9 @@ func Main(args []string) int {
 		fmt.Print(version.Text())
 		return 0
 	}
+	if launcher.Asked() {
+		return launcher.AskClaude(args)
+	}
 	if err := launcher.InAskAI("claude"); err != nil {
 		fmt.Fprintln(os.Stderr, "agent-bus:", err)
 		return 1

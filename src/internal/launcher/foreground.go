@@ -243,7 +243,12 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	}
 	defer func() { err = errors.Join(err, runtime.Close()) }()
 	direct := loopbackDirect(os.Environ())
-	tools, path, err := busTools(f.ctx, ClaudeEnv(os.Environ(), nil), claim.Runtime, version.String, dir, f.Warn) // without a token
+	var tools, path string
+	if claim.AskAI {
+		tools = os.Getenv("ASK_AI_CLI")
+	} else {
+		tools, path, err = busTools(f.ctx, ClaudeEnv(os.Environ(), nil), claim.Runtime, version.String, dir, f.Warn) // without a token
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -278,7 +283,7 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	held.Mover, _ = runtime.(Mover)
 	held.Account = tab.Account
 	var naming *titles
-	if of, ok := runtime.(Titled); ok {
+	if of, ok := runtime.(Titled); ok && !claim.AskAI {
 		naming = &titles{of: of, own: ownTitle(claim.Runtime, claim.Explicit, named), warn: f.Warn, label: tab.Label}
 		if claim.Untitled {
 			naming.own, naming.over = "", true
@@ -309,11 +314,15 @@ func (f *Foreground) session(claim *Claim, face string, runtime Runtime, tab *Ta
 	defer held.nameHeld()
 	defer held.End()
 	env := claim.SessionEnv(named, os.Environ(), held.File(), face)
-	if held.Mover != nil {
+	if held.Mover != nil && !claim.AskAI {
 		env["AGENT_BUS_RESET_ACCOUNT"] = "1" // ab_reset takes an account only then
 	}
 	control.Tell(env)
 	tab.Bus(named.Name)
+	if claim.AskAI {
+		label := "Ask AI · Claude"
+		tab.Label(&label)
+	}
 	labels, _ := tab.Label(nil)
 	env["AGENT_BUS_TAB_LABEL"] = labels.Recommended
 	if err := held.Hold(named.Name, env); err != nil {

@@ -6,14 +6,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { createServer, type Socket } from "node:net";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { lines } from "../mcp/rpc.ts";
-import { ASK_AI_CLI_ALLOWED, ASK_AI_CLI_EFFECTS, askAIClaudeSettings, askAIDocs, writeAskAISettings, askAIAdminAllowed, askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAIClaudeMcpConfig, ASK_AI_CLIENT_SERVER, askAIClaudeAllowed, askAIClaudeDenied, askAIFace, askAIPersonToken, askAIRuntime, askAIStart, askAITools, askAITabLabel } from "./ask-ai.ts";
-import { tokenBus } from "./local.ts";
-import { PERSON_TOOLS, personOffers } from "../mcp/person.ts";
-import { askAISession } from "../mcp/session-marks.ts";
+import { askAIAdminEnv, askAIAdminListener, askAIAdminNoProxy, askAIAdminProbe, askAIAdminCurlProbe, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, ASK_AI_CLIENT_SERVER, askAIPersonToken, askAIRuntime, askAIStart, askAITabLabel } from "./ask-ai.ts";
 
 const scratch = resolve(import.meta.dir, "../../tmp/ask-ai-launcher");
-const root = resolve(import.meta.dir, "../plugin");
 const session = "11111111-1111-4111-8111-111111111111";
 
 // Within a bounded wait, or undefined: a channel that never connects fails an
@@ -21,70 +16,9 @@ const session = "11111111-1111-4111-8111-111111111111";
 const within = <T>(work: Promise<T>, ms = 5000) =>
   Promise.race([work, new Promise<undefined>(done => setTimeout(done, ms))]);
 
-// The plugin's channel process as Claude starts it: the manifest's command,
-// with the session's face environment the launcher passed to Claude. The
-// person's own profile: HOME only, no CLAUDE_CONFIG_DIR.
-async function channel(command: string[], faceEnv: (bridge: string) => Record<string, string>) {
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "run-"));
-  const bridge = join(dir, "bridge.sock");
-  const listener = createServer().listen(bridge);
-  await once(listener, "listening");
-  const connected = once(listener, "connection").then(([socket]) => socket as Socket);
-  const manifest = await Bun.file(join(root, ".claude-plugin/plugin.json")).json();
-  const inherited = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR"));
-  const env = { ...inherited, HOME: dir, ...manifest.mcpServers["agent-bus"].env, AGENT_BUS_SESSION_FILE: join(dir, "bus-env.json"),
-    AGENT_BUS_MCP_ENTRY: resolve(import.meta.dir, "../mcp/server.ts"), ...faceEnv(bridge) };
-  const proc = Bun.spawn(command, { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  const messages = lines(proc.stdout);
-  const send = (method: string, id?: number, params?: unknown) => {
-    proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-    return proc.stdin.flush();
-  };
-  const close = () => { proc.kill("SIGKILL"); listener.close(); rmSync(dir, { recursive: true, force: true }); };
-  return { dir, connected, messages, send, close, proc };
-}
-
-async function servesTheBridge(command: string[], compiled: boolean) {
-  const c = await channel(command, bridge => askAIFace(bridge, compiled, import.meta.dir));
-  try {
-    const socket = await within(c.connected);
-    if (!socket) console.log(await within(new Response(c.proc.stderr).text(), 500));
-    expect(socket).toBeDefined();
-    const rows = createInterface({ input: socket! })[Symbol.asyncIterator]();
-    await c.send("initialize", 1, { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "Claude fixture", version: "1" } });
-    const initialized = JSON.parse((await c.messages.next()).value!);
-    expect(initialized.result.capabilities.experimental).toEqual({ "claude/channel": {} });
-    expect(initialized.result.instructions).not.toContain("guide at");
-    await c.send("notifications/initialized");
-    await c.send("tools/list", 2);
-    const ready = await within(rows.next());
-    expect(ready && JSON.parse(ready.value!)).toEqual({ kind: "ready" });
-    const tools = JSON.parse((await c.messages.next()).value!);
-    expect(tools.result.tools.map((t: { name: string }) => "mcp__plugin_agent-bus_agent-bus__" + t.name)).toEqual(askAITools);
-  } finally { c.close(); }
-}
-
-// A checkout's plugin runs plugin/channel.ts on the entry the launcher names.
-test("an Ask AI start's channel connects to the runner's bridge from a checkout", async () => {
-  const manifest = await Bun.file(join(root, ".claude-plugin/plugin.json")).json();
-  const server = manifest.mcpServers["agent-bus"];
-  await servesTheBridge([server.command === "bun" ? process.execPath : server.command,
-    ...server.args.map((a: string) => a.replaceAll("${CLAUDE_PLUGIN_ROOT}", root))], false);
-}, 20_000);
-
-// A release's plugin runs `agent-bus-mcp channel`, which switches on the variable.
-test("an Ask AI start's channel connects to the runner's bridge from a release", async () => {
-  await servesTheBridge([process.execPath, resolve(import.meta.dir, "../ts-main.ts"), "mcp", "channel"], true);
-}, 20_000);
-
 test("an Ask AI start is refused where it cannot be served", () => {
-  expect(askAIStart("claude", undefined, undefined)).toBeUndefined();
-  expect(askAIStart("claude", "/run/user/1/ask-ai/bridge.sock", session)).toBe("/run/user/1/ask-ai/bridge.sock");
-  expect(() => askAIStart("claude", "bridge.sock", session)).toThrow("absolute");
-  expect(() => askAIStart("claude", "/b.sock", undefined)).toThrow("--session-id");
   // Codex and OpenCode name their own session, and say it with ready.
-  for (const runtime of ["codex", "opencode"]) expect(askAIStart(runtime, "/b.sock", undefined)).toBe("/b.sock");
+  for (const runtime of ["codex", "opencode"]) expect(askAIStart(runtime, "/b.sock")).toBe("/b.sock");
 });
 
 // The runner names the runtime by its canonical path; nothing is looked up on PATH.
@@ -111,59 +45,9 @@ test("an Ask AI start runs only the runtime named by an absolute <RUNTIME>_BIN a
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("an Ask AI start with a runtime name in <RUNTIME>_BIN never runs the one on PATH", async () => {
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "path-"));
-  try {
-    const bin = join(dir, "bin"), calls = join(dir, "calls");
-    mkdirSync(bin);
-    writeFileSync(join(bin, "claude"), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o700 });
-    const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
-      cwd: dir, stdout: "pipe", stderr: "pipe",
-      env: { ...noBus(), AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
-        AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), CLAUDE_BIN: "claude", HOME: dir, CLAUDE_CONFIG_DIR: "",
-        XDG_STATE_HOME: join(dir, "state"), PATH: `${bin}:${process.env.PATH}` },
-    });
-    expect(await within(proc.exited, 15_000)).toBe(1);
-    expect(await new Response(proc.stderr).text()).toContain("needs CLAUDE_BIN as an absolute path");
-    expect(await Bun.file(calls).exists()).toBe(false);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
-
-// Without a bus the launcher would start a plain session and drop the bridge.
-test("an Ask AI start without a bus fails instead of starting a plain session", async () => {
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "nobus-"));
-  try {
-    const bin = join(dir, "bin"), calls = join(dir, "calls");
-    mkdirSync(bin);
-    // No bus: an `id` that names no account hides this host's own socket.
-    writeFileSync(join(bin, "id"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-    writeFileSync(join(dir, "claude"), `#!/bin/sh\necho "$@" >> '${calls}'\n`, { mode: 0o700 });
-    const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
-      cwd: dir, stdout: "pipe", stderr: "pipe",
-      env: { ...process.env, AGENT_BUS_TOKEN: "", AGENT_BUS_ADDR: "", AGENT_BUS_NAME: "", AB_TAB_TITLE: "", AGENT_BUS_TITLE_OWNER: "",
-        AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), CLAUDE_BIN: join(dir, "claude"), HOME: dir, CLAUDE_CONFIG_DIR: "",
-        XDG_STATE_HOME: join(dir, "state"), PATH: `${bin}:${process.env.PATH}` },
-    });
-    expect(await within(proc.exited, 15_000)).toBe(1);
-    expect(await new Response(proc.stderr).text()).toContain("an Ask AI start needs the bus");
-    expect(await Bun.file(calls).exists()).toBe(false);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
-
-// The real launcher, end to end: a scratch bus that knows one owner, and a
-// stand-in Claude that starts the plugin's channel from the environment it
-// inherited, as Claude does. What reaches the bridge, and what the session
-// sees, is the launcher's own doing.
 import { CLIENT_PROTOCOL } from "../mcp/protocol.ts";
 
 const callerToken = "caller-token-must-not-reach-the-session";
-// The face environment ab-claude hands a session (launcher.ts faceEnv), and nothing else of the bus's.
-const sessionKeys = new Set(["AGENT_BUS_TOKEN_BUS", "AGENT_BUS_SESSION_ID", "AGENT_BUS_NAME", "AGENT_BUS_TOKEN", "AGENT_BUS_RUNTIME", "AGENT_BUS_DESCR",
-  "AGENT_BUS_CWD", "AGENT_BUS_PUSH", "AGENT_BUS_ADDR", "AGENT_BUS_SESSION_FILE", "AGENT_BUS_MCP_ENTRY", "AGENT_BUS_CONTROL_ADDR",
-  "AGENT_BUS_CONTROL_TOKEN", "AGENT_BUS_TAB_LABEL", "AGENT_BUS_ASK_AI_BRIDGE"]);
-
 function scratchBus() {
   const records = new Map<string, Record<string, unknown>>();
   const tokens = new Map<string, string>([[callerToken, "owner@test"]]);
@@ -189,8 +73,6 @@ function scratchBus() {
 // The person's one Ask AI name, which the runner hands every runtime (askai.SessionName, T-96).
 const ASK_NAME = "#bus/ask-ai-owner@test";
 
-// Claude as the launcher runs it: the plugin setup it answers, then the
-// session, which records what it was given and, asked to, starts the channel.
 const standIn = (record: string) => `#!${process.execPath}
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 const args = process.argv.slice(2);
@@ -206,24 +88,6 @@ if (args[0] === "plugin") {
 }
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("AGENT_BUS_") || k === "CLAUDE_CONFIG_DIR" || k === "PATH"));
 writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args, env }));
-if (!process.env.TEST_START_CHANNEL) process.exit(0);
-const root = ${JSON.stringify(root)};
-const server = (await Bun.file(root + "/.claude-plugin/plugin.json").json()).mcpServers["agent-bus"];
-const channel = Bun.spawn([server.command === "bun" ? process.execPath : server.command, ...server.args.map(a => a.replaceAll("\${CLAUDE_PLUGIN_ROOT}", root))],
-  { env: { ...process.env, ...server.env }, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
-appendFileSync(pids, channel.pid + "\\n");
-const send = (m) => { channel.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n"); channel.stdin.flush(); };
-send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "stand-in", version: "1" } } });
-const reader = channel.stdout.getReader();
-let seen = "";
-for (;;) {
-  const { value, done } = await reader.read();
-  if (done) break;
-  seen += new TextDecoder().decode(value);
-  if (seen.includes('"id":1') && !seen.includes('"id":2')) { send({ method: "notifications/initialized" }); send({ id: 2, method: "tools/list" }); seen = seen.replace('"id":1', ""); }
-  if (seen.includes('"id":2')) break;
-}
-channel.kill();
 process.exit(0);
 `;
 
@@ -234,20 +98,17 @@ function reap(pids: string) {
   }
 }
 
-async function launch(dir: string, bus: string, bridge: string | undefined, extra: string[] = [], more: Record<string, string> = {}) {
+async function launch(dir: string, bus: string, more: Record<string, string> = {}) {
   const record = join(dir, "claude.json"), claude = join(dir, "claude"), work = join(dir, "work");
   mkdirSync(work, { recursive: true });
   writeFileSync(claude, standIn(record), { mode: 0o700 });
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "CLAUDE_CONFIG_DIR" && k !== "AB_TAB_TITLE")) as Record<string, string>;
   Object.assign(env, { HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: claude, AGENT_BUS_ADDR: bus, AB_TEST_BUS: bus, AGENT_BUS_TOKEN: callerToken,
-    AGENT_BUS_UNRELATED: "must-not-reach-the-session", TEST_START_CHANNEL: bridge ? "1" : "" });
-  // The runner passes its own choice of launcher on: it is for the ab-* scripts, and changes nothing here.
-  if (bridge) Object.assign(env, { AB_LAUNCHER: "new", AGENT_BUS_ASK_AI_BRIDGE: bridge, ASK_AI_CLI: "/srv/ab/src/agent-bus", AGENT_BUS_NAME: ASK_NAME });
+    AGENT_BUS_UNRELATED: "must-not-reach-the-session" });
   Object.assign(env, more);
-  const proc = Bun.spawn(launcherCommand("claude", "--session-id", session, ...extra), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   const code = await within(proc.exited, 20_000);
   if (code !== 0) {
-    // A hung handshake leaves the launcher, the stand-in and its channel: reap them all.
     proc.kill("SIGKILL");
     reap(record + ".pids");
     console.log(await within(new Response(proc.stderr).text(), 1000));
@@ -257,81 +118,11 @@ async function launch(dir: string, bus: string, bridge: string | undefined, extr
   return { ...await Bun.file(record).json(), said } as { args: string[]; env: Record<string, string>; said: string };
 }
 
-test("ab-claude's Ask AI start reaches the runner's bridge through the real launcher, with only the session's own bus environment", async () => {
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "launch-"));
-  const bus = scratchBus();
-  const bridge = join(dir, "bridge.sock");
-  const listener = createServer().listen(bridge);
-  try {
-    await once(listener, "listening");
-    const rows = once(listener, "connection").then(([s]) => createInterface({ input: s as Socket })[Symbol.asyncIterator]().next());
-    // A stored record that admits the person's other agents: the Ask AI claim replaces its allow list (J178).
-    bus.records.set(ASK_NAME, { name: ASK_NAME, kind: "agent", allow: ["@owner"], owner: "owner@test" });
-    const ran = launch(join(dir, "ask"), bus.addr, bridge, ["--permission-mode", "plan", "--enable-auto-mode"]);
-    const ready = await within(rows, 20_000);
-    expect(ready && JSON.parse(ready.value!)).toEqual({ kind: "ready" });
-    const { args, env } = await ran;
-    expect(args.slice(args.indexOf("--session-id"), args.indexOf("--session-id") + 2)).toEqual(["--session-id", session]);
-    // Auto mode by flag, the person's contrary mode stripped: a start without the settings file still runs in auto.
-    expect(args.filter(a => a.includes("permission-mode") || a.includes("auto-mode"))).toEqual(["--permission-mode"]);
-    expect(args[args.indexOf("--permission-mode") + 1]).toBe("auto");
-    expect(args).not.toContain("plan");
-    expect(args[args.indexOf("--allowedTools") + 1]).toBe(askAIClaudeAllowed().join(","));
-    expect(args[args.indexOf("--disallowedTools") + 1]).toBe(askAIClaudeDenied().join(","));
-    // The hidden terminal answers no question: browser tools are off, so Claude never asks about Chrome.
-    expect(args).toContain("--no-chrome");
-    // The same rules as a settings file in the launcher's own state, with the person's auto mode.
-    const settings = args[args.indexOf("--settings") + 1]!;
-    expect(settings).toBe(join(dir, "ask", "state", "agent-bus", "ask-ai", "settings.json"));
-    expect(readFileSync(settings, "utf8")).toBe(askAIClaudeSettings());
-    expect(statSync(settings).mode & 0o777).toBe(0o600);
-    // The client face as the person always; the scratch bus gives no token, so no admin MCP is attached and none is inherited.
-    const servers = JSON.parse(args[args.indexOf("--mcp-config") + 1]!).mcpServers;
-    expect(Object.keys(servers)).toEqual([ASK_AI_CLIENT_SERVER]);
-    expect(servers[ASK_AI_CLIENT_SERVER].args).toContain("AGENT_BUS_MCP_PERSON=1");
-    // The runner's checked CLI leads the session's PATH, for the instructions' person form.
-    expect(env.PATH).toStartWith("/srv/ab/src:");
-    expect(env.AGENT_BUS_ADMIN_TOKEN).toBeUndefined();
-    expect(env.AGENT_BUS_ASK_AI_BRIDGE).toBe(bridge);
-    expect(env.AGENT_BUS_TOKEN).not.toBe(callerToken);
-    expect(env.AGENT_BUS_TOKEN_BUS).toBe(tokenBus(env).AGENT_BUS_TOKEN_BUS!);
-    expect(env.AGENT_BUS_SESSION_ID).toBe(session);
-    expect(env.CLAUDE_CONFIG_DIR).toBeUndefined();
-    expect(Object.keys(env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k))).toEqual([]);
-    // T-96: the session is the person's one Ask AI name, reachable only by the person.
-    expect(env.AGENT_BUS_NAME).toBe(ASK_NAME);
-    expect(bus.records.get(ASK_NAME)?.allow).toEqual([]);
-
-    // Its next start finds the session's mark, which refuses only an ordinary start (J263).
-    expect(askAISession(join(dir, "ask", "state", "agent-bus", "sessions"), "claude", session)).toBe(true);
-    const again = await launch(join(dir, "ask"), bus.addr, bridge);
-    expect([again.args[again.args.indexOf("--session-id") + 1], again.env.AGENT_BUS_NAME]).toEqual([session, ASK_NAME]);
-
-    // An ordinary start is unchanged: the bus face, the bus tools, no bridge.
-    const plain = await launch(join(dir, "plain"), bus.addr, undefined);
-    expect(plain.env.AGENT_BUS_ASK_AI_BRIDGE).toBeUndefined();
-    expect(plain.args.slice(plain.args.indexOf("--permission-mode"), plain.args.indexOf("--permission-mode") + 2)).toEqual(["--permission-mode", "auto"]);
-    expect(plain.env.AGENT_BUS_MCP_ENTRY).toEndWith("/mcp/server.ts");
-    expect(plain.args[plain.args.indexOf("--allowedTools") + 1]).toContain("mcp__plugin_agent-bus_agent-bus__ab_send");
-    expect(plain.env.AGENT_BUS_TOKEN).not.toBe(callerToken);
-    // A plain ab-claude may reset its session, also to another account; an Ask AI start may not (above).
-    expect(Object.keys(plain.env).filter(k => k.startsWith("AGENT_BUS_") && !sessionKeys.has(k)).sort()).toEqual(["AGENT_BUS_RESET_ACCOUNT", "AGENT_BUS_RESET_PROOF"]);
-    expect(plain.env.AGENT_BUS_RESET_ACCOUNT).toBe("1");
-    expect(bus.records.get(plain.env.AGENT_BUS_NAME!)?.allow).toContain("@owner");
-  } finally {
-    for (const run of ["ask", "plain"]) reap(join(dir, run, "claude.json.pids"));
-    listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
-  }
-}, 60_000);
-
 // The light client is one start's own choice (docs/06-launchers.md#light-client).
-test("AGENT_BUS_LIGHT gives the light client to this ab-claude start only, and never to Ask AI", async () => {
+test("AGENT_BUS_LIGHT gives the light client to this ab-claude start only", async () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "light-"));
   const bus = scratchBus();
-  const bridge = join(dir, "bridge.sock");
-  const listener = createServer(s => s.resume()).listen(bridge);
   const path = (name: string, version: string) => {
     const bin = join(dir, name);
     mkdirSync(bin);
@@ -339,11 +130,10 @@ test("AGENT_BUS_LIGHT gives the light client to this ab-claude start only, and n
     return `${bin}:${process.env.PATH}`;
   };
   try {
-    await once(listener, "listening");
     const good = path("good", readFileSync(join(import.meta.dir, "../internal/version/VERSION"), "utf8").trim()), other = path("other", "0.0.1");
     // Every refused wish is told, and nothing else is.
-    const marker = async (name: string, more: Record<string, string>, told = "", over?: string) => {
-      const { env, said } = await launch(join(dir, name), bus.addr, over, [], more);
+    const marker = async (name: string, more: Record<string, string>, told = "") => {
+      const { env, said } = await launch(join(dir, name), bus.addr, more);
       expect(env.AGENT_BUS_LIGHT).toBeUndefined();
       expect(said).toContain(told);
       expect(said.includes("light client") || said.includes("AGENT_BUS_LIGHT")).toBe(told !== "");
@@ -363,20 +153,18 @@ test("AGENT_BUS_LIGHT gives the light client to this ab-claude start only, and n
     writeFileSync(join(plugins, "known_marketplaces.json"), JSON.stringify({ "agent-bus-local": { source: { source: "directory", path: older } } }));
     writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ plugins: { "agent-bus@agent-bus-local": [{ scope: "user" }] } }));
     expect(await marker("plugin", { AGENT_BUS_LIGHT: "1", PATH: good }, `(${older}/plugin/.claude-plugin/plugin.json) does not know the light client`)).toBeUndefined();
-    expect(await marker("ask", { AGENT_BUS_LIGHT: "1", AGENT_BUS_FACE: "light", PATH: good }, "", bridge)).toBeUndefined();
   } finally {
-    for (const run of ["on", "off", "inside", "unknown", "older", "plugin", "ask"]) reap(join(dir, run, "claude.json.pids"));
-    listener.close(); bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
+    for (const run of ["on", "off", "inside", "unknown", "older", "plugin"]) reap(join(dir, run, "claude.json.pids"));
+    bus.server.stop(true); rmSync(dir, { recursive: true, force: true });
   }
 }, 90_000);
 
 // Slice 3b: Codex and OpenCode serve the bridge from the launcher.
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns, type NativeEvent } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_CHANNEL_INSTRUCTIONS, askAIDocsText, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { askAITurnText } from "../mcp/ask-ai-instructions.ts";
 import { CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
 import { CODEX_UNBOUND, askAIBound, askAIClientCommand, askAILogin, codexControls, codexFaceArgs, opencodeControls, opencodeFaceServers } from "./ask-ai.ts";
-import { noBus } from "./bus-guard.ts";
 import { launcherCommand } from "./launcher-under-test.ts";
 import type { Controls } from "../mcp/ask-ai-bridge.ts";
 
@@ -969,133 +757,7 @@ test("a runtime session that never binds is refused with its own text, not left 
   } finally { listener.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Slice 5c: Ask AI acts as the person, through the admin MCP under its own
-// name; the safe tools and read verbs run unasked, the destructive ones are denied.
 const PERSON = "env -u AGENT_BUS_TOKEN -u AGENT_BUS_SESSION_FILE -u AGENT_BUS_NAME agent-bus";
-// Destructive, and credential_issue (the Owner's /token issues any principal's bearer); registration (Q451) is allowed.
-const DESTRUCTIVE = ["record_deactivate", "record_retire", "record_transfer", "record_remove", "user_replace-key", "user_deactivate", "credential_remove",
-  "credential_rotate", "group_transfer", "mount_remove", "agent_stop", "agent_disable", "instance_delete"];
-const CLI = ["status", "ls", "help", "logs", "holders", "may-send", "register", "ack", "done", "unsubscribe", "group", "lock", "try-lock",
-  "extend", "config", "call", "send", "reply", "publish", "schedule", "kv", "bigfile", "release", "manage", "unregister", "stop",
-  "token", "secret", "enrol", "consume", "run", "cli"];
-
-// Claude's Bash rule check in auto mode, as seen on claude 2.1.336: a deny
-// matches the command as written or past its env wrapper; an allow only as
-// written; a command no rule names is unlisted, and auto mode may run it.
-type Ruling = "denied" | "allowed" | "unlisted";
-function ruling(command: string): Ruling {
-  // `:*` is a prefix of whole words; any other `*` matches any text (both seen live).
-  const matcher = (rule: string) => {
-    const body = rule.slice("Bash(".length, -")".length);
-    if (body.endsWith(":*")) { const p = body.slice(0, -2); return (c: string) => c === p || c.startsWith(p + " "); }
-    const re = new RegExp("^" + body.split("*").map(s => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
-    return (c: string) => re.test(c);
-  };
-  const rules = (list: string[]) => list.filter(r => r.startsWith("Bash(")).map(matcher);
-  const bare = command.replace(/^env( -u \S+)* /, "");
-  if (rules(askAIClaudeDenied()).some(m => m(command) || m(bare))) return "denied";
-  return rules(askAIClaudeAllowed()).some(m => m(command)) ? "allowed" : "unlisted";
-}
-
-test("Ask AI runs every command as the person, removals, credentials and runner messages included, and never one aimed at another socket", () => {
-  const run = ["secret '#a@r'", "secret '#a@r' value", "kv delete r k", "kv json r k '[]'", "schedule delete 7", "bigfile rm r n",
-    "release r n --force", "token '#a@r'", "token '#a@r' --rotate", "manage '#a@r' --status=inactive", "manage '#a@r' --owner=bob",
-    "unregister '#a@r'", "stop '#a@r'", "enrol bob",
-    "call '#runner/p@r' stop", "call --wait=5s '#runner/p-user@r' disable x", "send '#runner/p@r' stop", "reply --to='#runner/p@r' stop",
-    "publish --channel=c hi", "schedule add r '0 * * * *' '#runner/p@r' stop", "schedule in r 1m '#a@r' hi", "schedule at r 12:00 '#a@r' hi",
-    "schedule edit 7 --body=stop", "schedule enable 7", "schedule run 7",
-    "status", "ls --tag=x", "help kv", "logs '#a@r'", "holders r", "may-send '#a@r'", "register '#a@r'", "ack 1", "done 1", "unsubscribe c", "group @g",
-    "lock r n", "try-lock r n", "extend r n", "config '#a@r'", "config '#a@r' '{}'", "schedule list", "schedule get 7", "schedule disable 7",
-    "call '#mx/ceo' status", "call --wait=30s '#a@r' 'how are you'", "send '#a@r' hi", "reply 1 ok", "reply --to='#a@r' done",
-    "kv get r k", "kv set r k v", "kv inc r k", "bigfile ls r", "bigfile get r n -o f", "bigfile put r n f", "consume", "run '#a@r' x", "cli"];
-  for (const c of run) {
-    expect(ruling(`${PERSON} ${c}`), c).toBe("allowed");
-    // A bare agent-bus may act as the session's own agent: never pre-approved, left to auto mode's judgement.
-    expect(ruling(`agent-bus ${c}`), c).toBe("unlisted");
-  }
-  // --addr points the command at another socket, and so at someone other than the person: denied in both spellings.
-  for (const c of ["--addr=/run/x.sock token '#a@r'", "--addr /run/x.sock secret '#a@r'", "--addr=/run/x.sock status", "--addr /run/x.sock ls"]) {
-    expect(ruling(`${PERSON} ${c}`), c).toBe("denied");
-    expect(ruling(`agent-bus ${c}`), c).toBe("denied");
-  }
-});
-
-test("every agent-bus verb and subcommand in the CLI's usage is classified and allowed as the person", () => {
-  const usage = readFileSync(join(import.meta.dir, "../cmd/agent-bus/usage.go"), "utf8");
-  const found: Record<string, string[]> = {};
-  for (const [, verb, synopsis] of usage.matchAll(/\{"([a-z-]+)", "([^"]*)",/g)) {
-    const subs = synopsis!.split("\\n").map(l => l.replace(/^\s*(agent-bus )?/, "").split(" ")).filter(w => w[0] === verb)
-      .flatMap(w => /^[a-z|-]+$/.test(w[1] ?? "") && !w[1]!.startsWith("-") ? w[1]!.split("|") : [""]);
-    found[verb!] = [...new Set(subs)].sort();
-  }
-  expect(Object.keys(found).length).toBeGreaterThan(30);
-  for (const [verb, subs] of Object.entries(found)) expect(Object.keys(ASK_AI_CLI_EFFECTS[verb] ?? {}).sort(), verb).toEqual(subs);
-  for (const verb of Object.keys(ASK_AI_CLI_EFFECTS)) if (verb !== "help") expect(found[verb], verb).toBeDefined();
-  for (const [verb, subs] of Object.entries(ASK_AI_CLI_EFFECTS)) for (const [sub, effect] of Object.entries(subs)) {
-    expect(["read", "change", "send", "destructive", "credential", "message"], `${verb} ${sub}`).toContain(effect);
-    expect(ruling(`${PERSON} ${verb}${sub ? " " + sub : ""} x`), `${verb} ${sub}`).toBe("allowed");
-  }
-});
-
-test("Ask AI allows every admin tool, every offered client tool and every verb, by exact name and full prefix", () => {
-  expect([...ASK_AI_CLI_ALLOWED].sort()).toEqual([...CLI].sort());
-  expect(askAIClaudeAllowed()).toEqual([
-    ...askAITools,
-    ...askAIAdminAllowed.map(t => "mcp__agent-bus-ask-ai-admin__" + t),
-    ...Object.keys(PERSON_TOOLS).filter(personOffers).map(t => "mcp__agent-bus-ask-ai-client__" + t),
-    "mcp__agent-bus-ask-ai-client__post_to_panel",
-    ...ASK_AI_CLI_ALLOWED.map(v => `Bash(${PERSON} ${v}:*)`),
-  ]);
-  // The person's admin tool: destructive tools and issuing a token run too, confirmed in the chat first.
-  for (const t of ["record_list", "record_save", "record_register", "group_register", "mount_create", "credential_issue", ...DESTRUCTIVE]) {
-    expect(askAIAdminAllowed, t).toContain(t);
-    expect(askAIClaudeAllowed()).toContain("mcp__agent-bus-ask-ai-admin__" + t);
-  }
-  // No bare prefix: every Bash rule is the full person form with one verb.
-  for (const rule of askAIClaudeAllowed().filter(r => r.startsWith("Bash("))) expect(rule).toMatch(new RegExp(`^Bash\\(${PERSON} [a-z-]+:\\*\\)$`));
-});
-
-test("Ask AI denies only --addr in either spelling and the client tools a session alone has", () => {
-  expect(askAIClaudeDenied()).toEqual([
-    ...["ab_receipt", "ab_rename", "ab_tab_title", "ab_reset"].map(t => "mcp__agent-bus-ask-ai-client__" + t),
-    "Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)",
-  ]);
-  // No blanket deny: it would refuse every stripped verb as well.
-  expect(askAIClaudeDenied()).not.toContain("Bash(agent-bus:*)");
-});
-
-test("Ask AI's settings file carries the person's auto mode and exactly the flags' rules, written privately and whole", () => {
-  expect(JSON.parse(askAIClaudeSettings())).toEqual({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() }, skipAutoPermissionPrompt: true });
-  const dir = mkdtempSync(join(scratch, "settings-"));
-  try {
-    const file = writeAskAISettings(join(dir, "state"));
-    expect(file).toBe(join(dir, "state", "agent-bus", "ask-ai", "settings.json"));
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, "state", "agent-bus", "ask-ai")).mode & 0o777).toBe(0o700);
-    // Each start rewrites it whole, and leaves no temporary file.
-    writeFileSync(file, "stale");
-    expect(readFileSync(writeAskAISettings(join(dir, "state")), "utf8")).toBe(askAIClaudeSettings());
-    expect(readdirSync(join(dir, "state", "agent-bus", "ask-ai"))).toEqual(["settings.json"]);
-    // A directory another can reach, or a link to one, is refused, and nothing is written there.
-    chmodSync(join(dir, "state", "agent-bus", "ask-ai"), 0o755);
-    expect(() => writeAskAISettings(join(dir, "state"))).toThrow("must be a private directory of this account");
-    mkdirSync(join(dir, "elsewhere"), { mode: 0o700 });
-    mkdirSync(join(dir, "linked", "agent-bus"), { recursive: true });
-    symlinkSync(join(dir, "elsewhere"), join(dir, "linked", "agent-bus", "ask-ai"));
-    expect(() => writeAskAISettings(join(dir, "linked"))).toThrow("must be a private directory of this account");
-    expect(readdirSync(join(dir, "elsewhere"))).toEqual([]);
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-});
-
-test("Ask AI's client face runs as the person from an empty environment with only the allowed paths; the admin MCP takes the token from the environment, never a value", () => {
-  const env = { HOME: "/home/alice", PATH: "/usr/bin:/bin", AGENT_BUS_ADDR: "/run/user/1/agent-bus/user-alice.sock", AGENT_BUS_TOKEN: "t", OPENAI_API_KEY: "k" };
-  const client = { type: "stdio", command: "/usr/bin/env", args: ["-i", "HOME=/home/alice", "PATH=/usr/bin:/bin", "AGENT_BUS_ADDR=/run/user/1/agent-bus/user-alice.sock",
-    "LANG=C.UTF-8", "AGENT_BUS_MCP_PERSON=1", "/opt/ab/agent-bus", "mcp"] };
-  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], false, env))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client } });
-  expect(JSON.parse(askAIClaudeMcpConfig(["/opt/ab/agent-bus", "mcp"], true, env))).toEqual({ mcpServers: { "agent-bus-ask-ai-client": client,
-    "agent-bus-ask-ai-admin": { type: "http", url: "http://127.0.0.1:6782/mcp", headers: { Authorization: "Bearer ${AGENT_BUS_ADMIN_TOKEN}" } } } });
-});
-
 test("no secret of the runtime's environment reaches the client face of any runtime, however the runtime passes its environment on", () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "client-env-"));
@@ -1110,16 +772,14 @@ test("no secret of the runtime's environment reaches the client face of any runt
       // Free-form values ride nowhere: not inherited, so not in the arguments either.
       TMPDIR: "/tmp/canary-12", LANG: "canary-13", LC_ALL: "canary-14", LC_CTYPE: "canary-15" };
     const parent = { ...allowed, ...canaries };
-    const claudeConfig = askAIClaudeMcpConfig([dump], false, parent);
     const codexArgs = codexFaceArgs(true, [dump], "/x", parent);
     const opencodeConfig = opencodeFaceServers(true, [dump], "/x", parent);
     // Everything the launcher hands a runtime, arguments and config alike, holds no canary.
-    const generated = JSON.stringify([claudeConfig, codexArgs, opencodeConfig]);
+    const generated = JSON.stringify([codexArgs, opencodeConfig]);
     for (const [name, value] of Object.entries(canaries)) expect(generated, name).not.toContain(value);
     const table = codexArgs[1] ?? "";
     const codexCommand = table.match(/command=("[^"]*"),args=\[(.*?)\],enabled/);
     const commands: Record<string, string[]> = {
-      claude: (({ command, args }) => [command, ...args])(JSON.parse(claudeConfig).mcpServers["agent-bus-ask-ai-client"]),
       codex: codexCommand ? [JSON.parse(codexCommand[1]!), ...JSON.parse(`[${codexCommand[2]}]`)] : [],
       opencode: (opencodeConfig["agent-bus-ask-ai-client"] as { command?: string[] } | undefined)?.command ?? [],
     };
@@ -1158,11 +818,11 @@ test("Codex's and OpenCode's admin MCP name the token's variable and never its v
   } finally { delete process.env.AGENT_BUS_ADMIN_TOKEN; }
   // The launcher puts the token only in the MCP holder's environment: Claude, or the Codex or OpenCode server, not their terminal client.
   const launcher = readFileSync(join(import.meta.dir, "launcher.ts"), "utf8");
-  expect(launcher.match(/adminEnv\b/g)?.length).toBe(4);
+  expect(launcher.match(/adminEnv\b/g)?.length).toBe(3);
   expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv, OPENCODE_SERVER_PASSWORD: password,");
   expect(launcher).toContain("const serverEnv = { ...cleanEnv, ...shellIdentity(!!askAI, envFile, process.env.AGENT_BUS_ADDR), ...askAIPath, ...adminEnv };");
   expect(launcher).toContain('start([...binary, "app-server", ...serverArgs, "--listen", listen], serverEnv, fd)');
-  expect(launcher).toContain('...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }');
+  expect(launcher).toContain('...tuiEnv, ...askAIPath }');
   expect(launcher).toContain("...opencodeAdminServers(!!adminToken)");
   expect(launcher).toContain("...codexAdminArgs(!!adminToken)");
   expect(launcher).not.toContain("[ASK_AI_ADMIN_TOKEN_ENV]");
@@ -1305,25 +965,11 @@ test("a user-install Ask AI launch never probes the system admin MCP and keeps i
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("Ask AI names the installed docs beside the runner's CLI, or the published ones when the install has none", () => {
-  const dir = mkdtempSync(join(scratch, "docs-"));
-  try {
-    mkdirSync(join(dir, "src")); mkdirSync(join(dir, "docs"));
-    expect(askAIDocs(join(dir, "src/agent-bus"))).toBeUndefined();
-    expect(askAIFace("/b", true, import.meta.dir, join(dir, "src/agent-bus")).AGENT_BUS_ASK_AI_DOCS).toBeUndefined();
-    writeFileSync(join(dir, "docs", "00-overview.md"), "# Overview\n");
-    expect(askAIDocs(join(dir, "src/agent-bus"))).toBe(join(dir, "docs"));
-    expect(askAIFace("/b", true, import.meta.dir, join(dir, "src/agent-bus")).AGENT_BUS_ASK_AI_DOCS).toBe(join(dir, "docs"));
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-  expect(askAIDocsText("/srv/ab/docs")).toContain("installed at /srv/ab/docs: /srv/ab/docs/user/ask-ai.md is the Ask AI guide");
-  for (const unsafe of [undefined, "", "docs", "/srv/../etc"]) expect(askAIDocsText(unsafe)).toContain("https://github.com/parf/ai-agent-bus/tree/main/docs");
-});
-
 test("every runtime's Ask AI text prefers the admin MCP, works through the person's CLI without it, and messages through the client MCP", () => {
   const native = askAITurnText("q");
   // The person's view through the stripped CLI, one command per call, in the person's voice (J178 part B),
   // and messages as the person through the client face's ab_call, or the CLI.
-  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
+  for (const text of [native]) {
     expect(text).toContain(`run the agent-bus CLI exactly as \`${PERSON} <verb>\`, one simple command per tool call, with no pipes, redirects or chains.`);
     expect(text).toContain("Never run a plain `agent-bus`");
     expect(text).toContain("\"As parf I see these agents: …\"");
@@ -1332,10 +978,10 @@ test("every runtime's Ask AI text prefers the admin MCP, works through the perso
     expect(text).toContain("at the start of your next answer, collect it with ab_consume and the topic and tag ab_call gave, and show it in the chat");
     expect(text).not.toContain("Never message a runner");
   }
-  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) expect(text).toContain("use the agent-bus-ask-ai-admin MCP tools (the admin MCP) when this session has them");
+  for (const text of [native]) expect(text).toContain("use the agent-bus-ask-ai-admin MCP tools (the admin MCP) when this session has them");
   for (const absent of ["Use no agent-bus tool", "Send no message here"]) expect(native, absent).not.toContain(absent);
   // Every runtime confirms a destructive step in the chat first, and no longer refuses a token.
-  for (const text of [native, ASK_AI_CHANNEL_INSTRUCTIONS]) {
+  for (const text of [native]) {
     expect(text).toContain("Before any destructive action (delete, deactivate, unregister, stop, rotate key, drop, overwrite), state exactly what you will do and ask the person to confirm in the chat; act only after an explicit yes.");
     expect(text).not.toContain("Issue no token here");
     expect(text).not.toContain("never propose them");
@@ -1375,55 +1021,6 @@ test("ab-codex trusts exactly its launch directory in Codex per run, in every st
     expect(trusted(arg!)).toEqual([cwd]);
   }
 });
-
-test("Ask AI's Claude settings answer auto mode's first-use question and change no permission", () => {
-  const settings = JSON.parse(askAIClaudeSettings());
-  expect(settings.skipAutoPermissionPrompt).toBe(true);
-  expect(settings.permissions.defaultMode).toBe("auto");
-  expect(Object.keys(settings).sort()).toEqual(["permissions", "skipAutoPermissionPrompt"]);
-});
-
-// T-96: an Ask AI start runs only under the name the runner hands it, and never beside a live session of that name.
-async function refusedStart(env: Record<string, string>, records: [string, Record<string, unknown>][] = []) {
-  mkdirSync(scratch, { recursive: true });
-  const dir = mkdtempSync(join(scratch, "refused-"));
-  const bus = scratchBus();
-  for (const [name, record] of records) bus.records.set(name, record);
-  try {
-    const base: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("AGENT_BUS_") && k !== "AB_TAB_TITLE" && k !== "CLAUDE_CONFIG_DIR")) as Record<string, string>;
-    const proc = Bun.spawn(launcherCommand("claude", "--session-id", session), {
-      cwd: dir, stdout: "pipe", stderr: "pipe",
-      env: { ...base, HOME: dir, XDG_STATE_HOME: join(dir, "state"), CLAUDE_BIN: "/bin/false", AGENT_BUS_ADDR: bus.addr, AB_TEST_BUS: bus.addr, AGENT_BUS_TOKEN: callerToken,
-        AGENT_BUS_ASK_AI_BRIDGE: join(dir, "bridge.sock"), ASK_AI_CLI: "/srv/ab/src/agent-bus", ...env },
-    });
-    const code = await within(proc.exited, 20_000);
-    if (code === undefined) proc.kill("SIGKILL");
-    return { code, stderr: await new Response(proc.stderr).text(), writes: [...new Set(bus.seen)].filter(p => !["/identity", "/status", "/ls"].includes(p)), asked: bus.seen.length };
-  } finally { bus.server.stop(true); rmSync(dir, { recursive: true, force: true }); }
-}
-
-test("an Ask AI start without the runner's bus name is refused before any bus write (T-96)", async () => {
-  const r = await refusedStart({ AGENT_BUS_NAME: "" });
-  expect(r.code).toBe(1);
-  expect(r.stderr).toContain("an Ask AI start needs its bus name");
-  expect(r.writes).toEqual([]);
-}, 30_000);
-
-test("a start with a session's token is refused on another bus, and one with another token goes on", async () => {
-  const session = (token: string) => ({ AGENT_BUS_NAME: "", ...tokenBus({ AGENT_BUS_TOKEN: token, AGENT_BUS_ADDR: "/run/session.sock" }) });
-  const refused = await refusedStart(session(callerToken));
-  expect(refused.stderr).toContain('this token is for the session\'s bus "/run/session.sock", not for "http://127.0.0.1:');
-  expect(refused.stderr).not.toContain(callerToken);
-  expect(refused).toMatchObject({ code: 1, asked: 0 });
-  expect((await refusedStart(session("another"))).stderr).toContain("an Ask AI start needs its bus name");
-}, 30_000);
-
-test("an Ask AI start is refused by name while the person's Ask AI session is live (T-96)", async () => {
-  const r = await refusedStart({ AGENT_BUS_NAME: ASK_NAME }, [[ASK_NAME, { name: ASK_NAME, kind: "agent", allow: [], owner: "owner@test", readers: 1 }]]);
-  expect(r.code).toBe(1);
-  expect(r.stderr).toContain(`${ASK_NAME} is already live`);
-  expect(r.writes).toEqual([]);
-}, 30_000);
 
 test("an Ask AI tab names the tool, since every runtime shares the one bus name (T-96)", () => {
   expect(["claude", "codex", "opencode"].map(askAITabLabel)).toEqual(["Ask AI · Claude", "Ask AI · Codex", "Ask AI · OpenCode"]);

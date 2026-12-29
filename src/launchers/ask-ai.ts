@@ -1,19 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { ASK_AI_LABEL } from "../mcp/session-marks.ts";
-import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
-import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
+import { isAbsolute, normalize } from "node:path";
 import { Refusal, type Controls } from "../mcp/ask-ai-bridge.ts";
 import { record, type CodexTurns, type OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
-import { ASK_AI_ADMIN_SERVER, ASK_AI_CLIENT_SERVER, ASK_AI_DOCS_ENV, ASK_AI_PERSON_CLI, ASK_AI_POST_TOOL, ASK_AI_POSTS_ENV, askAITurnText } from "../mcp/ask-ai-instructions.ts";
-import { PERSON_ENV, PERSON_TOOLS, personOffers } from "../mcp/person.ts";
-import { aiOffered, capabilities } from "../web/capability-list.ts";
-import { CLAUDE_TOOL_PREFIX, codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
+import { ASK_AI_ADMIN_SERVER, ASK_AI_CLIENT_SERVER, ASK_AI_POSTS_ENV, askAITurnText } from "../mcp/ask-ai-instructions.ts";
+import { PERSON_ENV } from "../mcp/person.ts";
+import { codexPrompted, CODEX_TOOL_TIMEOUT_SEC } from "../mcp/tool-access.ts";
 
-// An Ask AI start (Plans/R1.1/TODO.md T-78): the person's runner hands the
-// launcher its private bridge socket and the session id it chose, and the
-// session's channel serves the bridge instead of the bus face. Codex and
-// OpenCode have no channel: there the launcher serves the bridge itself, on
-// its own connection to the runtime's server.
 
 /** How long an Ask AI start waits for the runtime's own session. */
 export const ASK_AI_BIND_MS = 20_000;
@@ -32,11 +26,10 @@ export async function askAIBound<T>(bound: () => T | undefined, ms: number, refu
 }
 
 /** The bridge of an Ask AI start, or undefined for an ordinary start; refuses a start it cannot serve. */
-export function askAIStart(runtime: string, bridge: string | undefined, sessionID: string | undefined): string | undefined {
+export function askAIStart(runtime: string, bridge: string | undefined): string | undefined {
   if (bridge === undefined) return undefined;
   if (!bridge.startsWith("/")) throw new Error("AGENT_BUS_ASK_AI_BRIDGE must be an absolute socket path");
-  // Claude's session id is the runner's; Codex and OpenCode name their own and say it with ready.
-  if (runtime === "claude" && !sessionID) throw new Error("an Ask AI start needs --session-id <uuid>");
+  if (runtime === "claude") throw new Error("Claude Ask AI starts with agent-bus launcher claude");
   return bridge;
 }
 
@@ -64,121 +57,10 @@ function askAIPath(name: string, env: NodeJS.ProcessEnv): string {
   return path;
 }
 
-/**
- * What the plugin's channel process gets on top of the session's face
- * environment: the bridge, and in a checkout the bridge channel as its entry.
- * A release's channel entry switches on the variable itself (src/ts-main.ts).
- */
-export function askAIFace(bridge: string, compiled: boolean, launchers: string, cli?: string): Record<string, string> {
-  const env: Record<string, string> = { AGENT_BUS_ASK_AI_BRIDGE: bridge };
-  if (!compiled) env.AGENT_BUS_MCP_ENTRY = realpathSync(join(launchers, "../mcp/ask-ai-channel.ts"));
-  const docs = cli && askAIDocs(cli);
-  if (docs) env[ASK_AI_DOCS_ENV] = docs;
-  return env;
-}
-
-/** The installed documentation beside the runner's CLI: a checkout install's
- *  docs/ next to its src/. A release ships none, and the instructions link the published copy. */
-export function askAIDocs(cli: string): string | undefined {
-  const docs = resolve(dirname(cli), "../docs");
-  return existsSync(join(docs, "00-overview.md")) ? docs : undefined;
-}
-
-/** The bridge channel's tools: a detached session has nobody to answer a permission prompt. */
-export const askAITools = ["reply"].map(n => CLAUDE_TOOL_PREFIX + n);
-
 /** The admin MCP an Ask AI session reaches as the person (docs/admin-mcp.md). */
 export const ASK_AI_ADMIN_URL = "http://127.0.0.1:6782/mcp";
 /** The environment variable that carries the person's own token to the runtime, never its argv or a file. */
 export const ASK_AI_ADMIN_TOKEN_ENV = "AGENT_BUS_ADMIN_TOKEN";
-
-// The admin MCP's tools, by its own naming: Ask AI is the person's admin
-// tool, so every one it offers runs unasked, destructive and credential ones
-// included; the instructions make the session confirm a destructive one first.
-export const askAIAdminAllowed = capabilities.filter(aiOffered).map(c => c.id.replace(/\./g, "_"));
-
-/**
- * What each `agent-bus` command does, by verb and subcommand ("" for a verb
- * with none), from the CLI's own usage (src/cmd/agent-bus/usage.go):
- * read, change, send (a message to a named agent), destructive, credential
- * (hands back a token or a Secret's bytes) and message (a broadcast, or a
- * schedule sent later with its creator's roles). Every one runs as the person
- * without a prompt in its stripped form: Ask AI is the person's admin tool, and
- * the instructions make it confirm a destructive one in the chat first.
- */
-export type AskAIEffect = "read" | "change" | "send" | "destructive" | "credential" | "message";
-export const ASK_AI_CLI_EFFECTS: Record<string, Record<string, AskAIEffect>> = {
-  status: { "": "read" }, ls: { "": "read" }, help: { "": "read" }, logs: { "": "read" }, holders: { "": "read" }, "may-send": { "": "read" },
-  register: { "": "change" }, ack: { "": "change" }, done: { "": "change" }, unsubscribe: { "": "change" }, group: { "": "change" }, lock: { "": "change" }, "try-lock": { "": "change" }, extend: { "": "change" },
-  // Reads or sets Configuration, which holds no credential (docs/03-records-agent.md#configuring-a-template).
-  config: { "": "change" },
-  // A message to a runner can make it stop, disable or delete its agents; a scheduled one is sent with its creator's roles.
-  call: { "": "send" }, send: { "": "send" }, reply: { "": "send" }, publish: { "": "message" },
-  schedule: { add: "message", in: "message", at: "message", list: "read", get: "read", edit: "message", enable: "message", disable: "change", run: "message", delete: "destructive" },
-  // json applies key operations, a delete among them.
-  kv: { get: "read", set: "change", inc: "change", delete: "destructive", json: "destructive" },
-  bigfile: { put: "change", get: "read", ls: "read", rm: "destructive" },
-  // --force releases another holder's lock.
-  release: { "": "destructive" },
-  // `manage` can deactivate or transfer a record.
-  manage: { "": "destructive" }, unregister: { "": "destructive" }, stop: { "": "destructive" },
-  // The Owner's `token` issues any principal's token, and rotates; `secret` prints a Secret's bytes.
-  token: { "": "credential" }, secret: { "": "credential" }, enrol: { "": "credential" },
-  consume: { "": "change" }, run: { "": "change" }, cli: { "": "change" },
-};
-
-/** Verbs that run as the person without a prompt, in the stripped form only (ASK_AI_PERSON_CLI): every verb. */
-export const ASK_AI_CLI_ALLOWED = Object.keys(ASK_AI_CLI_EFFECTS);
-/** The one CLI deny: the global option that points the command at another socket, so it may act as
- *  someone other than the person. Denied whole, in both spellings: Claude matches a `:*` prefix word
- *  by word, so `--addr=<x>` needs its own pattern. */
-export const ASK_AI_CLI_GLOBAL = ["Bash(agent-bus --addr:*)", "Bash(agent-bus --addr=*)"];
-
-const claudeAdmin = (tool: string) => `mcp__${ASK_AI_ADMIN_SERVER}__${tool}`;
-const claudeClient = (tool: string) => `mcp__${ASK_AI_CLIENT_SERVER}__${tool}`;
-const clientTools = (offered: boolean) => Object.keys(PERSON_TOOLS).filter(t => personOffers(t) === offered);
-const personCLI = (verb: string) => `Bash(${ASK_AI_PERSON_CLI} ${verb}:*)`;
-// Claude matches a deny rule past an `env` wrapper, so the bare form denies
-// the command in either spelling. A bare `agent-bus` is never allowed, only
-// left to the session's own judgement, and the instructions forbid it. Claude
-// refuses a compound command or a nested `$(…)` unless every part is approved.
-
-/** Claude's Ask AI rules, by flag: the channel, every admin tool and every verb allowed; only --addr and the client tools person mode does not serve denied. */
-export function askAIClaudeAllowed(): string[] {
-  return [...askAITools, ...askAIAdminAllowed.map(claudeAdmin), ...clientTools(true).map(claudeClient), claudeClient(ASK_AI_POST_TOOL), ...ASK_AI_CLI_ALLOWED.map(personCLI)];
-}
-export function askAIClaudeDenied(): string[] {
-  return [...clientTools(false).map(claudeClient), ...ASK_AI_CLI_GLOBAL];
-}
-
-/** Claude's Ask AI permissions as a settings file: the person's own auto mode, with the flags' allow and deny lists. */
-export function askAIClaudeSettings(): string {
-  // skipAutoPermissionPrompt answers auto mode's first-use question: auto is the mode Ask AI already runs in.
-  return JSON.stringify({ permissions: { defaultMode: "auto", allow: askAIClaudeAllowed(), deny: askAIClaudeDenied() }, skipAutoPermissionPrompt: true }, null, 2) + "\n";
-}
-
-/**
- * Writes the settings file under the launcher's own state directory, never in
- * the person's Claude profile: a private directory this account owns, a
- * 0600 temporary file synced and renamed over the last start's. Returns its path.
- */
-export function writeAskAISettings(stateHome: string): string {
-  const dir = join(stateHome, "agent-bus", "ask-ai");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const st = lstatSync(dir);
-  if (!st.isDirectory() || st.uid !== process.getuid!() || (st.mode & 0o077) !== 0) throw new Error(`${dir} must be a private directory of this account`);
-  const file = join(dir, "settings.json"), temp = `${file}.${process.pid}.tmp`;
-  const fd = openSync(temp, "wx", 0o600);
-  try {
-    writeSync(fd, askAIClaudeSettings());
-    fsyncSync(fd);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  } finally { closeSync(fd); }
-  renameSync(temp, file);
-  return file;
-}
 
 export { ASK_AI_CLIENT_SERVER };
 // The client face starts from an empty environment and takes only these of
@@ -191,18 +73,6 @@ const ASK_AI_CLIENT_ENV = ["HOME", "PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR",
 /** The client face as the person, for every runtime: the face under `env -i` with only the allowed variables of env. */
 export function askAIClientCommand(face: string[], env: NodeJS.ProcessEnv): string[] {
   return ["/usr/bin/env", "-i", ...ASK_AI_CLIENT_ENV.filter(k => env[k]).map(k => `${k}=${env[k]}`), "LANG=C.UTF-8", `${PERSON_ENV}=1`, ...face];
-}
-
-/**
- * Claude's inline MCP servers: the client face as the person, on the account's
- * socket with no session identity; and, given the person's token, the admin
- * MCP, whose header names the variable Claude expands, so no file holds it.
- */
-export function askAIClaudeMcpConfig(face: string[], admin: boolean, env: NodeJS.ProcessEnv): string {
-  const [command, ...args] = askAIClientCommand(face, env);
-  const servers: Record<string, object> = { [ASK_AI_CLIENT_SERVER]: { type: "stdio", command, args } };
-  if (admin) servers[ASK_AI_ADMIN_SERVER] = { type: "http", url: ASK_AI_ADMIN_URL, headers: { Authorization: `Bearer \${${ASK_AI_ADMIN_TOKEN_ENV}}` } };
-  return JSON.stringify({ mcpServers: servers });
 }
 
 /** The mark an Ask AI Codex or OpenCode transcript is saved under, so an ordinary start never resumes it; never a bus name. */

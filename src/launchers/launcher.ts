@@ -7,7 +7,7 @@ import { Bus, BusError } from "../mcp/bus.ts";
 import descriptions from "../mcp/tools.yaml";
 import { allowedTools } from "../mcp/tool-access.ts";
 import { askAISession } from "../mcp/session-marks.ts";
-import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAIFace, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, askAIClaudeAllowed, askAIClaudeDenied, askAIClaudeMcpConfig, codexFaceArgs, opencodeFaceServers, shellIdentity, writeAskAISettings, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
+import { ASK_AI_BIND_MS, CODEX_UNBOUND, OPENCODE_UNBOUND, askAIBound, askAILogin, askAIRuntime, askAIStart, codexControls, opencodeControls, askAIAdminEnv, askAIAdminToken, askAIUserInstallBus, codexAdminArgs, codexTrustArgs, opencodeAdminServers, askAICLI, codexFaceArgs, opencodeFaceServers, shellIdentity, ASK_AI_NO_NAME, askAITabLabel } from "./ask-ai.ts";
 import { AskAIBridge } from "../mcp/ask-ai-bridge.ts";
 import { CodexTurns, OpenCodeTurns } from "../mcp/ask-ai-native-turns.ts";
 import { Agy, validateAgyBinding } from "../mcp/agy.ts";
@@ -363,16 +363,16 @@ ${COPYRIGHT}`);
   if (address) process.env.AGENT_BUS_ADDR = address;
   checkTokenBus(process.env);
   // Read before the bus environment is cleared below.
-  const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE, option(["--session-id"]));
+  const askAI = askAIStart(runtime, process.env.AGENT_BUS_ASK_AI_BRIDGE);
   // ab-claude starts without questions, in the selected account; Ask AI keeps its own handling.
-  const quiet = runtime === "claude" && !askAI;
+  const quiet = runtime === "claude";
   if (quiet) {
     answerClaudeQuestions(cwd);
     args = withLaunchSettings(args);
   }
   // An Ask AI Codex or OpenCode session acts as the person: it holds the person's fixed Ask AI name,
   // reachable only by the person, but takes no token and speaks only as the person (J178, T-96).
-  const asPerson = !!askAI && runtime !== "claude";
+  const asPerson = !!askAI;
   // What the client face may take of this environment, read before the bus environment is cleared below.
   const askClient = { ...process.env };
   const cleanEnv = runtime === "agy" ? stripOuterAntigravityEnv(process.env) : { ...process.env };
@@ -448,7 +448,7 @@ ${COPYRIGHT}`);
   }
   const owner = new Bus(process.env, true);
   await owner.status(); // Diagnose the bus before starting runtime sidecars.
-  if (askAI && runtime !== "claude") askBridge = new AskAIBridge(askAI);
+  if (askAI) askBridge = new AskAIBridge(askAI);
   const state = join(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"), "agent-bus/sessions");
   bindings = new Bindings(state, runtime);
   const runs = join(state, "runs");
@@ -818,22 +818,11 @@ ${COPYRIGHT}`);
     // the installed face path; neither belongs in persistent plugin metadata.
     faceEnv.AGENT_BUS_SESSION_FILE = envFile;
     faceEnv.AGENT_BUS_MCP_ENTRY = face;
-    if (askAI) Object.assign(faceEnv, askAIFace(askAI, compiled, import.meta.dir, askCLI));
     // The face asks for an account only from a launcher that says it can move the session there.
-    else faceEnv.AGENT_BUS_RESET_ACCOUNT = "1";
+    faceEnv.AGENT_BUS_RESET_ACCOUNT = "1";
     ensureClaudePlugin(binary, cleanEnv);
-    if (!askAI && process.env.AGENT_BUS_LIGHT && lightClient(process.env.AGENT_BUS_LIGHT, cleanEnv, readPluginState(join(claudeHome(), "plugins")).knownPath, warn)) Object.assign(faceEnv, LIGHT_ENV);
-    const tools = askAI ? askAIClaudeAllowed() : allowedTools(Object.keys(descriptions));
-    // The same rules as a settings file, with the person's auto mode; a start that cannot write it keeps the flags.
-    let askSettings: string[] = [];
-    if (askAI) {
-      try { askSettings = ["--settings", writeAskAISettings(process.env.XDG_STATE_HOME || join(homedir(), ".local/state"))]; }
-      catch (error) { warn(`Ask AI starts without its settings file: ${(error as Error).message}`); }
-    }
-    // Ask AI's hidden terminal answers no question: browser tools stay off, so Claude never asks about Chrome.
-    const askRules = askAI ? [...askSettings, "--no-chrome", "--disallowedTools", askAIClaudeDenied().join(","),
-      "--mcp-config", askAIClaudeMcpConfig(compiled ? [face, "mcp"] : [process.execPath, face], !!adminToken, askClient)] : [];
-    runtimeArgs =["--allowedTools", tools.join(","), ...askRules, "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
+    if (process.env.AGENT_BUS_LIGHT && lightClient(process.env.AGENT_BUS_LIGHT, cleanEnv, readPluginState(join(claudeHome(), "plugins")).knownPath, warn)) Object.assign(faceEnv, LIGHT_ENV);
+    runtimeArgs = ["--allowedTools", allowedTools(Object.keys(descriptions)).join(","), "--channels", "plugin:agent-bus@agent-bus-local", ...runtimeArgs];
     resumedArgs = () => {
       const forwarded: string[] = [];
       for (let i = 0; i < runtimeArgs.length; i++) {
@@ -1217,7 +1206,7 @@ ${COPYRIGHT}`);
     const marks = faceMarks(runDir!);
     const event = faceEvent(!!faceLost, marks);
     // An Ask AI session runs the bridge channel and no bus face by design.
-    const absent = runtime === "claude" && !askAI ? absence(faceAbsent, marks.live, Date.now()) : "none";
+    const absent = runtime === "claude" ? absence(faceAbsent, marks.live, Date.now()) : "none";
     if (absent === "alarm") {
       terminal?.setDeaf(true);
       if (!faceLost) warn(`NO BUS: the agent-bus MCP server of this session is not running${missingFace(compiled, faceEnv.AGENT_BUS_FACE, cleanEnv.PATH)}, so ${name} receives no bus messages and has no bus tools; type /mcp and connect agent-bus, or ${resumeHint()}`);
@@ -1328,7 +1317,7 @@ ${COPYRIGHT}`);
     const what = codex ? "App Server" : "opencode server";
     throw new Error(`the ${what} stopped while the session was running; ${resumeHint()}`);
   });
-  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tokenBus(faceEnv), ...tuiEnv, ...(runtime === "claude" ? adminEnv : {}), ...askAIPath }), () => name, async () => {
+  return await foreground([...binary, ...codexTuiArgs, ...runtimeArgs, ...prompt], () => ({ ...cleanEnv, ...faceEnv, ...tokenBus(faceEnv), ...tuiEnv, ...askAIPath }), () => name, async () => {
     // The server and its inbox reader stay alive; only the interactive client
     // restarts. Resolve a just-created thread before constructing its resume.
     if (codex && !codex.thread) {
