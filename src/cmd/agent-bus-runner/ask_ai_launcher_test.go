@@ -247,7 +247,6 @@ func askAILaunchTree(me int) (fakeDirs, map[string]string) {
 			"/home/alice/src/ab/src/agent-bus-runner":       {me, exe},
 			"/home/alice/src/ab/src/agent-bus-ts":           {me, exe},
 			"/home/alice/src/ab/src/launchers":              {me, fs.ModeDir | 0o755},
-			"/home/alice/src/ab/src/launchers/launcher.ts":  {me, read},
 			"/home/alice/src/ab/src/launchers/ab-codex":     {me, exe},
 			"/home/alice/.bun/bin/bun":                      {me, exe},
 			"/home/alice/.local/share/claude/versions/2/cl": {me, exe},
@@ -328,8 +327,8 @@ func TestAskAILaunchRunsTheLauncherAndRuntimeByCanonicalPathNeverAnAbScript(t *t
 	}{
 		{"/opt/agent-bus/bin/agent-bus-runner", "claude", []string{"/opt/agent-bus/bin/agent-bus", "launcher", "claude"},
 			"/home/alice/.local/share/claude/versions/2/cl"},
-		// A checkout runs launcher.ts with bun, even where a built agent-bus-ts sits beside it.
-		{"/home/alice/src/ab/src/agent-bus-runner", "codex", []string{"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", "codex"},
+		// The launcher is the checked CLI in a checkout too.
+		{"/home/alice/src/ab/src/agent-bus-runner", "codex", []string{"/home/alice/src/ab/src/agent-bus", "launcher", "codex"},
 			"/usr/lib/node_modules/codex/bin/codex.js"},
 	} {
 		got, err := askAILaunchFor(c.exe, c.runtime, "/home/alice", me, look, resolve, files.stat, nativeHead)
@@ -385,20 +384,21 @@ func TestAskAILauncherForEachRuntime(t *testing.T) {
 	const me = 1000
 	files, links := askAILaunchTree(me)
 	files["/srv/bob/opencode"] = files["/opt/agent-bus/bin/agent-bus-ts"]
-	for _, own := range []string{"/opt/agent-bus/bin/agent-bus", "/home/alice/src/ab/src/agent-bus"} {
-		files[own] = files["/opt/agent-bus/bin/agent-bus-ts"]
-	}
 	for _, runtime := range []askai.RuntimeChoice{askai.Claude, askai.Codex, askai.OpenCode} {
-		for exe, want := range map[string][]string{
-			"/opt/agent-bus/bin/agent-bus-runner":     {"/opt/agent-bus/bin/agent-bus-ts", "launcher", string(runtime)},
-			"/home/alice/src/ab/src/agent-bus-runner": {"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/launchers/launcher.ts", string(runtime)},
+		for exe, person := range map[string][2]string{
+			"/opt/agent-bus/bin/agent-bus-runner":     {"/opt/agent-bus/bin/agent-bus-ts", "mcp"},
+			"/home/alice/src/ab/src/agent-bus-runner": {"/home/alice/.bun/bin/bun", "/home/alice/src/ab/src/mcp/server.ts"},
 		} {
-			if runtime == askai.Claude || runtime == askai.OpenCode {
-				want = []string{filepath.Join(filepath.Dir(exe), "agent-bus"), "launcher", string(runtime)}
-			}
+			want := []string{filepath.Join(filepath.Dir(exe), "agent-bus"), "launcher", string(runtime)}
 			got, err := askAILaunchFor(exe, string(runtime), "/home/alice", me, askAILookPath(files, links), files.resolver(links), files.stat, nativeHead)
-			if err != nil || !slices.Equal(got.command, want) {
-				t.Errorf("%s, %s: %q, %v, want %q", exe, runtime, got.command, err, want)
+			if err != nil || !slices.Equal(got.command, want) || got.person != person {
+				t.Fatalf("%s, %s: %q, MCP %q, %v, want %q, MCP %q", exe, runtime, got.command, got.person, err, want, person)
+			}
+			opts := askAILauncherOptions(t.Context(), got, string(runtime), nil, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux")
+			for _, set := range []string{"ASK_AI_CLI=" + want[0], "ASK_AI_MCP=" + person[0], "ASK_AI_MCP_ENTRY=" + person[1]} {
+				if !slices.Contains(opts.Env, set) {
+					t.Errorf("%s, %s: missing %s", exe, runtime, set)
+				}
 			}
 		}
 	}
@@ -482,7 +482,7 @@ func TestAskAILaunchRunsAScriptRuntimeUnderItsCheckedInterpreter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := askAILauncherOptions(t.Context(), got, "codex", []string{"CODEX_INTERPRETER=/srv/bob/node"}, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux", "/opt/agent-bus/bin/agent-bus")
+	opts := askAILauncherOptions(t.Context(), got, "codex", []string{"CODEX_INTERPRETER=/srv/bob/node"}, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux")
 	if !slices.Contains(opts.Env, "CODEX_INTERPRETER=/usr/bin/node-22") || !slices.Contains(opts.Env, "CODEX_BIN=/usr/lib/node_modules/codex/bin/codex.js") ||
 		slices.Contains(opts.Env, "CODEX_INTERPRETER=/srv/bob/node") {
 		t.Fatalf("launch environment %q", opts.Env)
@@ -626,7 +626,7 @@ func TestAskAILauncherBridgeKeepsOneConnectionLive(t *testing.T) {
 	defer cancel()
 	var started *askai.Session
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
+		s, err := launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
 		started = s
 		return s, err
 	}, nil)
@@ -691,7 +691,7 @@ func TestAskAILauncherBridgeChecksEveryConnectionAndTakesTheChannelBack(t *testi
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, launch, peer, signedIn)
+		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus", "launcher", "codex"}, WorkDir: base}, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
@@ -742,7 +742,7 @@ func TestAskAIPostSocketIsTheSessionsOwnAndThePersonsOnly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "codex"}, WorkDir: base}, launch, peer, signedIn)
+		return launchLauncherAskAI(ctx, uid, place, "codex", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus", "launcher", "codex"}, WorkDir: base}, launch, peer, signedIn)
 	}, jobs)
 	defer controller.Close()
 	post := func(path, text string) string {
@@ -808,7 +808,7 @@ func TestAskAILauncherRetiresASurvivingServerOnlyOnReset(t *testing.T) {
 	launch := askAILaunch{command: []string{"/opt/agent-bus/bin/agent-bus", "launcher", "claude"}, runtime: "/opt/claude/claude"}
 	retire := make(chan askaiexec.LauncherOptions, 2)
 	controller := testAskAIController(ctx, askAILease, func(start context.Context) (*askai.Session, error) {
-		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux", "/opt/agent-bus/bin/agent-bus")
+		retire <- askAILauncherOptions(start, launch, "claude", nil, "/home/alice", "alice", "/run/user-alice.sock", "/usr/bin/tmux")
 		return nil, &askai.Prerequisite{Hint: askaiexec.ErrSessionRunning.Error()}
 	}, nil)
 	defer controller.Close()
@@ -850,7 +850,7 @@ func TestAskAILauncherStopSaysWhenTheServerDidNotStop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
+		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
@@ -884,7 +884,7 @@ func TestAskAILauncherSessionThatNeverGetsReadyFailsAndIsStopped(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	controller := testAskAIController(ctx, time.Hour, func(ctx context.Context) (*askai.Session, error) {
-		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus-ts", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
+		return launchLauncherAskAI(ctx, uid, place, "claude", askaiexec.LauncherOptions{Command: []string{"/opt/agent-bus", "launcher", "claude"}, Env: []string{"CLAUDE_BIN=/opt/claude/claude"}, WorkDir: base}, launch, peer, signedIn)
 	}, nil)
 	defer controller.Close()
 	controller.Dispatch(ctx, askai.Request{Action: askai.Open})
@@ -1048,7 +1048,7 @@ func TestAskAIHandsTheLauncherTheCheckedCLIBesideTheRunner(t *testing.T) {
 	if err != nil || cli != "/srv/ab/src/agent-bus" {
 		t.Fatalf("got %q, %v; want the CLI beside the runner", cli, err)
 	}
-	opts := askAILauncherOptions(t.Context(), askAILaunch{runtime: "/usr/bin/claude"}, "claude", nil, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux", cli)
+	opts := askAILauncherOptions(t.Context(), askAILaunch{command: []string{cli, "launcher", "claude"}, runtime: "/usr/bin/claude"}, "claude", nil, "/home/alice", "alice", "/run/b.sock", "/usr/bin/tmux")
 	if !slices.Contains(opts.Env, "ASK_AI_CLI=/srv/ab/src/agent-bus") || !slices.Contains(opts.Env, "PATH=/usr/bin:/bin") {
 		t.Fatalf("launch environment %q", opts.Env)
 	}

@@ -44,9 +44,9 @@ var askAILauncherReady = askai.FirstReadyWithin
 // scripts are the person's own terminal entry. A launch never runs them.
 type askAILaunch struct {
 	command     []string
-	person      []string // checked person-mode MCP command
-	runtime     string   // the runtime's canonical path
-	interpreter string   // for a script, its interpreter's canonical path
+	person      [2]string // checked person-mode MCP command
+	runtime     string    // the runtime's canonical path
+	interpreter string    // for a script, its interpreter's canonical path
 }
 
 func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (string, error), resolve func(string) (string, error), stat askai.ProgramStat,
@@ -62,20 +62,15 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 	var launch askAILaunch
 	// A checkout uses Bun for the person-mode MCP. A release ships the
 	// same face compiled. Neither command receives credentials in argv.
-	goLauncher := runtime == "claude" || runtime == "opencode"
 	_, _, checkout := stat(filepath.Join(dir, "go.mod"))
 	if checkout != nil {
 		ts, err := askai.CheckProgram(filepath.Join(dir, "agent-bus-ts"), uid, true, resolve, stat)
 		if err != nil {
 			return refuse("the MCP binary", err)
 		}
-		launch.command = []string{ts, "launcher", runtime}
-		launch.person = []string{ts, "mcp"}
+		launch.person = [2]string{ts, "mcp"}
 	} else {
-		file := "launchers/launcher.ts"
-		if goLauncher {
-			file = "mcp/server.ts"
-		}
+		const file = "mcp/server.ts"
 		script, err := askai.CheckProgram(filepath.Join(dir, file), uid, false, resolve, stat)
 		if err != nil {
 			return refuse("the "+file, err)
@@ -88,18 +83,13 @@ func askAILaunchFor(exe, runtime, home string, uid int, lookPath func(string) (s
 		if err != nil {
 			return refuse("bun", err)
 		}
-		launch.command = []string{bun, script, runtime}
-		launch.person = []string{bun, script}
+		launch.person = [2]string{bun, script}
 	}
-	if goLauncher {
-		cli, err := askAICLIFor(exe, uid, resolve, stat)
-		if err != nil {
-			return askAILaunch{}, err
-		}
-		launch.command = []string{cli, "launcher", runtime}
-	} else {
-		launch.person = nil
+	cli, err := askAICLIFor(exe, uid, resolve, stat)
+	if err != nil {
+		return askAILaunch{}, err
 	}
+	launch.command = []string{cli, "launcher", runtime}
 	found := askai.FirstProgram(askAIRuntimeCandidates(runtime, home), lookPath)
 	name := askAILauncherName(runtime)
 	if found == "" {
@@ -197,12 +187,8 @@ func startLauncherAskAI(ctx context.Context, home, login string, uid int, choice
 		return nil, &askai.Prerequisite{Hint: "Ask AI refuses tmux: " + err.Error()}
 	}
 	place.tmux = tmux
-	cli, err := askAICLIFor(exe, uid, filepath.EvalSymlinks, askai.StatProgram)
-	if err != nil {
-		return nil, err
-	}
 	environ := os.Environ()
-	opts := askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux, cli)
+	opts := askAILauncherOptions(ctx, launch, runtime, environ, home, login, bus, place.tmux)
 	// Ask AI's own working directory, not the home folder: one private
 	// directory each runtime is told to trust (askai.WorkDir).
 	work, err := askAIWorkDir(home, uid)
@@ -340,14 +326,12 @@ func askAICLIFor(exe string, uid int, resolve func(string) (string, error), stat
 
 // The launch as the runner hands it over: the launcher runs the runtime as
 // given. Only Reset's start retires a surviving server.
-func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux, cli string) askaiexec.LauncherOptions {
-	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime, "ASK_AI_CLI="+cli)
+func askAILauncherOptions(ctx context.Context, launch askAILaunch, runtime string, environ []string, home, login, bus, tmux string) askaiexec.LauncherOptions {
+	env := append(askAILauncherEnv(environ, home, login, goruntime.GOOS), strings.ToUpper(runtime)+"_BIN="+launch.runtime, "ASK_AI_CLI="+launch.command[0])
 	if goruntime.GOOS == "darwin" && slices.Contains(environ, "AGENT_BUS_USER_INSTALL=1") {
 		env = append(env, "ASK_AI_NO_SYSTEM_ADMIN_MCP=1")
 	}
-	if launch.person != nil {
-		env = append(env, "ASK_AI_MCP="+launch.person[0], "ASK_AI_MCP_ENTRY="+launch.person[1])
-	}
+	env = append(env, "ASK_AI_MCP="+launch.person[0], "ASK_AI_MCP_ENTRY="+launch.person[1])
 	if launch.interpreter != "" {
 		env = append(env, strings.ToUpper(runtime)+"_INTERPRETER="+launch.interpreter)
 	}
