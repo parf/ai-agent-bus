@@ -5,15 +5,15 @@ The 1.0 line is in [changelog 1.0](Plans/changelogs/CHANGELOG.1.0.md#changelog-1
 
 ## 1.1.48 — 2026-12-28
 
-- Every `ab-*` command and Ask AI start through the launcher inside `agent-bus`, on macOS too; the old launcher and `AB_LAUNCHER=old` are gone.
-- An Ask AI start waits for the session just stopped, asks for a sign-in only when there is none, and says why it failed.
-- `ab-claude` keeps its bus name when a conversation moves to the background.
+Fourth published 1.1 changeset: 1.1.47–1.1.48, squashed.
 
-## 1.1.47 — 2026-12-28
-
-- #linear sets priority and parent, answers in comment threads, edits comments, relates issues and attaches links.
-- Tests: a smoke test comes first in every run, and a release needs one full circle on one commit.
-- The runner frees a finished asks-only reader.
+| Area | Change |
+|---|---|
+| Launchers | On macOS too, every `ab-*` command starts [the launcher inside `agent-bus`](docs/06-launchers.md#which-launcher-starts). The old launcher is gone, and with it `AB_LAUNCHER` and `AGENT_BUS_LIGHT`: both are ignored |
+| Ask AI | It uses the same launcher. A start right after a stop waits for the session before it, a sign-in is asked for only when there is none, and a failed start says why |
+| `ab-claude` | A conversation moved to the background with `/background` keeps its bus name and its waiting messages |
+| Runner | It frees the reader of an agent that has finished and was read only for its asks |
+| `#linear` | Priority, parent, thread replies, comment edits, issue links and attached URLs; single labels are added or removed; an update can be refused when the issue changed meanwhile. [Linear](docs/agents/linear.md#updating-an-issue) |
 
 ## 1.1.46 — 2026-12-27
 
