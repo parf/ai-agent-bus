@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/parf/ai-agent-bus/internal/askai"
 )
 
 const (
@@ -23,6 +26,22 @@ const (
 	clientServer = "agent-bus-ask-ai-client"
 	adminKey     = "AGENT_BUS_ADMIN_TOKEN"
 )
+
+// askAILockWait bounds how long an Ask AI start waits for its own name lock:
+// the launcher before frees it as it dies, a moment after the stop.
+var askAILockWait = 5 * time.Second
+
+// tellBridge gives the panel a start's refusal over the safe bridge: the
+// session the runner made for this start ends with it, and the reason is the
+// person's text alone.
+func tellBridge(text string) {
+	conn, err := net.Dial("unix", os.Getenv(bridgeKey))
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_ = json.NewEncoder(conn).Encode(askai.Packet{Kind: "unavailable", Text: text})
+}
 
 // Asked distinguishes a start the runner made from a nested shell.
 func Asked() bool {
@@ -40,9 +59,11 @@ func checkedPath(key string) (string, error) {
 	return path, nil
 }
 
-// The runner has checked every executable, the login socket and the name.
-// Never discover another bus, interpreter or runtime on PATH.
-func askStart(kind string, warn func(string)) (*Claim, AskConfig, error) {
+// askStart builds the runner's checked start. ctx ends a wait for the name
+// lock with the person's stop. The runner has checked every executable, the
+// login socket and the name. Never discover another bus, interpreter or
+// runtime on PATH.
+func askStart(ctx context.Context, kind string, warn func(string)) (*Claim, AskConfig, error) {
 	var a AskConfig
 	fail := func(err error) (*Claim, AskConfig, error) { return nil, a, err }
 	addr, name := os.Getenv("AGENT_BUS_ADDR"), os.Getenv("AGENT_BUS_NAME")
@@ -81,6 +102,33 @@ func askStart(kind string, warn func(string)) (*Claim, AskConfig, error) {
 	c, err := NewClaim(kind, addr, home)
 	if err != nil {
 		return fail(err)
+	}
+	lose := func(err error) (*Claim, AskConfig, error) {
+		c.Owner.Close()
+		return fail(err)
+	}
+	// The session's one name: the start before may still be dying and hold
+	// its lock for a moment. Wait for that lock, a few seconds at most; past
+	// the wait, the panel hears the claim's own refusal over the bridge.
+	until := time.Now().Add(askAILockWait)
+	for {
+		ok, err := c.Locks.Lock(nameLock(name))
+		if err != nil {
+			return lose(err)
+		}
+		if ok {
+			break
+		}
+		if !until.After(time.Now()) {
+			err := errors.New(launchedRefusal)
+			tellBridge(err.Error())
+			return lose(err)
+		}
+		select {
+		case <-ctx.Done():
+			return lose(ctx.Err())
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
 	c.AskAI, c.Explicit, c.Warn = true, name, warn
 	a.Dir, a.Warn = c.Cwd, warn

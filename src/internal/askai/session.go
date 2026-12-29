@@ -56,6 +56,11 @@ type Packet struct {
 	Login string `json:"login,omitempty"`
 }
 
+// LaunchedRefusal is what a start says over the bridge when the session's bus
+// name is held by a launcher that has not let go of it. It is the one refusal
+// an unnamed channel may carry to the panel (Session.read).
+const LaunchedRefusal = "session bus identity is already launched"
+
 type packet = Packet
 
 type Runtime struct {
@@ -293,7 +298,11 @@ func (s *Session) read(conn net.Conn, gone chan struct{}) {
 			}
 			s.mu.Unlock()
 		case "unavailable":
-			if s.runtime.Name != "" && !s.ready.Load() && msg.Text != "" && len(msg.Text) <= 512 {
+			// Before ready the launcher's own refusal may pass. For Claude's
+			// unnamed channel only this one safe line may: nothing else on the
+			// bridge speaks for it.
+			if !s.ready.Load() && msg.Text != "" && len(msg.Text) <= 512 &&
+				(s.runtime.Name != "" || msg.Text == LaunchedRefusal) {
 				refusal := &Prerequisite{Hint: msg.Text}
 				if msg.Login == "Sign-in required" {
 					refusal.Login = msg.Login

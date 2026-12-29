@@ -17,7 +17,7 @@ import (
 func AskClaude(args []string) int {
 	f := NewForeground()
 	defer f.Close()
-	c, a, err := askStart("claude", f.Warn)
+	c, a, err := askStart(f.ctx, "claude", f.Warn)
 	if err != nil {
 		f.Fail(err.Error())
 		return 1

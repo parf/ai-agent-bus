@@ -54,7 +54,7 @@ func AskNative(runtime string, makeRuntime func(AskConfig) AskRuntime) int {
 }
 
 func (f *Foreground) askNative(kind string, makeRuntime func(AskConfig) AskRuntime) (int, error) {
-	c, a, err := askStart(kind, f.Warn)
+	c, a, err := askStart(f.ctx, kind, f.Warn)
 	if err != nil {
 		return 1, err
 	}

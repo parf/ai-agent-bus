@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/parf/ai-agent-bus/internal/askai"
 	"github.com/parf/ai-agent-bus/internal/busclient"
 	"github.com/parf/ai-agent-bus/internal/egress"
 	"github.com/parf/ai-agent-bus/internal/protocol"
@@ -83,6 +84,10 @@ var (
 	automaticDescr = regexp.MustCompile(`^(claude|codex|opencode) /.*$`)
 	userSocket     = regexp.MustCompile(`^user-.*\.sock$`)
 )
+
+// launchedRefusal is what a start says when the session's bus name is held by
+// a launcher that has not let go of it.
+const launchedRefusal = askai.LaunchedRefusal
 
 // Take gets the session its name: the one asked for, the one it had, or a new
 // one that nobody has. The bus decides between two starts that want the same new
@@ -188,7 +193,7 @@ func (c *Claim) claim(ctx context.Context, n *Named, saved string, previous *Bin
 		if ok, err := c.Locks.Lock(nameLock(saved)); err != nil {
 			return err
 		} else if !ok {
-			return errors.New("session bus identity is already launched")
+			return errors.New(launchedRefusal)
 		}
 	}
 	title := c.Session.Title
